@@ -455,6 +455,8 @@ g = (*parts(x) for x in data())
 
 #[test]
 fn lambdas_balance_and_colons() {
+    check(b"lambda:lambda for():");
+    check(b"[lambda: lambda x=lambda:0 for x in ():x]");
     let e = only("f = lambda x, y=1: x if y else lambda: y\nd = {1: lambda: 2, 3: 4}\nif lambda: 1:\n    pass\n", &["lambda", "}", "If", "assign"]);
     assert_eq!(
         e,

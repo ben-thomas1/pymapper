@@ -348,17 +348,21 @@ impl<V: Visitor> Parser<'_, V> {
         let l = self.top();
         l.start = s.ternaries;
         s.nesting = nesting;
-        let n = l.active.saturating_sub(active);
+        let n = l.active - active;
         l.active = active;
         if k == K::Colon {
             l.lambdas -= 1;
             l.active += 1;
             self.lambda_headers.pop();
-            self.v.lambda_body();
         } else {
             l.bool_last = 0;
         }
+        // The default can itself be a lambda. Exit it before activating
+        // the enclosing parameters for the body.
         self.exit_lambdas(n);
+        if k == K::Colon {
+            self.v.lambda_body();
+        }
     }
 
     /// `name=` in a call: reports it and consumes both tokens.
@@ -580,7 +584,9 @@ impl<V: Visitor> Parser<'_, V> {
                 self.lambda_headers.push((s.nesting, active));
                 self.v.lambda_enter(t);
             }
-            K::Comma | K::Colon if self.top().lambdas > 0 => self.lambda_separator(s, t.kind),
+            // A stray `for` in an unfinished header cannot close a body
+            // outside that header. Real comprehensions open their own level.
+            K::Comma | K::Colon | K::For if self.top().lambdas > 0 => self.lambda_separator(s, t.kind),
             K::Comma | K::Colon | K::For => {
                 let l = self.top();
                 l.sibling(s);

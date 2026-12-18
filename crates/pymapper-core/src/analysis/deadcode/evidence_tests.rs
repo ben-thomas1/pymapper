@@ -477,11 +477,13 @@ fn imports_used_as_attributes_or_reexported_stay_live() {
 
 #[test]
 fn lambda_parameters_shadow_only_inside_the_body() {
-    let f = fx(&[("app.py", "from math import sqrt, sin\ndef callback(): pass\n\
-        first = lambda sqrt: sqrt(1)\nsecond = lambda sin=sin: sin(1)\nthird = lambda callback: callback()\n")]);
+    let f = fx(&[("app.py", "from math import sqrt, sin, cos\ndef callback(): pass\n\
+        first = lambda sqrt: sqrt(1)\nsecond = lambda sin=sin: sin(1)\nthird = lambda callback: callback()\n\
+        nested = lambda cos=lambda x: x: cos(1)\n")]);
     let (dc, rows) = collect(&f, &app_opts());
     assert!(find(&rows, "app:sqrt").is_some());
     assert!(find(&rows, "app:sin").is_none());
+    assert!(find(&rows, "app:cos").is_some());
     assert_eq!(dc.level(f.node("app:callback")), level::DEAD);
 }
 
