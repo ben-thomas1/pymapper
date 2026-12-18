@@ -129,7 +129,7 @@ fn level(s: Severity) -> &'static str {
     }
 }
 
-pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
+pub(super) fn write(r: &Report<'_>, summary: &super::Summary<'_>, out: &mut Out<'_>) {
     // Rules with results, in code order, and code -> ruleIndex.
     let mut index = [u16::MAX; CODE_SPACE];
     for f in r.iter() {
@@ -184,6 +184,11 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
     let b = out.buf();
     b.extend_from_slice(if rules.is_empty() { b"]" } else { b"\n        ]" });
     b.extend_from_slice(b"}\n      },");
+    if summary.notes.incomplete.any() {
+        b.extend_from_slice(b"\n      \"properties\":{\"partial\":true");
+        super::json::write_incomplete(b, summary.notes.incomplete);
+        b.extend_from_slice(b"},");
+    }
     let mut root = Vec::new();
     r.ctx().write_root_dir(&mut root);
     if root.starts_with(b"/") {

@@ -59,8 +59,11 @@ Pymapper walks upwards and uses the nearest configuration. Within one directory
 `pymapper.toml` takes precedence over `[tool.pymapper]` in `pyproject.toml`.
 Use `--config FILE` for a different filename.
 
-A configuration file's directory becomes the root, including when using
-`--config FILE`. Otherwise Pymapper prefers the outermost uv workspace, the
+A discovered configuration file's directory becomes the root. `--config FILE`
+replaces the settings and keeps the project rooted at the target. Relative paths
+inside that settings file resolve against the target project root. For example,
+`pymapper -C app check --config ../common.toml` checks `app` using the shared
+settings. Without a discovered config Pymapper prefers the outermost uv workspace, the
 nearest Git checkout, the outermost project file, then the starting directory.
 This fallback respects the Git boundary and avoids choosing the user's home
 or its ancestors from below it. Nested projects supply their own import roots
@@ -68,7 +71,7 @@ and dead-code modes. Inspect the result with `check --show-settings`.
 
 Built-in defaults are applied first, then the configuration file, inline
 overrides in order, and finally typed options. Relative paths in files use
-the file's directory. Relative paths on the CLI use the working directory.
+the project root. Relative paths on the CLI use the working directory.
 Globs use the project root.
 
 ### Inputs and report scope
@@ -77,9 +80,15 @@ The analyser loads the configured `paths` (by default the project root).
 Positional paths restrict the reported locations. If a positional path
 inside the root lies outside the configured inputs, Pymapper also loads it,
 which can change results. For example, `check .` at the root can analyse
-more than `check` with `paths = ["src"]`. A path outside the project produces
-a warning and may leave an empty report. Use `--show-files` to verify the
-actual load before relying on a clean result.
+more than `check` with `paths = ["src"]`. Pymapper warns when the graph expands. To keep the
+same graph, omit positional paths and filter the JSON findings by `path`.
+Use `--show-files` to see the actual inputs.
+
+`check` uses a single graph rooted at the first target. A parent project
+can include multiple units. Check independent projects in separate commands.
+A target outside that root or an explicit selection with no readable Python
+files exits 2. PM602 can also target a manifest of an analysed unit. A
+partially skipped selection warns and cannot replace a baseline.
 
 A file or directory explicitly named on the command line overrides
 `.gitignore`, `.ignore` and `.git/info/exclude` for that entry. For example,
@@ -193,6 +202,10 @@ Unknown locations or symbols can be null. Additional fields depend on the rule.
 - PM401–405 can give `reasons` for the score.
 - PM501 gives the `other` copy with its path, line range and enclosing symbol.
   Each copy can have a separate finding. The human report groups pairs.
+- `summary.incomplete` is present for partial analysis. It counts files with
+  parser recovery, read and walk errors, skipped targets and flags an empty
+  project. SARIF reports these under `runs[].properties.incomplete`. Recovery
+  preserves usable findings and prints a bounded warning on stderr.
 - `summary.rules` maps each reported rule code to its `count` and documentation `url`.
 
 SARIF declares the source root in `originalUriBaseIds` and gives one-based Unicode

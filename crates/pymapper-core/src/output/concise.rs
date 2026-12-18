@@ -69,7 +69,7 @@ pub(super) fn footer(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mu
     let n = r.len() as u64;
     let below = n - r.gated_count(opts.min_confidence) as u64;
     if n == 0 {
-        out.str("All checks passed!");
+        out.str(summary.notes.incomplete.verdict());
     } else {
         out.str("Found ");
         count(out, n, "finding", "findings");

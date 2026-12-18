@@ -318,7 +318,7 @@ pub(super) fn footer(r: &Report<'_>, opts: &Options, summary: &Summary, items: &
     let n = r.len() as u32;
     let below = n - r.gated_count(opts.min_confidence) as u32;
     if n == 0 {
-        b.extend_from_slice(b"All checks passed!");
+        b.extend_from_slice(summary.notes.incomplete.verdict().as_bytes());
     } else {
         plural(&mut b, n, "finding", "findings");
         b.extend_from_slice(b" in ");

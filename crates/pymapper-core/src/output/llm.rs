@@ -227,6 +227,7 @@ fn header(r: &Report<'_>, g: &Groups, opts: &Options, summary: &Summary<'_>, sho
         }
     }
     out.str(match (gated, notes.exit_zero) {
+        (0, _) if notes.incomplete.any() => " · partial analysis · exit 0\n",
         (0, _) => " · exit 0 = clean\n",
         (_, true) => " · exit 0 (--exit-zero)\n",
         _ => " · exit 1 = findings, not an error\n",

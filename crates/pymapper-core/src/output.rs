@@ -140,6 +140,28 @@ pub enum Verification<'a> {
     Manual,
 }
 
+/// Incomplete inputs can affect findings outside the affected files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Incomplete {
+    pub parse_files: u32,
+    pub read_errors: u32,
+    pub walk_errors: u32,
+    pub skipped_targets: u32,
+    pub empty: bool,
+}
+
+impl Incomplete {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+
+    fn verdict(self) -> &'static str {
+        if self.empty { "No Python files checked." }
+        else if self.any() { "No findings in partial analysis." }
+        else { "All checks passed!" }
+    }
+}
+
 /// Facts about the run that the findings do not carry, stated in the llm header (and available
 /// to other text formats). Every field is optional: empty means "not stated".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,6 +183,7 @@ pub struct RunNotes<'a> {
     pub filter: &'a str,
     pub exit_zero: bool,
     pub verification: Verification<'a>,
+    pub incomplete: Incomplete,
 }
 
 /// Rendering options.
@@ -412,7 +435,7 @@ impl<'a> Report<'a> {
             OutputFormat::Llm => llm::write(self, opts, summary, &mut out),
             OutputFormat::Concise => concise::write(self, opts, summary, &mut out),
             OutputFormat::Json => json::write_report(self, opts, summary, &mut out),
-            OutputFormat::Sarif => sarif::write(self, &mut out),
+            OutputFormat::Sarif => sarif::write(self, summary, &mut out),
             OutputFormat::Github => github::write(self, opts, summary, &mut out),
         }
         out.finish()

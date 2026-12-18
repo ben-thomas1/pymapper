@@ -85,6 +85,9 @@ struct OutputArgs {
     /// Exit successfully even when checks find problems.
     #[arg(short = 'e', long, help_heading = "Miscellaneous")]
     exit_zero: bool,
+    /// An explicitly watched file can disappear briefly during a save.
+    #[arg(skip)]
+    watching: bool,
     /// Shell arguments for verification hints. None when a value needs redaction.
     #[arg(skip)]
     explain_args: Option<String>,
@@ -105,6 +108,7 @@ struct OutputArgs {
 pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     args.output.stats |= crate::verbose();
     if args.watch {
+        args.output.watching = true;
         let exit_zero = args.output.exit_zero;
         let code = watch::run(args)?;
         return Ok(if exit_zero { ExitCode::SUCCESS } else { code });
@@ -128,9 +132,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         return super::config::show_settings(&loaded);
     }
     if args.show_files {
-        let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
-        pipeline::require_paths(&loaded.scope, true, None)?;
-        pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
+        require_targets(&loaded, explicit)?;
         pipeline::configure_threads(loaded.config.threads)?;
         let root = &loaded.project.root;
         let roots = pipeline::discover(&loaded.config, root);
@@ -158,6 +160,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         units: &project.units,
         roots: Some(&project.roots),
         config_evidence: project.config_evidence.as_ref(),
+        walk_errors: project.walk_errors,
     };
     let save = if args.update_baseline {
         Some(setup.config().baseline.clone().unwrap_or_else(|| setup.root().join(".pymapper-baseline.json")))
@@ -170,6 +173,17 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         print_stats(t0, &setup, &input, &done, &extra);
     }
     Ok(if args.output.exit_zero { ExitCode::SUCCESS } else { ExitCode::from(done.status.code()) })
+}
+
+fn require_targets(loaded: &Loaded, explicit: bool) -> anyhow::Result<()> {
+    let root = &loaded.project.root;
+    let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
+    pipeline::require_paths(&loaded.scope, true, None)?;
+    pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
+    if let Some(p) = loaded.scope.iter().find(|p| !p.starts_with(root)) {
+        anyhow::bail!("{} is outside the project root {}. Check separate projects in separate commands", p.display(), root.display());
+    }
+    Ok(())
 }
 
 /// Everything `check` derives from the configuration before loading the project.
@@ -190,6 +204,7 @@ pub(crate) struct Setup {
 /// The loaded program `check` analyses.
 pub(crate) struct Input<'a> {
     pub ix: &'a Index,
+    pub walk_errors: usize,
     pub imp: &'a Imports,
     /// Call resolution done by the caller (`None`: resolved here when a rule needs it).
     pub calls: Option<&'a ResolvedCalls>,
@@ -251,21 +266,12 @@ impl Setup {
     /// before the expensive work). `baseline`: the `--baseline` flag; `saving`: a new
     /// baseline is saved (the old one is ignored).
     pub fn new(mut loaded: Loaded, cwd: &Path, explicit: bool, baseline: Option<&Path>, saving: bool) -> anyhow::Result<Setup> {
-        let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
-        pipeline::require_paths(&loaded.scope, true, None)?;
-        pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
+        require_targets(&loaded, explicit)?;
         if let Some(b) = baseline {
             loaded.config.baseline = Some(cwd.join(b));
         }
         let config = &loaded.config;
         let root = &loaded.project.root;
-        for p in loaded.scope.iter().filter(|p| !p.starts_with(root)) {
-            warn(format_args!(
-                "{} is outside the project root {} and is not checked (run pymapper on it separately)",
-                p.display(),
-                root.display()
-            ));
-        }
         // A path covering the whole project (`check .` at the root) filters nothing.
         let scope = if loaded.scope.iter().any(|s| root.starts_with(s)) { Vec::new() } else { loaded.scope.clone() };
         check_selectors(config)?;
@@ -389,6 +395,57 @@ impl Setup {
         }
     }
 
+    fn incomplete(&self, input: &Input<'_>, files_checked: u32, hygiene: Option<&Hygiene>) -> output::Incomplete {
+        let ix = input.ix;
+        let mut status = output::Incomplete {
+            walk_errors: input.walk_errors as u32,
+            read_errors: ix.read_errors().len() as u32,
+            ..output::Incomplete::default()
+        };
+        if !ix.facts().diags.is_empty() {
+            for f in 0..ix.file_count() {
+                let run = ix.file_facts(f).diags;
+                if run.is_empty() || ix.file_origin(f) != Origin::FirstParty {
+                    continue;
+                }
+                status.parse_files += 1;
+                if status.parse_files <= 3 {
+                    let d = &ix.facts().diags;
+                    let i = run.start as usize;
+                    warn(format_args!("{}:{}:{}: partial analysis after parser recovery ({:?})",
+                        display_rel(ix.file_path(f), self.root()), d.line[i], d.col[i] + 1,
+                        pymapper_core::extract::facts::diag_kind(d.kind[i])));
+                }
+            }
+            if status.parse_files > 3 {
+                warn(format_args!("{} more files required parser recovery", status.parse_files - 3));
+            }
+        }
+        let requested = &self.loaded.scope;
+        let mut manifest = false;
+        if requested.len() > 1 || files_checked == 0 || status.read_errors > 0 {
+            for path in requested {
+                if path.file_name().is_some_and(|n| n == "pyproject.toml")
+                    && self.engine.is_enabled(rules::codes::UNUSED_DEPENDENCY)
+                    && hygiene.is_some_and(|h| h.checks_manifest(input, path))
+                {
+                    manifest = true;
+                    continue;
+                }
+                if !(0..ix.file_count()).any(|f| ix.file_origin(f) == Origin::FirstParty
+                    && ix.file_path(f).starts_with(path)
+                    && !ix.read_errors().iter().any(|e| e.file == f))
+                {
+                    warn(format_args!("{} matched no readable Python files", path.display()));
+                    status.skipped_targets += 1;
+                }
+            }
+        }
+        status.empty = !manifest && (files_checked == 0
+            || (!requested.is_empty() && status.skipped_targets as usize == requested.len()));
+        status
+    }
+
     /// Analyses `input`, filters and reports the findings (or saves them to the baseline
     /// `save`), and returns the outcome.
     fn check(&self, input: &Input<'_>, fps: Option<Fingerprints>, save: Option<&Path>, args: &OutputArgs) -> anyhow::Result<Done> {
@@ -412,12 +469,16 @@ impl Setup {
             report.retain(|f| f.confidence >= config.min_confidence
                 && in_scope.as_ref().is_none_or(|sc| sc.get(f.loc.file.0 as usize).copied().unwrap_or(false)));
         }
-        if files_checked == 0 && report.is_empty() {
+        let incomplete = self.incomplete(input, files_checked, hygiene.as_ref());
+        if incomplete.empty {
             let under = if scope.is_empty() { &config.paths } else { scope };
-            warn(format_args!(
-                "no first-party Python files found under {} (check `paths`, `src`, `exclude` and .gitignore files)",
-                DisplayPaths(under)
-            ));
+            if !args.watching && (!self.loaded.scope.is_empty() || save.is_some()) {
+                anyhow::bail!("no first-party Python files found under {} (check paths and exclusions)", DisplayPaths(under));
+            }
+            warn(format_args!("no first-party Python files found under {}", DisplayPaths(under)));
+        }
+        if save.is_some() && (incomplete.skipped_targets > 0 || incomplete.read_errors > 0 || incomplete.walk_errors > 0) {
+            anyhow::bail!("some requested inputs could not be analysed, leaving the baseline unchanged");
         }
         let mut closed = false;
         let status = if let Some(path) = save {
@@ -433,7 +494,9 @@ impl Setup {
             let mut opts = Options::from_config(config, args.output_file.is_none() && io::stdout().is_terminal());
             opts.footer = !crate::quiet();
             let notes = LlmNotes::new(self, &modes, files_checked, files_total);
-            let summary = Summary { files_checked, filter, notes: notes.as_run_notes(self.plan.deps_only, args) };
+            let summary = Summary { files_checked, filter, notes: RunNotes {
+                incomplete, ..notes.as_run_notes(self.plan.deps_only, args)
+            } };
             // A closed pipe (`pymapper check | head`) is not an error (`Outcome::Closed`); the
             // exit status still reflects the findings.
             let outcome = timing::time("output", || write_output(args.output_file.as_deref(), |out| {
@@ -565,7 +628,7 @@ impl LlmNotes {
         };
         RunNotes {
             command, root: &self.root, modes: &self.modes, skipped: &self.skipped, filter: &self.filter,
-            exit_zero: args.exit_zero, verification,
+            exit_zero: args.exit_zero, verification, ..RunNotes::default()
         }
     }
 }

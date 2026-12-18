@@ -1000,20 +1000,61 @@ fn paths_outside_the_project_and_symlinks() {
     r.expect_code(1);
     assert!(r.stdout.contains("other/x.py:1:8: PM405"), "{}", r.stdout);
     assert!(!r.stderr.contains("outside the project root"), "{}", r.stderr);
-    // A second path outside the first one's project is not checked, and says so.
+    // Mixed roots must never be silently truncated.
     let r = p.check(&["app", o.to_str().expect("utf-8")]);
-    r.expect_code(0);
-    assert!(r.stderr.contains("is outside the project root") && r.stderr.contains("is not checked"), "{}", r.stderr);
-    assert!(r.stdout.contains("(3 of 3 first-party files)"), "{}", r.stdout);
+    r.expect_code(2);
+    assert!(r.stderr.contains("is outside the project root"), "{}", r.stderr);
+    assert!(r.stdout.is_empty());
 
     // Symlinks are not followed: neither inside the project nor as a positional path.
     std::os::unix::fs::symlink(other.path("other"), p.path("linked")).expect("symlink");
     let r = p.check(&["--confidence", "0"]);
     assert!(!r.stdout.contains("linked") && !r.stdout.contains("x.py"), "{}", r.stdout);
     let r = p.check(&["linked"]);
-    r.expect_code(0);
+    r.expect_code(2);
     assert!(r.stderr.contains("no first-party Python files found under"), "{}", r.stderr);
     assert!(!r.stdout.contains("x.py"), "{}", r.stdout);
+}
+
+#[test]
+fn external_settings_do_not_redirect_the_check() {
+    let p = Project::new("project");
+    p.file("pymapper.toml", "threads=1\n").file("src/app.py", "import json\n");
+    let config = Project::new("settings");
+    config.file("pymapper.toml", "paths=['src']\n").file("src/other.py", "pass\n");
+    let file = config.path("pymapper.toml");
+    for path in ["src/app.py", "."] {
+        let r = p.check(&[path, "--config", file.to_str().unwrap(), "--select", "imports", "--format", "json"]);
+        assert!(r.expect_code(1).stdout.contains("\"path\":\"src/app.py\""), "{}", r.stdout);
+        assert!(r.stdout.contains("\"files_checked\":1"));
+        assert!(!r.stdout.contains("other.py"));
+    }
+}
+
+#[test]
+fn explicit_empty_checks_cannot_replace_a_baseline() {
+    let p = Project::new("excluded");
+    p.file("app.py", "import os\n").file("notes.txt", "").file("pymapper.toml", "");
+    p.file("saved.json", "untouched");
+    p.check(&["--exclude", "app.py", "app.py", "-e"]).expect_code(2);
+    p.check(&["--baseline", "saved.json", "--update-baseline", "notes.txt"]).expect_code(2);
+    assert_eq!(std::fs::read_to_string(p.path("saved.json")).unwrap(), "untouched");
+    let r = p.check(&["app.py", "notes.txt", "--format", "json"]);
+    assert!(r.expect_code(1).stdout.contains("\"skipped_targets\":1"), "{}", r.stdout);
+    assert!(r.stderr.contains("notes.txt"));
+}
+
+#[test]
+fn partial_parses_keep_recovered_findings_and_warn() {
+    let p = Project::new("partial");
+    p.file("app.py", "def broken(:\n");
+    let r = p.check(&[]);
+    assert!(r.expect_code(0).stdout.contains("partial"), "{}", r.stdout);
+    assert!(r.stderr.contains("app.py:1:"), "{}", r.stderr);
+    p.file("another.py", "import json\n");
+    let r = p.check(&["--format", "json", "--select", "PM405"]);
+    assert!(r.expect_code(1).stdout.contains("\"parse_files\":1"), "{}", r.stdout);
+    assert!(r.stdout.contains("another.py"));
 }
 
 #[test]

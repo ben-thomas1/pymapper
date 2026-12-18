@@ -94,7 +94,9 @@ configuration. In the same directory, `pymapper.toml` wins. Inline `--config 'KE
 overrides file settings, and typed flags take priority over both. Unknown keys produce
 an error with the file, line and column.
 
-A configuration file sets the project root to its own directory. Otherwise,
+A discovered config sets the project root to its own directory. An explicit
+`--config FILE` supplies settings relative to the target project root.
+Without a discovered config,
 Pymapper searches for a uv workspace, Git root or Python project. Nested
 projects supply import roots and choose their dead-code modes independently.
 Use `-C DIR` to change working directory before discovery. Check

@@ -19,6 +19,23 @@ pub(crate) struct Hygiene {
 }
 
 impl Hygiene {
+    /// PM602 needs both a declaration and Python code belonging to this project unit.
+    pub fn checks_manifest(&self, input: &Input<'_>, path: &Path) -> bool {
+        let Some(u) = (0..self.decls.len()).find(|&u| self.decls.unit(u).path == path) else { return false };
+        if self.decls.unit(u).status != DeclStatus::Declared {
+            return false;
+        }
+        let ix = input.ix;
+        (0..ix.file_count()).any(|f| {
+            if ix.file_origin(f) != pymapper_core::roots::Origin::FirstParty {
+                return false;
+            }
+            let Some(dir) = ix.file_path(f).parent() else { return false };
+            let unit = input.units.unit_of_dir(dir.as_os_str().as_encoded_bytes());
+            self.decls.effective(unit) == u
+        })
+    }
+
     pub fn analyse(setup: &Setup, input: &Input<'_>, roots: &Roots, findings: &mut Findings) -> Hygiene {
         let ix = input.ix;
         let mut names = Interner::new();

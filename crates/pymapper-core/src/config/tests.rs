@@ -768,8 +768,8 @@ fn isolated_and_explicit_config() {
 
     let l = load_in(&t.0, &Overrides { config_file: Some("conf/custom.toml".into()), ..Overrides::default() });
     assert_eq!(l.config.threads, 9);
-    assert_eq!(l.project.root, t.0.join("conf"));
-    assert_eq!(l.config.cache_dir, t.0.join("conf/c"));
+    assert_eq!(l.project.root, t.0);
+    assert_eq!(l.config.cache_dir, t.0.join("c"));
 
     let l = load_in(&t.0, &Overrides { config_file: Some("conf/pyproject.toml".into()), ..Overrides::default() });
     assert_eq!(l.config.threads, 11);

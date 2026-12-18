@@ -281,6 +281,18 @@ pub(super) fn write_reasons(b: &mut Vec<u8>, f: &Finding) {
     b.push(b']');
 }
 
+pub(super) fn write_incomplete(b: &mut Vec<u8>, info: super::Incomplete) {
+    if info.any() {
+        key(b, "incomplete", false);
+        b.extend_from_slice(b"{\"parse_files\":");
+        push_u32(b, info.parse_files);
+        key_u32(b, "read_errors", info.read_errors);
+        key_u32(b, "walk_errors", info.walk_errors);
+        key_u32(b, "skipped_targets", info.skipped_targets);
+        b.extend_from_slice(if info.empty { b",\"empty\":true}" } else { b",\"empty\":false}" });
+    }
+}
+
 pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mut Out<'_>) {
     let mut msg = String::with_capacity(super::SCRATCH);
     let mut sym = Vec::with_capacity(super::SCRATCH);
@@ -368,6 +380,7 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
     key_u32(b, "baselined", r.baselined());
     key_u32(b, "file_ignored", summary.filter.file_ignored);
     key_u32(b, "below_confidence_hidden", summary.filter.below_confidence.saturating_sub(below_shown));
+    write_incomplete(b, summary.notes.incomplete);
     key(b, "rules", false);
     b.push(b'{');
     let mut first = true;

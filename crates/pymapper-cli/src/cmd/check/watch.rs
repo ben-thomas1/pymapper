@@ -184,6 +184,7 @@ impl Session {
             units: &m.units,
             roots: Some(&m.roots),
             config_evidence: m.config_evidence.as_ref(),
+            walk_errors: m.walk_errors,
         };
         let done = setup.check(&input, None, None, output)?;
         if output.stats {

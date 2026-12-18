@@ -174,6 +174,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         calls: Some(&calls),
         units: &project.units,
         config_evidence: project.config_evidence.as_ref(),
+        walk_errors: project.walk_errors,
     };
     let keep = Keep { ids: true, dead_code: true };
     let analysed = setup.analyse(&input, fps, true, keep)?;

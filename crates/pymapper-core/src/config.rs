@@ -1179,9 +1179,17 @@ pub fn load(cwd: &Path, overrides: &Overrides) -> Result<Loaded, ConfigError> {
     };
     let start_dir = if start.is_file() { start.parent().map_or_else(|| start.clone(), Path::to_path_buf) } else { start };
 
-    let found = if overrides.isolated {
-        None
-    } else if let Some(file) = &overrides.config_file {
+    // An explicit settings file changes the options, never the project being checked.
+    let mut found = if overrides.isolated { None } else { discover(&start_dir, &mut warnings)? };
+    let root = match &found {
+        Some((file, _, _)) => file.parent().unwrap_or(&start_dir).to_path_buf(),
+        None => {
+            let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| normalize(Path::new(&h)));
+            crate::roots::find_project_root(&start_dir, home.as_deref())
+        }
+    };
+    if !overrides.isolated && let Some(file) = &overrides.config_file {
+        warnings.clear();
         let file = normalize(&cwd.join(file));
         let kind = if file.file_name().is_some_and(|n| n == PYPROJECT_FILE) {
             ConfigFileKind::Pyproject
@@ -1189,25 +1197,14 @@ pub fn load(cwd: &Path, overrides: &Overrides) -> Result<Loaded, ConfigError> {
             ConfigFileKind::Standalone
         };
         let text = read(&file)?;
-        Some((file, kind, text))
-    } else {
-        discover(&start_dir, &mut warnings)?
-    };
-
-    let root = match &found {
-        Some((file, _, _)) => file.parent().map_or_else(|| start_dir.clone(), Path::to_path_buf),
-        None => {
-            let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| normalize(Path::new(&h)));
-            crate::roots::find_project_root(&start_dir, home.as_deref())
-        }
-    };
+        found = Some((file, kind, text));
+    }
     let mut config = Config::new(&root);
     let mut diagnostics = Vec::new();
 
     if let Some((file, kind, text)) = &found {
         let origin = file.display().to_string();
-        let base = file.parent().unwrap_or(&root);
-        let source = parse::Source { origin: &origin, text, base };
+        let source = parse::Source { origin: &origin, text, base: &root };
         match kind {
             ConfigFileKind::Standalone => parse::apply_document(&source, &mut config, &mut diagnostics),
             ConfigFileKind::Pyproject => {
@@ -1228,7 +1225,11 @@ pub fn load(cwd: &Path, overrides: &Overrides) -> Result<Loaded, ConfigError> {
         return Err(ConfigError::Invalid { diagnostics });
     }
 
+    let configured = config.paths.len();
     apply_typed(&mut config, &root, cwd, overrides);
+    if let Some(extra) = config.paths.get(configured) {
+        warnings.push(format!("{} extends the configured analysis paths and can change whole-project results", extra.display()));
+    }
     let pyproject = Some(root.join(PYPROJECT_FILE)).filter(|p| p.is_file());
     let project = Project { root, config_file: found.map(|(file, kind, _)| (file, kind)), pyproject };
     Ok(Loaded { project, config, warnings, scope: scope(cwd, overrides) })
