@@ -83,7 +83,7 @@ pub(super) struct Scratch {
     /// unrelated definition or a shadowed import.
     bound: FxHashMap<(Scope, u32), Binding>,
     /// Assignment hints local to a conditional block: depth, scope, name, RHS.
-    conditional: Vec<(usize, Scope, u32, u32)>,
+    conditional: Vec<(usize, Scope, u32, Rhs)>,
     /// (lambda depth, name, active in the body). Defaults read the outer scope.
     lambda_params: Vec<(u32, Token, bool)>,
     /// Loop targets take effect after the iterable, for the body only.
@@ -102,12 +102,23 @@ pub(super) struct Scratch {
     sup_lines: Vec<u32>,
 }
 
+/// Transient source offsets, reusing the space of the two-word binding hints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rhs {
+    at: u32,
+    /// Template in effect at `key = fmt % value` (zero without a saved template).
+    template: u32,
+}
+
+/// Limit work per assignment even inside long conditional blocks.
+const CAPTURE_HINTS: usize = 32;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Binding {
     Visible,
     Local,
     /// Offset of the value, consulted only by computed attribute lookups.
-    Assigned(u32),
+    Assigned(Rhs),
     /// Receiver copied from a visible name, at this point in source order.
     Alias { at: u32, base: Sym },
     /// Keep the same offset for computed lookups and mark lexical reads on the row.
@@ -203,6 +214,9 @@ struct Getattr {
     constructed: bool,
     shape: NameShape,
     plus: bool,
+    /// The literal on the left of `%` supplies both affixes. Tokens in the
+    /// substitution expression must not overwrite its suffix.
+    formatting: bool,
     suffix: Option<(u32, u32)>,
     called: bool,
     qualified: bool,
@@ -247,6 +261,8 @@ struct Builder<'a, S: StrSink, const FULL: bool> {
     main_line: u32,
     /// Offset and kind of the most recent name or attribute.
     last_read: (u32, u8),
+    /// Only inspect a possible template assignment after seeing a `%` token.
+    last_percent: u32,
     /// First attribute and callee in `C(...).field.method()`.
     result: Option<(u32, Token)>,
     /// Callee and returned module of the last literal load.
@@ -329,6 +345,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
         cache_next: 0,
         main_line: 0,
         last_read: (u32::MAX, 0),
+        last_percent: 0,
         result: None,
         loaded: None,
         ga: [Getattr::default(); GA_NEST],
@@ -1236,12 +1253,34 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             && !matches!(a.value, Value::None)
         {
             let h = identifier_hash(name.text(self.src));
+            let at = a.op.end();
+            let mut rhs = Rhs { at, template: 0 };
+            if FULL && !a.unpacked && self.last_percent > at && self.last_percent - at <= MAX_EVIDENCE_STR as u32 {
+                // A second % can be arithmetic inside the substitution.
+                let left = &self.src[at as usize..self.last_percent as usize];
+                let mut name = left.split(|&b| b == b'%').next().unwrap_or_default().trim_ascii();
+                while let Some(inner) = name.strip_prefix(b"(") {
+                    name = inner.trim_ascii_start();
+                }
+                while let Some(inner) = name.strip_suffix(b")") {
+                    name = inner.trim_ascii_end();
+                }
+                if !name.is_empty() && name.iter().copied().all(is_ident_byte)
+                    && let Some(fmt) = self.assigned(identifier_hash(name), CAPTURE_HINTS)
+                {
+                    rhs.template = fmt.at;
+                }
+            }
             if self.cur & B_COND != 0 {
                 if FULL {
-                    self.sc.conditional.push((self.sc.blocks.len(), scope, h, a.op.start + a.op.len));
+                    if !a.unpacked && let Value::Name([v]) = a.value
+                        && let Some(source) = self.assigned(identifier_hash(self.text(*v)), CAPTURE_HINTS)
+                    {
+                        rhs = source;
+                    }
+                    self.sc.conditional.push((self.sc.blocks.len(), scope, h, rhs));
                 }
             } else {
-                let at = a.op.end();
                 if value == ValueKind::Constant {
                     self.constants |= 1 << (h & 63);
                     self.bind(h, Binding::Constant { at, row: self.st.bindings.len() });
@@ -1251,12 +1290,13 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                     let binding = match self.binding(source) {
                         Binding::Visible => Binding::Alias { at, base: value_chain.c },
                         Binding::Alias { base, .. } => Binding::Alias { at, base },
-                        _ => Binding::Assigned(at),
+                        Binding::Assigned(source) => Binding::Assigned(source),
+                        _ => Binding::Assigned(rhs),
                     };
                     self.bind(h, binding);
                     self.sc.aliases.push([(source, value_chain.c), (h, target.c)]);
                 } else {
-                    self.bind(h, Binding::Assigned(at));
+                    self.bind(h, Binding::Assigned(rhs));
                 }
             }
         }
@@ -1434,6 +1474,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     #[inline(always)]
     fn token(&mut self, tok: Token) {
         if !FULL { return; }
+        if tok.kind == crate::lex::TokenKind::Percent {
+            self.last_percent = tok.start;
+        }
         if self.ga_len > 0 {
             self.getattr_token(tok);
         }
@@ -1480,22 +1523,28 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     }
 
     /// Start of the last simple assignment visible from this lookup.
-    fn assigned_value(&self, t: Token) -> Option<&[u8]> {
-        let hash = identifier_hash(t.text(self.src));
-        let at = self.sc.conditional.iter().rev()
+    /// Only direct lookup sites consult all active conditional hints.
+    fn assigned(&self, hash: u32, max_hints: usize) -> Option<Rhs> {
+        self.sc.conditional.iter().rev().take(max_hints)
             .find(|&&(_, scope, h, _)| scope == self.scope() && h == hash)
-            .map(|&(_, _, _, at)| at)
+            .map(|&(_, _, _, rhs)| rhs)
             .or_else(|| match self.binding(hash) {
-                Binding::Assigned(at) | Binding::Constant { at, .. } | Binding::Alias { at, .. } => Some(at),
+                Binding::Assigned(rhs) => Some(rhs),
+                Binding::Constant { at, .. } | Binding::Alias { at, .. } => Some(Rhs { at, template: 0 }),
                 _ => None,
-            })?;
+            })
+    }
+
+    fn assigned_value(&self, t: Token) -> Option<&[u8]> {
+        let at = self.assigned(identifier_hash(t.text(self.src)), usize::MAX)?.at;
         Some(self.src[at as usize..].trim_ascii_start())
     }
 
     /// Reuse the ordinary lookup classifier for saved prefixes and suffixes.
     fn saved_pattern(&self, t: Token) -> Option<(NameShape, Option<(u32, u32)>)> {
         use crate::lex::TokenKind as K;
-        let rhs = self.assigned_value(t)?;
+        let saved = self.assigned(identifier_hash(t.text(self.src)), usize::MAX)?;
+        let rhs = self.src[saved.at as usize..].trim_ascii_start();
         let offset = (self.src.len() - rhs.len()) as u32;
         let mut lx = crate::lex::Lexer::new(rhs);
         let mut ga = Getattr { arg: 1, ..Getattr::default() };
@@ -1506,6 +1555,21 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
                     .then_some((ga.shape, ga.suffix));
             }
             tok.start += offset;
+            if saved.template != 0 && tok.kind == K::Name && ga.shape == NameShape::Start {
+                let template = self.src[saved.template as usize..].trim_ascii_start();
+                let mut value = crate::lex::Lexer::new(template);
+                let mut literal = value.next_token();
+                while literal.kind == K::LPar && value.bracket_depth() <= 8 {
+                    literal = value.next_token();
+                }
+                if literal.kind == K::String
+                    && (0..value.bracket_depth()).all(|_| value.next_token().kind == K::RPar)
+                    && matches!(value.next_token().kind, K::Newline | K::Semi | K::EndOfFile)
+                {
+                    tok = literal;
+                    tok.start += (self.src.len() - template.len()) as u32;
+                }
+            }
             if step_getattr(&mut ga, self.src, tok) {
                 break;
             }
@@ -1513,16 +1577,30 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         None
     }
 
-    /// A receiver alias such as `owner = self` still dispatches on this class.
+    /// Use the last simple assignment before the lookup. Otherwise the
+    /// resolver can associate a reassigned alias with its first receiver.
     fn receiver_alias(&self, t: Token) -> Option<Token> {
         use crate::lex::TokenKind as K;
         let rhs = self.assigned_value(t)?;
-        if !rhs.starts_with(b"self") && !rhs.starts_with(b"cls") {
+        if !rhs.first().copied().is_some_and(is_ident_byte) {
             return None;
         }
         let mut lx = crate::lex::Lexer::new(rhs);
         let mut alias = lx.next_token();
-        if !matches!(alias.text(rhs), b"self" | b"cls") || !matches!(lx.next_token().kind, K::Newline | K::Semi | K::EndOfFile) {
+        let mut end = lx.next_token().kind;
+        if end == K::LPar {
+            for _ in 0..24 {
+                match lx.next_token().kind {
+                    K::RPar if lx.bracket_depth() == 0 => {
+                        end = lx.next_token().kind;
+                        break;
+                    }
+                    K::EndOfFile => return None,
+                    _ => {}
+                }
+            }
+        }
+        if alias.kind != K::Name || !matches!(end, K::Newline | K::Semi | K::EndOfFile) {
             return None;
         }
         alias.start += (self.src.len() - rhs.len()) as u32;
@@ -1738,6 +1816,38 @@ fn is_ident_byte(b: u8) -> bool {
 /// Longest string literal considered as name evidence.
 const MAX_EVIDENCE_STR: usize = 200;
 
+/// Retain the fixed outer parts of a simple percent template without
+/// evaluating its arguments. A preceding concatenation may supply the prefix.
+fn percent_pattern(ga: &mut Getattr, src: &[u8]) -> bool {
+    let (s, len, whole) = match (ga.shape, ga.suffix) {
+        (NameShape::Const(s, len), _) => (s, len, true),
+        (_, Some((s, len))) => (s, len, false),
+        _ => return false,
+    };
+    if len as usize > MAX_EVIDENCE_STR {
+        return false;
+    }
+    let mut parts = src[s as usize..(s + len) as usize].split(|&c| c == b'%');
+    let prefix = parts.next().expect("first part").len() as u32;
+    let mut suffix = None;
+    for part in parts {
+        if part.is_empty() {
+            // A literal %% cannot be part of a Python definition's identifier.
+            ga.shape = NameShape::Const(0, 0);
+            ga.suffix = None;
+            return true;
+        }
+        let Some(tail) = part.strip_prefix(b"s") else { return false };
+        suffix = Some(tail.len() as u32);
+    }
+    let Some(n) = suffix else { return false };
+    if whole {
+        ga.shape = if prefix > 0 { NameShape::Prefix(s, prefix) } else { NameShape::Variable };
+    }
+    ga.suffix = (n != 0).then_some((s + len - n, n));
+    true
+}
+
 /// Advances `ga` by token `t`; returns whether the call ended (its closing bracket, or the
 /// comma after the name argument).
 fn step_getattr(ga: &mut Getattr, src: &[u8], t: Token) -> bool {
@@ -1772,7 +1882,11 @@ fn step_getattr(ga: &mut Getattr, src: &[u8], t: Token) -> bool {
         }
         ga.seen_object = true;
     }
-    if ga.arg == 1 && ga.depth == 0 {
+    if ga.arg == 1 && ga.depth == 0 && t.kind == K::Percent && !ga.formatting {
+        ga.formatting = percent_pattern(ga, src);
+    }
+    if ga.arg == 1 && ga.depth == 0 && (!ga.formatting || (t.kind == K::Plus && ga.shape != NameShape::Const(0, 0))) {
+        ga.formatting = false;
         ga.suffix = match t.kind {
             K::String if ga.plus => string_content(src, t),
             K::FStringMiddle | K::TStringMiddle if ga.shape != NameShape::FStart => Some((t.start, t.len)),

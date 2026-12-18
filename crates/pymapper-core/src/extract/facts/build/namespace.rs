@@ -172,7 +172,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         }
         let prefix = if let NameShape::Prefix(s, l) = key.shape { Some((s, l)) } else { None };
         let (kind, target) = match namespace {
-            Namespace::Object(t) => (DECL_DICTIONARY, t),
+            Namespace::Object(t) => (DECL_DICTIONARY, self.receiver_alias(t).unwrap_or(t)),
             Namespace::Globals if prefix.is_some() || key.suffix.is_some() => (DECL_GLOBAL_LOOKUP, receiver),
             Namespace::Globals => {
                 self.file_flags |= file_flags::OPEN_NAMESPACE;
