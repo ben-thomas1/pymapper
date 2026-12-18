@@ -441,8 +441,11 @@ Both map filters rebuild the scene on the map worker (the scene build time, see 
 
 `findings::analyse` runs the analyses of `pymapper check` once, in the background, with the
 project's configuration: complexity, import cycles, contracts, coupling (with the call graph
-for god classes, reusing the query's call graph) and dead code (with config-file evidence), then the inline suppressions and
-`per-file-ignores`. Below-confidence findings are kept for the confidence slider. Each finding
+for god classes, reusing the query's call graph) and dead code (including configuration
+evidence and configured coverage). It applies inline suppressions, `per-file-ignores`
+and the project's baseline. Below-confidence findings are kept for the confidence
+slider. Open **Analysis warnings** to inspect invalid suppression codes and
+coverage problems. Each finding
 is attached to its symbol, else to the innermost def at its line; a by-node permutation (4
 bytes per finding) gives a node's findings in O(log findings). Duplication (PM501) is not
 run: its fingerprints are only taken by an index load that asks for them, and the GUI's load
@@ -693,6 +696,9 @@ same watcher and incremental update as `pymapper check --watch` (`pymapper_core:
 - **Selection** carries over through the node map (cleared when its node is gone).
 - A changed `pyproject.toml` / `pymapper.toml` reloads from scratch (no transition; the old
   analysis is freed first). A failed reload shows the error and retries on the next change.
+- Edits to config evidence, the configured baseline or the coverage report refresh
+  the overlay. New and removed registry files follow the normal walker rules.
+  Keep external report directories in place during a watch session.
 - Not watched: third-party and stdlib files. The details panel shows the last update: files
   re-extracted / added / removed and the edit-to-map latency with its parts.
 

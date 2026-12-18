@@ -253,6 +253,23 @@ impl PathList {
         self.push_parts(&[path])
     }
 
+    /// Removes `file` from this list: the same path, or another path to the same file (symlinks,
+    /// hard links, `..`), compared by device and inode among the paths with the same file name.
+    /// Used to keep the coverage report (`analysis.coverage`) out of the config-evidence files,
+    /// whatever its contents: it names every function, executed or not.
+    pub fn exclude_file(&mut self, file: &Path) {
+        use std::os::unix::fs::MetadataExt;
+        let id = std::fs::metadata(file).ok().map(|m| (m.dev(), m.ino()));
+        let name = file.file_name();
+        self.remove_if(|p| {
+            if p == file {
+                return true;
+            }
+            let Some(id) = id else { return false };
+            p.file_name() == name && std::fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == id)
+        });
+    }
+
     /// Removes the paths for which `drop` returns true, keeping the order of the others.
     pub fn remove_if(&mut self, mut drop: impl FnMut(&Path) -> bool) {
         let mut out = PathList::default();
@@ -438,6 +455,12 @@ pub fn is_lockfile(name: &[u8]) -> bool {
 #[inline]
 pub fn is_python(name: &[u8]) -> bool {
     name.ends_with(b".py") || name.ends_with(b".pyi")
+}
+
+/// Candidate config evidence among non-Python files. The walk still decides
+/// membership after applying directory, exclusion and ignore rules.
+pub(crate) fn is_config(name: &[u8], globs: &[String]) -> bool {
+    !globs.is_empty() && !is_lockfile(name) && globs.iter().any(|g| wildmatch::wildmatch(g.as_bytes(), name))
 }
 
 /// One ignore file applying to a subtree. Directories without an ignore file share their
@@ -938,11 +961,7 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
                     if opts.projects && name == PYPROJECT && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include {
                         w.projects.push([&task.path[..], name].concat().into_boxed_slice());
                     }
-                    if !opts.configs.is_empty()
-                        && !is_lockfile(name)
-                        && opts.configs.iter().any(|g| wildmatch::wildmatch(g.as_bytes(), name))
-                        && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include
-                    {
+                    if is_config(name, &opts.configs) && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include {
                         w.configs.push([&task.path[..], name].concat().into_boxed_slice());
                     }
                     continue;

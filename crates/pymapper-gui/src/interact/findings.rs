@@ -21,14 +21,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pymapper_core::analysis::deadcode::{self, DeadCodeOptions};
+use pymapper_core::analysis::deadcode::coverage::Coverage;
 use pymapper_core::analysis::{coupling, cycles, hotspot, layers};
-use pymapper_core::config::Config;
-use pymapper_core::extract::facts::sup_kind;
 use pymapper_core::index::{Index, NodeId};
 use pymapper_core::intern::Sym;
+use pymapper_core::output::IndexContext;
 use pymapper_core::query::Query;
 use pymapper_core::rules::codes::{GOD_CLASS, IMPORT_CYCLE};
-use pymapper_core::rules::{self, Arg, FileId, FilterStats, Finding, Findings, Pass, RuleEngine, Severity, SymbolId, Suppressions, SuppressionsBuilder};
+use pymapper_core::rules::{self, Arg, FileId, FilterStats, Finding, Findings, Pass, RuleEngine, Severity, SymbolId};
 use pymapper_core::walk::{Gitignore, Match};
 
 use crate::codemap::load::Analysis;
@@ -76,6 +76,8 @@ pub struct Insights {
     /// Import contract violations whose imported module is loaded.
     pub layer_violations: Vec<LayerViolation>,
     pub filter: FilterStats,
+    /// Problems with coverage or inline suppression directives in this snapshot.
+    pub warnings: Vec<String>,
     /// Analyses that ran, for the panel.
     pub passes: Vec<&'static str>,
     pub elapsed: Duration,
@@ -137,6 +139,7 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
     let engine = RuleEngine::new(config);
     let mut out = Findings::new();
     let mut passes = Vec::new();
+    let mut warnings = Vec::new();
     if engine.should_run(Pass::Hotspot) {
         hotspot::analyse(ix, &engine, &mut out);
         passes.push("complexity");
@@ -159,14 +162,39 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
     if engine.should_run(Pass::DeadCode) {
         let matcher = config.entrypoint_matcher();
         let scripts: Vec<&[u8]> = a.units.all_scripts().iter().map(|s| s.as_bytes()).collect();
-        let opts = DeadCodeOptions::from_config(config, &matcher, Some(&a.units), &scripts).with_config_evidence(a.config_evidence.as_ref());
+        let coverage = config.analysis.coverage.as_ref().and_then(|path| match Coverage::load(ix, path, &a.root) {
+            Ok(c) => {
+                let s = c.stats();
+                if s.matched == 0 && s.report_files > 0 {
+                    warnings.push(format!("{} matches no analysed file", path.display()));
+                }
+                if s.stale_files > 0 {
+                    warnings.push(format!("{} contains stale line numbers for {} files", path.display(), s.stale_files));
+                }
+                Some(c)
+            }
+            Err(e) => {
+                warnings.push(format!("Ignoring invalid coverage report {}: {e}", path.display()));
+                None
+            }
+        });
+        let opts = DeadCodeOptions::from_config(config, &matcher, Some(&a.units), &scripts)
+            .with_config_evidence(a.config_evidence.as_ref())
+            .with_coverage(coverage.as_ref());
         deadcode::analyse(ix, imp, a.calls(), &opts, &engine, &mut out);
         passes.push("dead code");
     }
-    let sup = suppressions(ix);
-    let per_file = per_file_ignores(config);
-    let filter = engine.filter(&mut out, &sup, true, |f, i| per_file.get(i).and_then(Option::as_ref).is_some_and(|gi| per_file_matches(ix, &a.root, gi, f)));
+    let sup = rules::suppressions_builder(ix, |f, line, code, _| {
+        let file = ix.file_path(f).strip_prefix(&a.root).unwrap_or(ix.file_path(f));
+        let code = String::from_utf8_lossy(code);
+        warnings.push(format!("{}:{line} invalid suppression [{}] suppresses nothing", file.display(), code));
+    }).build();
+    let filter = engine.filter(&mut out, &sup, true, |f, i| per_file_matches(ix, &a.root, &a.per_file[i], f));
     drop(sup);
+    if let Some(baseline) = &a.baseline {
+        let ctx = IndexContext::new(ix, &a.root, &config.contracts);
+        baseline.filter_findings(&mut out, &ctx, config.min_confidence);
+    }
     // Worst first, then by location (deterministic).
     out.sort_by(|x, y| {
         let sev = |f: &Finding| std::cmp::Reverse(f.rule.def().severity);
@@ -189,7 +217,7 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
     let badges = Arc::new(Badges { min_conf, list: badges(ix, &out, &nodes, min_conf) });
     let mut by_node: Vec<u32> = (0..nodes.len() as u32).filter(|&i| nodes[i as usize] != NO_NODE).collect();
     by_node.sort_unstable_by_key(|&i| (nodes[i as usize], i));
-    Insights { findings: out, nodes, by_node, badges, cycles: cycles_ix, layer_violations: layer_ix, filter, passes, elapsed: t.elapsed() }
+    Insights { findings: out, nodes, by_node, badges, cycles: cycles_ix, layer_violations: layer_ix, filter, warnings, passes, elapsed: t.elapsed() }
 }
 
 /// The module an argument names: a symbol, or an interned dotted name of a loaded module.
@@ -259,48 +287,6 @@ fn badges(ix: &Index, findings: &Findings, nodes: &[NodeId], min_conf: u8) -> Ve
             let i = v as usize;
             Badge { node: v, direct: direct[i], subtree: subtree[i], worst: sev_of(sev[i] & 0x0f), worst_direct: sev_of(sev[i] >> 4) }
         })
-        .collect()
-}
-
-/// Inline `# pymapper: ignore[...]` and F401 `# noqa` suppressions of every file (as the CLI
-/// pipeline; malformed codes suppress nothing).
-pub fn suppressions(ix: &Index) -> Suppressions {
-    let mut b = SuppressionsBuilder::new();
-    let st = &ix.facts().suppressions;
-    let mut entries = Vec::new();
-    for f in 0..ix.file_count() {
-        let range = ix.file_facts(f).suppressions.range();
-        if range.is_empty() {
-            continue;
-        }
-        entries.clear();
-        let view = ix.file_view(f);
-        for r in range {
-            let line = st.line[r];
-            if st.kind[r] == sup_kind::NOQA_F401 {
-                entries.push(rules::noqa_f401(line));
-                continue;
-            }
-            if st.kind[r] == sup_kind::ALL {
-                rules::parse_codes(line, None, &mut entries, |_| {});
-            }
-            for &s in view.chain(st.codes[r]) {
-                rules::parse_codes(line, Some(ix.str(s)), &mut entries, |_| {});
-            }
-        }
-        b.push_file(FileId(f), &entries);
-    }
-    b.build()
-}
-
-/// `per-file-ignores` patterns compiled once each (`None`: an invalid pattern, which ignores
-/// nothing here; `pymapper check` reports it).
-fn per_file_ignores(config: &Config) -> Vec<Option<Gitignore>> {
-    config
-        .rules
-        .per_file_ignores
-        .iter()
-        .map(|e| Gitignore::check_pattern(e.pattern.as_bytes()).ok().map(|()| Gitignore::from_patterns(&[e.pattern.as_bytes()])))
         .collect()
 }
 

@@ -99,6 +99,17 @@ impl Cycle {
 }
 
 impl Watch {
+    fn error(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Line::Err(l)) if l.starts_with("pymapper: error:") => return l,
+                Ok(_) => {}
+                Err(e) => panic!("no error line: {e:?}"),
+            }
+        }
+    }
+
     /// Reads until the next report summary on stdout and status line on stderr
     /// (`pymapper: watching ...` or `... file(s) changed ...`); the two pipes are read by
     /// separate threads, so they may arrive in either order.
@@ -185,24 +196,91 @@ fn watch_rechecks_after_edits_new_files_deletes_and_config_changes() {
 #[test]
 fn watch_survives_a_broken_config_and_recovers() {
     let p = demo();
-    let mut w = p.spawn(&["--no-cache"]);
+    let outside = Project::new("outside");
+    let mut w = outside.spawn(&["--no-cache", p.dir.to_str().unwrap()]);
     w.cycle();
     settle();
     p.file("pyproject.toml", "[tool.pymapper\n");
     // The error is printed and the next change retried.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut saw_error = false;
-    while !saw_error {
-        match w.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Line::Err(l)) if l.starts_with("pymapper: error:") => saw_error = true,
-            Ok(_) => {}
-            Err(e) => panic!("no error line: {e:?}"),
-        }
-    }
+    w.error();
     settle();
     p.file("pyproject.toml", "[project]\nname = \"demo\"\nversion = \"0\"\n");
     let c = w.cycle();
     assert!(c.has("pkg.a:unused"), "{:?}", c.out);
+}
+
+#[test]
+fn watch_retries_semantic_errors_after_reload_and_update() {
+    let p = Project::new("contract");
+    let cfg = "[[contracts]]\nname='ban'\nkind='forbidden'\nsource=['app']\nforbidden=['db']\n";
+    p.file("pymapper.toml", cfg).file("app.py", "import db\n").file("db.py", "");
+    let mut w = p.spawn(&["-n", "--select", "PM303"]);
+    assert!(w.cycle().has("PM303"));
+    settle();
+    p.file("pymapper.toml", &cfg.replace("'app'", "'typo'"));
+    assert!(w.error().contains("typo"));
+    p.file("pymapper.toml", cfg);
+    assert!(w.cycle().has("PM303"));
+    std::fs::remove_file(p.dir.join("app.py")).unwrap();
+    assert!(w.error().contains("app"));
+    p.file("app.py", "import db\n");
+    assert!(w.cycle().has("PM303"));
+}
+
+#[test]
+fn watch_follows_new_replaced_renamed_and_removed_evidence() {
+    let p = Project::new("registry");
+    p.file("pymapper.toml", "mode='application'\n[analysis]\nconfig-evidence-globs=['*.registry']\n")
+        .file(".gitignore", "ignored.registry\n")
+        .file("app.py", "def hook(): pass\nif __name__ == '__main__': pass\n");
+    let mut w = p.spawn(&["--select", "PM401"]);
+    assert!(w.cycle().has("PM401"));
+    settle();
+    p.file("ignored.registry", "handler: app.hook\n")
+        .file("unused.yaml", "handler: app.hook\n")
+        .file("hooks.registry", "handler: app.hook\n");
+    assert!(w.cycle().has("All checks passed"));
+    p.file("temp", "handler: app.other\n");
+    std::fs::rename(p.dir.join("temp"), p.dir.join("hooks.registry")).unwrap();
+    assert!(w.cycle().has("PM401"));
+    p.file("hooks.registry", "handler: app.hook\n");
+    assert!(w.cycle().has("All checks passed"));
+    std::fs::rename(p.dir.join("hooks.registry"), p.dir.join("temp")).unwrap();
+    assert!(w.cycle().has("PM401"));
+    std::fs::rename(p.dir.join("temp"), p.dir.join("hooks.registry")).unwrap();
+    assert!(w.cycle().has("All checks passed"));
+    std::fs::remove_file(p.dir.join("hooks.registry")).unwrap();
+    assert!(w.cycle().has("PM401"));
+}
+
+#[test]
+fn watch_follows_custom_config_and_external_reports() {
+    let p = Project::new("policy");
+    let reports = Project::new("reports");
+    p.file("app.py", "def hook():\n    return 1\nif __name__ == '__main__': pass\n")
+        .file("policy.toml", "mode='application'\n");
+    let baseline = r#"{"version":1,"tool":"pymapper","entries":[]}"#;
+    let coverage = r#"{"files":{}}"#;
+    reports.file("base.json", baseline).file("coverage.json", coverage);
+    let mut w = p.spawn(&[
+        "-n", "--select", "PM401", "--config", "policy.toml",
+        "--baseline", reports.dir.join("base.json").to_str().unwrap(),
+        "--coverage", reports.dir.join("coverage.json").to_str().unwrap(),
+    ]);
+    assert!(w.cycle().has("PM401"));
+    settle();
+    p.file("policy.toml", "mode='library'\n");
+    assert!(w.cycle().has("All checks passed"));
+    p.file("policy.toml", "mode='application'\n");
+    assert!(w.cycle().has("PM401"));
+    reports.file("base.json", &baseline.replace("[]", r#"[{"code":"PM401","id":"app:hook"}]"#));
+    assert!(w.cycle().has("All checks passed"));
+    reports.file("base.json", baseline);
+    assert!(w.cycle().has("PM401"));
+    reports.file("coverage.json", r#"{"files":{"app.py":{"executed_lines":[1,2],"missing_lines":[]}}}"#);
+    assert!(w.cycle().has("All checks passed"));
+    reports.file("coverage.json", coverage);
+    assert!(w.cycle().has("PM401"));
 }
 
 #[test]

@@ -158,6 +158,18 @@ pub fn overlays(ui: &mut egui::Ui, it: &mut Interaction) {
                 st.violations,
                 st.badges
             ));
+            let load = it.ctx.as_ref().map_or(&[][..], |ctx| ctx.map.analysis.warnings.as_slice());
+            let count = ins.warnings.len() + load.len();
+            if count > 0 {
+                ui.collapsing(format!("Analysis warnings ({count})"), |ui| {
+                    for message in ins.warnings.iter().chain(load).take(10) {
+                        ui.label(message);
+                    }
+                    if count > 10 {
+                        ui.weak(format!("{} more warnings", count - 10));
+                    }
+                });
+            }
         }
     }
     ui.separator();

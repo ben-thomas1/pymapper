@@ -198,6 +198,55 @@ fn worker_applies_file_changes_and_reloads_on_config_changes() {
     assert!(find(up.map.analysis.index(), "app.util:fresh").is_some());
 }
 
+fn unused_functions(a: &Analysis) -> Vec<String> {
+    let q = pymapper_core::query::Query::new(a.index(), a.imports(), a.calls());
+    let ins = crate::interact::findings::analyse(a, &q);
+    ins.findings.as_slice().iter()
+        .filter(|f| f.rule.code() == 401 && f.confidence >= a.config.min_confidence)
+        .map(|f| a.index().qid_string(f.symbol.0))
+        .collect()
+}
+
+#[test]
+fn watched_findings_follow_evidence_and_python_edits() {
+    let src = "def hook(): pass\nif __name__ == '__main__': pass\n";
+    let p = TempProject::new(&[("app.py", src), ("pymapper.toml", "[rules]\nselect=['PM401']\n")]);
+    let params = LoadParams { isolated: false, ..p.params(true) };
+    let w = MapWorker::spawn(params, MapParams::default(), Request::default(), Arc::new(|| {})).expect("spawn");
+    assert_eq!(unused_functions(&w.wait().unwrap().map.analysis), ["app:hook"]);
+    std::thread::sleep(Duration::from_millis(100));
+    p.write("hooks.yaml", "handler: app.hook\n");
+    assert!(unused_functions(&next_update(&w).map.analysis).is_empty());
+    p.write("app.py", &format!("{src}# save\n"));
+    assert!(unused_functions(&next_update(&w).map.analysis).is_empty());
+    p.write("hooks.yaml", "handler: app.other\n");
+    assert_eq!(unused_functions(&next_update(&w).map.analysis), ["app:hook"]);
+}
+
+#[test]
+fn findings_apply_coverage_baselines_and_report_bad_suppressions() {
+    let p = TempProject::new(&[
+        ("pymapper.toml", "baseline='base.json'\n[rules]\nselect=['PM401']\n[analysis]\ncoverage='cov.json'\n"),
+        ("app.py", "def used():\n    return 1\ndef old(): pass\ndef gone(): pass  # pymapper: ignore[PM999]\nif __name__ == '__main__': pass\n"),
+        ("base.json", r#"{"version":1,"tool":"pymapper","entries":[{"code":"PM401","id":"app:old"}]}"#),
+        ("cov.json", r#"{"files":{"app.py":{"executed_lines":[1,2],"missing_lines":[]}}}"#),
+    ]);
+    let params = LoadParams { isolated: false, ..p.params(true) };
+    let mut a = load(&params, &|_| {}).unwrap();
+    assert_eq!(unused_functions(&a), ["app:gone"]);
+    let q = pymapper_core::query::Query::new(a.index(), a.imports(), a.calls());
+    let warnings = crate::interact::findings::analyse(&a, &q).warnings;
+    assert!(warnings.iter().any(|w| w.contains("PM999")), "{warnings:?}");
+    drop(q);
+    p.write("base.json", r#"{"version":1,"tool":"pymapper","entries":[]}"#);
+    p.write("cov.json", r#"{"files":{}}"#);
+    let changes = Changes { baseline: true, coverage: true, ..Changes::default() };
+    let (diff, st, _) = a.update(&changes, &mut Vec::new());
+    assert_eq!(diff.node_map.len(), a.index().node_count() as usize);
+    assert_eq!(st.reextracted, 0);
+    assert_eq!(unused_functions(&a), ["app:used", "app:old", "app:gone"]);
+}
+
 #[test]
 fn views_carry_the_selection_over_an_update() {
     let mut v = Views::new(Arc::new(|| {}));

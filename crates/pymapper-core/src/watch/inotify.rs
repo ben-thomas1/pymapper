@@ -48,13 +48,15 @@ struct Reader {
     wds: FxHashMap<i32, Box<[u8]>>,
     /// Watch descriptors of the roots: losing one means rescanning.
     roots: Vec<i32>,
+    /// Descriptors from this offset onwards watch only individual files' parents.
+    recursive: usize,
     queue: Arc<Queue>,
     /// Scratch for nul-terminated paths.
     cpath: Vec<u8>,
 }
 
 impl Backend {
-    pub fn start(roots: &[PathBuf], queue: Arc<Queue>, _opts: &WatchOptions) -> Result<Backend, WatchError> {
+    pub fn start(roots: &[PathBuf], recursive: usize, queue: Arc<Queue>, _opts: &WatchOptions) -> Result<Backend, WatchError> {
         // SAFETY: plain syscall without pointers.
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
@@ -68,8 +70,8 @@ impl Backend {
             return Err(WatchError::Io(e));
         }
         // From here on the reader owns `fd` and the read end (closed by its `Drop`).
-        let mut r = Reader { fd, stop_r: pipe[0], wds: FxHashMap::default(), roots: Vec::new(), queue, cpath: Vec::new() };
-        for root in roots {
+        let mut r = Reader { fd, stop_r: pipe[0], wds: FxHashMap::default(), roots: Vec::new(), recursive, queue, cpath: Vec::new() };
+        for (i, root) in roots.iter().enumerate() {
             match r.add(root.as_os_str().as_bytes()) {
                 Ok(wd) => r.roots.push(wd),
                 Err(e) => {
@@ -78,7 +80,9 @@ impl Backend {
                     return Err(WatchError::Root(root.clone(), e));
                 }
             }
-            r.add_subdirs(root.as_os_str().as_bytes());
+            if i < recursive {
+                r.add_subdirs(root.as_os_str().as_bytes());
+            }
         }
         let thread = std::thread::Builder::new().name("pymapper-watch".to_owned()).spawn(move || r.run());
         match thread {
@@ -233,7 +237,7 @@ impl Reader {
         let items: Vec<([&[u8]; 3], u8)> = items.collect();
         self.queue.push(items.iter().map(|(p, f)| (&p[..], *f)));
         for &(wd, mask, s, e) in events {
-            if mask & libc::IN_ISDIR == 0 || s == e || skipped(&buf[s..e]) {
+            if mask & libc::IN_ISDIR == 0 || s == e || skipped(&buf[s..e]) || self.roots[self.recursive..].contains(&wd) {
                 continue;
             }
             if mask & (libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM) == 0 {

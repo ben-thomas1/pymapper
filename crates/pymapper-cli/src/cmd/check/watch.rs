@@ -19,18 +19,17 @@
 //! worker thread count (`threads`) needs a restart.
 
 use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::Context;
+use pymapper_core::analysis::deadcode::coverage::CoverageError;
 use pymapper_core::analysis::dupes::DupesParams;
 use pymapper_core::incremental::{Program, UpdateStats};
-use pymapper_core::intern::FxHashSet;
 use pymapper_core::resolve::Attribution;
 use pymapper_core::timing;
-use pymapper_core::watch::{self, Batch, Wait, WatchOptions, Watcher};
+use pymapper_core::watch::{self, Batch, ProjectWatch, Wait, Watcher};
 
 use super::{Args, Done, Extra, Input, OutputArgs, Setup, print_stats};
 use crate::cmd::config::load_overrides;
@@ -47,16 +46,15 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let overrides = args.config.into_overrides(args.paths);
     let tty = args.output.output_file.is_none() && !crate::quiet() && is_tty();
     let mut threads = false;
-    let mut first = true;
+    let mut previous: Option<(Watcher, PathBuf)> = None;
     let mut batch = Batch::new();
     loop {
         let t0 = Instant::now();
         let mut setup = match load_setup(&cwd, &overrides, explicit, args.baseline.as_deref()) {
             Ok(s) => s,
-            Err(e) if !first => {
+            Err(e) if let Some((watcher, root)) = &previous => {
                 let _ = writeln!(io::stderr().lock(), "pymapper: error: {e:#}");
-                // Wait for the next change anywhere under the working directory.
-                wait_for_change(&cwd, &mut batch)?;
+                wait_for_change(watcher, root, &mut batch)?;
                 continue;
             }
             Err(e) => return Err(e),
@@ -65,55 +63,41 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             pipeline::configure_threads(setup.config().threads)?;
             threads = true;
         }
-        if DupesParams::from_engine(&setup.engine).is_some() {
-            if setup.plan.ran == 1 {
-                anyhow::bail!("duplication (PM501) cannot run in watch mode");
-            }
-            warn(format_args!("duplication (PM501, `analysis.dupes`) is not checked in watch mode"));
-        }
         let root = setup.root().to_path_buf();
         // Watch before loading: edits made during the load are picked up by the first update.
-        let watcher = Watcher::new(&[&root], WatchOptions::default())?;
-        let mut session = Session::load(&setup);
+        let paths = ProjectWatch::new(&setup.loaded.project, setup.config());
+        let watcher = paths.start()?;
+        let reloading = previous.take().is_some();
+        let mut session = Session::load(&setup, args.output.output_file.as_deref());
         if tty {
             clear_screen();
         }
-        let done = session.check(&setup, t0, &args.output)?;
-        status_line(format_args!("watching {} for changes (Ctrl-C to stop); checked in {} ms", root.display(), t0.elapsed().as_millis()));
-        if done.closed {
-            return Ok(ExitCode::from(done.status.code()));
+        if let Some(done) = session.check(&setup, t0, &args.output, reloading)? {
+            status_line(format_args!("watching {} for changes (Ctrl-C to stop); checked in {} ms", root.display(), t0.elapsed().as_millis()));
+            if done.closed {
+                return Ok(ExitCode::from(done.status.code()));
+            }
         }
         // The report can itself match a config-evidence glob. Resolve it after its first
         // write so that a new path and a symlink both match the watcher's absolute paths.
         let report = args.output.output_file.as_ref().map(|p| p.canonicalize()).transpose()
-            .context("cannot resolve watched output file")?;
-        first = false;
+            .context("cannot resolve watched output file")?.map(|p| paths.event_path(&p));
         loop {
             match watcher.wait(&mut batch, None) {
                 Wait::Ready => {}
                 Wait::Timeout => continue,
                 Wait::Stopped => anyhow::bail!("file watching stopped unexpectedly"),
             }
-            if !batch.rescan() && report.as_ref().is_some_and(|r| batch.paths().all(|p| p == r)) {
-                continue;
-            }
             let t0 = batch.first_event().unwrap_or_else(Instant::now);
-            let changes = watch::classify(&batch, session.program.index(), &root);
+            let changes = paths.classify(&batch, session.program.index(), &session.meta.configs, report.as_deref());
             if changes.reload {
                 break;
             }
-            let extra = session.extra_inputs(&mut setup, &batch);
-            if changes.is_empty() && !extra {
-                continue;
-            }
-            let (st, n) = session.update(&setup, &changes);
-            if st.reextracted == 0 && st.added == 0 && st.removed == 0 && !extra {
-                continue;
-            }
+            let Some((st, n)) = session.update(&mut setup, &changes, report.as_deref()) else { continue };
             if tty {
                 clear_screen();
             }
-            let done = session.check(&setup, t0, &args.output)?;
+            let Some(done) = session.check(&setup, t0, &args.output, true)? else { continue };
             if args.output.stats {
                 print_update(&st);
             }
@@ -126,19 +110,26 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::from(done.status.code()));
             }
         }
-        // Configuration changed: drop everything (the watcher first) and load again.
-        drop(watcher);
+        // A failed reload must still see repairs in the same project, including
+        // saves that happened while parsing the bad configuration.
+        previous = Some((watcher, root));
     }
 }
 
 fn load_setup(cwd: &Path, overrides: &pymapper_core::config::Overrides, explicit: bool, baseline: Option<&Path>) -> anyhow::Result<Setup> {
     let loaded = timing::time("config", || load_overrides(cwd, overrides))?;
-    Setup::new(loaded, cwd, explicit, baseline, false)
+    let setup = Setup::new(loaded, cwd, explicit, baseline, false)?;
+    if DupesParams::from_engine(&setup.engine).is_some() {
+        if setup.plan.ran == 1 {
+            anyhow::bail!("duplication (PM501) cannot run in watch mode");
+        }
+        warn(format_args!("duplication (PM501, `analysis.dupes`) is not checked in watch mode"));
+    }
+    Ok(setup)
 }
 
 /// Blocks until something changes under `dir` (after a failed reload).
-fn wait_for_change(dir: &Path, batch: &mut Batch) -> anyhow::Result<()> {
-    let w = Watcher::new(&[dir], WatchOptions::default())?;
+fn wait_for_change(w: &Watcher, dir: &Path, batch: &mut Batch) -> anyhow::Result<()> {
     status_line(format_args!("fix the configuration; watching {} for changes", dir.display()));
     loop {
         match w.wait(batch, None) {
@@ -166,15 +157,22 @@ struct Meta {
 }
 
 impl Session {
-    fn load(setup: &Setup) -> Session {
-        let u = pipeline::load_unresolved(&setup.loaded, None);
+    fn load(setup: &Setup, report: Option<&Path>) -> Session {
+        let mut u = pipeline::load_unresolved(&setup.loaded, None);
+        if let Some(path) = report && let Ok(path) = path.canonicalize() {
+            let n = u.configs.len();
+            u.configs.exclude_file(&path);
+            if u.configs.len() != n {
+                u.config_evidence = pipeline::load_config_evidence(setup.config(), &u.configs);
+            }
+        }
         let attr = Attribution::from_roots(&u.roots);
         let program = timing::time("incremental.load", || Program::from_parts(u.index, attr, setup.needs_calls()));
         let meta = Meta { units: u.units, roots: u.roots, cache: u.cache, walk_errors: u.walk_errors, config_evidence: u.config_evidence, configs: u.configs };
         Session { program, meta }
     }
 
-    fn check(&self, setup: &Setup, t0: Instant, output: &OutputArgs) -> anyhow::Result<Done> {
+    fn check(&self, setup: &Setup, t0: Instant, output: &OutputArgs, retry: bool) -> anyhow::Result<Option<Done>> {
         let m = &self.meta;
         let input = Input {
             ix: self.program.index(),
@@ -184,58 +182,59 @@ impl Session {
             roots: Some(&m.roots),
             config_evidence: m.config_evidence.as_ref(),
         };
-        let done = setup.check(&input, None, None, output)?;
+        // Coverage and contracts can become invalid after any edit, including
+        // removal of a source file. Output I/O errors remain fatal.
+        let done = match setup.check(&input, None, None, output) {
+            Err(e) if retry && (e.is::<CoverageError>() || !e.is::<io::Error>()) => {
+                let _ = writeln!(io::stderr().lock(), "pymapper: error: {e:#}");
+                status_line(format_args!("waiting for the next change to retry"));
+                return Ok(None);
+            }
+            result => result?,
+        };
         if output.stats {
             let extra = Extra { cache: m.cache.as_ref(), walk_errors: m.walk_errors, config_evidence: m.config_evidence.as_ref() };
             print_stats(t0, setup, &input, &done, &extra);
         }
-        Ok(done)
+        Ok(Some(done))
     }
 
-    /// Whether `batch` touches a non-Python input of the checks: the coverage report (read by
-    /// every check), the baseline or a config-evidence file (both read again here). A baseline
-    /// that became unreadable or invalid is reported and the previous one kept.
-    fn extra_inputs(&mut self, setup: &mut Setup, batch: &Batch) -> bool {
-        let hits = |p: &Path| batch.paths().any(|q| q == p);
-        let mut any = setup.coverage_path.as_deref().is_some_and(hits);
-        if let Some(path) = setup.config().baseline.as_deref().filter(|p| hits(p)) {
+    /// Returns None when no input changed after applying the walk's filters.
+    fn update(&mut self, setup: &mut Setup, changes: &watch::Changes<'_>, report: Option<&Path>) -> Option<(UpdateStats, usize)> {
+        if changes.is_empty() {
+            return None;
+        }
+        if changes.baseline && let Some(path) = setup.config().baseline.as_deref() {
             match super::read_baseline(path) {
                 Ok(b) => setup.baseline = Some(b),
                 Err(e) => warn(format_args!("{e:#}; keeping the previous baseline")),
             }
-            any = true;
         }
-        let config = setup.config();
-        if self.meta.config_evidence.is_some() {
-            let configs = &self.meta.configs;
-            let set: FxHashSet<&[u8]> = (0..configs.len()).map(|i| configs.get_bytes(i)).collect();
-            if batch.paths().any(|p| set.contains(p.as_os_str().as_bytes())) {
-                self.meta.config_evidence = pipeline::load_config_evidence(config, configs);
-                any = true;
-            }
-        }
-        any
-    }
-
-    /// Applies `changes`; returns the update counters and the number of changed paths.
-    fn update(&mut self, setup: &Setup, changes: &watch::Changes<'_>) -> (UpdateStats, usize) {
-        let config = setup.config();
         let m = &mut self.meta;
-        let mut walked = None;
-        let (_, st) = watch::update(&mut self.program, changes, || {
-            let (inputs, configs, errors) = pipeline::rewalk(&m.roots, &setup.loaded);
-            walked = Some((configs, errors));
-            inputs
-        });
-        if let Some((configs, errors)) = walked {
-            m.walk_errors = errors;
-            if m.config_evidence.is_some() && configs != m.configs {
-                m.config_evidence = pipeline::load_config_evidence(config, &configs);
-            }
-            m.configs = configs;
+        let mut evidence = changes.evidence;
+        // A registry edit alone needs no program update.
+        let st = if changes.rewalk || !changes.changed.is_empty() {
+            watch::update(&mut self.program, changes, || {
+                let (inputs, mut configs, errors) = pipeline::rewalk(&m.roots, &setup.loaded);
+                if let Some(path) = report {
+                    configs.exclude_file(path);
+                }
+                m.walk_errors = errors;
+                evidence |= configs != m.configs;
+                m.configs = configs;
+                inputs
+            }).1
+        } else {
+            UpdateStats::default()
+        };
+        if evidence {
+            m.config_evidence = pipeline::load_config_evidence(setup.config(), &m.configs);
+        }
+        if st.reextracted == 0 && st.added == 0 && st.removed == 0 && !evidence && !changes.coverage && !changes.baseline {
+            return None;
         }
         let n = if changes.all { st.reextracted as usize } else { changes.changed.len() + (st.added + st.removed) as usize };
-        (st, n)
+        Some((st, n))
     }
 }
 

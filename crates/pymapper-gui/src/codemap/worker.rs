@@ -28,13 +28,12 @@
 //! details pause. Watch mode lays out in pre-order ([`Order::Preorder`]) so cells keep
 //! their place when sizes change.
 
-use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use pymapper_core::index::NodeId;
 use pymapper_core::layout::{Order, SizeMetric};
-use pymapper_core::watch::{self, Batch, Changes, Wait, WatchOptions, Watcher, Waker};
+use pymapper_core::watch::{Batch, Changes, Wait, Watcher, Waker};
 
 use super::load::{self, Analysis, LoadParams};
 use super::scene::{Legend, SceneParams};
@@ -257,10 +256,10 @@ fn set_status(s: &Shared, status: Status, notify: &Notify) {
     notify();
 }
 
-/// Starts (or restarts) the watch thread on `root`. Failures are recorded in the state: the
+/// Starts (or restarts) the watch thread for this analysis. Failures are recorded in the state: the
 /// map keeps working without updates.
-fn start_watch(s: &Arc<Shared>, root: &Path, notify: &Notify) {
-    let w = match Watcher::new(&[root], WatchOptions::default()) {
+fn start_watch(s: &Arc<Shared>, a: &Analysis, notify: &Notify) {
+    let w = match a.start_watch() {
         Ok(w) => w,
         Err(e) => {
             s.lock().watch_error = Some(e.to_string());
@@ -323,7 +322,7 @@ fn run(s: &Arc<Shared>, load: &LoadParams, params: MapParams, notify: &Notify) {
     if load.watch
         && let Some(a) = &analysis
     {
-        start_watch(s, &a.root, notify);
+        start_watch(s, a, notify);
     }
     let mut map: Option<Arc<CodeMap>> = None;
     let mut last: Option<Request> = None;
@@ -408,11 +407,14 @@ fn merge<'b>(batches: &'b [Batch], a: Option<&Analysis>) -> Changes<'b> {
         return out;
     };
     for b in batches {
-        let c = watch::classify(b, a.index(), &a.root);
+        let c = a.classify(b);
         out.changed.extend(c.changed);
         out.rewalk |= c.rewalk;
         out.reload |= c.reload;
         out.all |= c.all;
+        out.evidence |= c.evidence;
+        out.baseline |= c.baseline;
+        out.coverage |= c.coverage;
         out.ignored += c.ignored;
     }
     out.changed.sort_unstable();
@@ -504,14 +506,12 @@ fn apply_batches(
     drop(changes);
     recycle(s, &mut batches);
     let a = if reload {
-        let old_root = owned.as_ref().map(|a| a.root.clone());
         // Free the old analysis before loading the new one (no two venv indexes at once).
         drop(owned);
         match load::load(load, &|_| {}) {
             Ok(new) => {
-                if old_root.as_ref() != Some(&new.root) {
-                    start_watch(s, &new.root, notify);
-                }
+                // The root can stay the same while an external report moves.
+                start_watch(s, &new, notify);
                 new
             }
             Err(e) => {

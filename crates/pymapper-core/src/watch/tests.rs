@@ -250,6 +250,46 @@ fn classify_sorts_paths_into_changed_rewalk_reload() {
 }
 
 #[test]
+fn project_watch_filters_the_report_even_in_mixed_batches() {
+    use crate::config::{Config, ConfigFileKind, Project};
+    use crate::walk::PathList;
+    let d = TempDir::new("report");
+    let root = d.path().join("src");
+    let app = d.write("src/app.py", "def hook(): pass\n");
+    let report = d.write("src/out.json", "{}");
+    let settings = d.write("shared/settings.toml", "").canonicalize().unwrap();
+    let other = d.write("shared/pymapper.toml", "");
+    let hooks = d.write("src/hooks.yaml", "");
+    let p = load(&root);
+    let project = Project { root: root.clone(), config_file: Some((settings.clone(), ConfigFileKind::Standalone)), pyproject: None };
+    let mut config = Config::new(&root);
+    config.preview = true;
+    let baseline = d.write("src/base.json", "");
+    let alias = d.path().join("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    config.baseline = Some(alias.join("base.json"));
+    let watch = ProjectWatch::new(&project, &config);
+    let mut listed = PathList::default();
+    let batch = batch_of(&[(&bytes(&report), 0), (&bytes(&other), 0)]);
+    assert!(watch.classify(&batch, p.index(), &listed, Some(&report)).is_empty());
+    let batch = batch_of(&[(&bytes(&report), 0), (&bytes(&app), 0)]);
+    let changes = watch.classify(&batch, p.index(), &listed, Some(&report));
+    assert_eq!(changes.changed, [app.as_path()]);
+    assert!(!changes.rewalk && !changes.evidence);
+    let batch = batch_of(&[(&bytes(&settings), 0)]);
+    assert!(watch.classify(&batch, p.index(), &listed, None).reload);
+    let batch = batch_of(&[(&bytes(&baseline), 0)]);
+    assert!(watch.classify(&batch, p.index(), &listed, None).baseline);
+    let batch = batch_of(&[(&bytes(&hooks), 0)]);
+    assert!(watch.classify(&batch, p.index(), &listed, None).rewalk);
+    listed.push(&bytes(&hooks)).unwrap();
+    let changes = watch.classify(&batch, p.index(), &listed, None);
+    assert!(changes.evidence && !changes.rewalk);
+    config.analysis.config_evidence = false;
+    assert!(ProjectWatch::new(&project, &config).classify(&batch, p.index(), &listed, None).is_empty());
+}
+
+#[test]
 fn classify_inspects_only_components_below_the_root() {
     let d = TempDir::new("hiddenroot");
     let root = d.path().join(".config/proj");
