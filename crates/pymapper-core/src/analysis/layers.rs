@@ -46,8 +46,8 @@
 //! search for the imported module) and costs O(1) per row and contract; files whose module has
 //! no source role in any contract are skipped without reading their rows. Transitive
 //! contracts share a graph per `allow-type-checking` setting unless they exempt specific
-//! edges. Each runs one linear BFS per contract, per container for layers (`4` bytes per
-//! module and container, `8` for independence).
+//! edges. Linear BFS per container and independent sibling layer, sharing the queue and
+//! visit table. Only violating edges retain a witness, bounded to 32 intermediate modules.
 
 mod compile;
 mod reach;
@@ -63,9 +63,10 @@ use reach::Reach;
 
 use super::cycles::runtime_file;
 use crate::config::Contract;
+use crate::extract::facts::import_flags;
 use crate::graph::{Graph, ModuleGraph, import_graph_where};
 use crate::index::{FileId, Index, NONE, NodeKind};
-use crate::intern::Sym;
+use crate::intern::{FxHashSet, Sym};
 use crate::resolve::{ImportStatus, Imports, ModuleTable};
 use crate::rules::codes::{FORBIDDEN_IMPORT, INDEPENDENCE_VIOLATION, LAYER_VIOLATION};
 use crate::rules::{self, Arg, Findings, Location, Rule, SymbolId};
@@ -134,13 +135,9 @@ pub fn analyse(ix: &Index, imp: &Imports, contracts: &[Contract], out: &mut Find
                 graphs[slot].get_or_insert_with(|| import_graph_where(ix, imp, c.exclude, |f| contract_file(ix, f))).graph()
             }
         };
-        cx.reach.push(Some(match c.kind {
-            Kind::Layers { .. } => reach::layers(c, g),
-            Kind::Independence => reach::independence(c, g),
-            Kind::Forbidden => reach::forbidden(c, g, &seeds),
-        }));
+        cx.reach.push(Some(reach::build(c, g, &space, &seeds)));
     }
-    let heap = space.nodes.capacity() * 8
+    let heap = space.nodes.capacity() * 8 + space.runtime.capacity()
         + compiled.iter().map(|c| (c.src.capacity() + c.dst.capacity()) * 4).sum::<usize>()
         + cx.reach.iter().flatten().map(Reach::heap_bytes).sum::<usize>()
         + graphs.iter().flatten().map(ModuleGraph::heap_bytes).sum::<usize>()
@@ -192,8 +189,8 @@ fn module_name(ix: &Index, table: &ModuleTable, space: &Space, v: u32) -> u32 {
 struct Scratch<'a> {
     /// Contracts (indices into the compiled list) in which the current file has a role.
     active: Vec<usize>,
-    /// Last finding of each active contract in the current file.
-    last: Vec<Option<Last>>,
+    /// Already reported for the current statement (contract, rule, imported module).
+    reported: FxHashSet<(u32, Rule, Target)>,
     /// Dotted names for `ignore-imports` checks.
     importer: Vec<&'a [u8]>,
     imported: Vec<&'a [u8]>,
@@ -211,21 +208,12 @@ struct Cx<'a> {
 }
 
 /// What a violating row imports, for the message.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Target {
     /// A module (local id).
     Module(u32),
     /// Index into this contract's unloaded targets.
     External(u32),
-}
-
-/// The last finding emitted for the current file, to report a statement's rows once.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Last {
-    contract: u32,
-    rule: Rule,
-    line: u32,
-    target: Target,
 }
 
 impl<'a> Cx<'a> {
@@ -286,7 +274,7 @@ impl<'a> Cx<'a> {
                 continue;
             }
             let s = self.space.local(self.ix.file_node(f));
-            if s == NONE || c.src[s as usize] != NO_ROLE {
+            if s == NONE || (!filter && c.src[s as usize] != NO_ROLE) {
                 continue;
             }
             for row in self.ix.file_facts(f).imports.range() {
@@ -300,10 +288,11 @@ impl<'a> Cx<'a> {
                 }
                 match edge {
                     Target::Module(d) => edges.push((s, d)),
-                    Target::External(i) => {
+                    Target::External(i) if c.src[s as usize] == NO_ROLE => {
                         seeds.push((s, i));
                         break;
                     }
+                    Target::External(_) => {}
                 }
             }
         }
@@ -330,12 +319,14 @@ impl<'a> Cx<'a> {
         if sc.active.is_empty() {
             return 0;
         }
-        sc.last.clear();
-        sc.last.resize(sc.active.len(), None);
+        let view = ix.file_view(f);
         let st = ix.facts();
         let rows = ix.file_facts(f).imports.range();
         let n = rows.len() as u64;
         for row in rows {
+            if st.imports.flags[row] & import_flags::CONTINUATION == 0 {
+                sc.reported.clear();
+            }
             let d = self.space.local(self.imp.module_node(row));
             let flags = self.imp.flags(row);
             for k in 0..sc.active.len() {
@@ -345,73 +336,61 @@ impl<'a> Cx<'a> {
                     continue;
                 }
                 let Some(edge) = self.edge(c, f, row, d, sc) else { continue };
-                let Some((rule, target)) = self.violation(ci, s, edge) else { continue };
-                let line = st.imports.line[row];
-                let now = Last { contract: c.index, rule, line, target };
-                if sc.last[k] == Some(now) || self.ignored(c, s, edge, sc) {
+                let violations = if let Some(rule) = self.direct(c, s, edge) {
+                    [Some((rule, edge, &[][..])), None]
+                } else if let (Target::Module(d), Some(reach)) = (edge, &self.reach[ci]) {
+                    reach.violations(s, d)
+                } else {
+                    continue;
+                };
+                if violations == [None, None] || self.ignored(c, s, edge, sc) {
                     continue;
                 }
-                sc.last[k] = Some(now);
-                let to = match target {
-                    Target::Module(v) if rule == FORBIDDEN_IMPORT => Arg::Name(module_name(ix, self.table, self.space, v)),
-                    Target::Module(v) => Arg::Symbol(SymbolId(self.space.nodes[v as usize])),
-                    Target::External(i) => Arg::Forbidden(c.ext[i as usize].member),
-                };
-                let loc = Location::new(rules::FileId(f), line, st.imports.col[row] + 1);
-                out.push(rule, loc, SymbolId(src_node), 100, &[Arg::Symbol(SymbolId(src_node)), to, Arg::Contract(c.index)]);
+                let pos = view.import_module_pos(row);
+                // Preserve the name column on single-line imports. A split import's
+                // suppression and location belong on the opening line.
+                let col = if st.imports.line[row] == pos.0 { st.imports.col[row] } else { pos.1 };
+                let loc = Location::new(rules::FileId(f), pos.0, col + 1);
+                for (rule, target, via) in violations.into_iter().flatten() {
+                    if !sc.reported.insert((c.index, rule, edge)) {
+                        continue;
+                    }
+                    let to = match target {
+                        Target::Module(v) if rule == FORBIDDEN_IMPORT => Arg::Name(module_name(ix, self.table, self.space, v)),
+                        Target::Module(v) => Arg::Symbol(SymbolId(self.space.nodes[v as usize])),
+                        Target::External(i) => Arg::Forbidden(c.ext[i as usize].member),
+                    };
+                    let args = [Arg::Symbol(SymbolId(src_node)), to, Arg::Contract(c.index)];
+                    out.push_ext(rule, loc, 0, SymbolId(src_node), 100, &args, via);
+                }
             }
         }
         n
     }
 
-    /// The rule broken by the immediate edge and the target reached.
-    fn violation(&self, ci: usize, s: u32, edge: Target) -> Option<(Rule, Target)> {
-        let Target::Module(d) = edge else { return Some((FORBIDDEN_IMPORT, edge)) };
+    /// The rule broken directly by this import.
+    fn direct(&self, c: &Compiled, s: u32, edge: Target) -> Option<Rule> {
+        let Target::Module(d) = edge else { return Some(FORBIDDEN_IMPORT) };
         if s == d {
             return None;
         }
-        let c = &self.compiled[ci];
-        let reach = self.reach[ci].as_ref();
-        let ss = c.slots[c.src[s as usize] as usize];
-        match c.kind {
-            Kind::Layers { siblings, .. } => {
-                let dr = c.src[d as usize];
-                if dr != NO_ROLE {
-                    let ds = c.slots[dr as usize];
-                    if ds.group != ss.group {
-                        return None;
-                    }
-                    if ds.layer < ss.layer {
-                        return Some((LAYER_VIOLATION, Target::Module(d)));
-                    }
-                    if siblings && ds.layer == ss.layer && ds.member != ss.member {
-                        return Some((INDEPENDENCE_VIOLATION, Target::Module(d)));
-                    }
-                    return None;
-                }
-                let h = reach?.layer_hit(ss.group, d);
-                (h != NONE && c.slots[c.src[h as usize] as usize].layer < ss.layer)
-                    .then_some((LAYER_VIOLATION, Target::Module(h)))
-            }
-            Kind::Independence => {
-                let dr = c.src[d as usize];
-                if dr != NO_ROLE {
-                    return (c.slots[dr as usize].member != ss.member)
-                        .then_some((INDEPENDENCE_VIOLATION, Target::Module(d)));
-                }
-                let h = reach?.independence_hit(c, d, ss.member);
-                (h != NONE).then_some((INDEPENDENCE_VIOLATION, Target::Module(h)))
-            }
-            Kind::Forbidden => {
-                if c.dst[d as usize] != NO_ROLE {
-                    return Some((FORBIDDEN_IMPORT, Target::Module(d)));
-                }
-                if c.src[d as usize] != NO_ROLE {
-                    return None;
-                }
-                reach?.forbidden_hit(d).map(|target| (FORBIDDEN_IMPORT, target))
-            }
+        if c.kind == Kind::Forbidden {
+            return (c.dst[d as usize] != NO_ROLE).then_some(FORBIDDEN_IMPORT);
         }
+        let dr = c.src[d as usize];
+        if dr == NO_ROLE {
+            return None;
+        }
+        let ss = c.slots[c.src[s as usize] as usize];
+        let ds = c.slots[dr as usize];
+        if ds.group != ss.group {
+            return None;
+        }
+        if ds.layer < ss.layer {
+            return Some(LAYER_VIOLATION);
+        }
+        let siblings = matches!(c.kind, Kind::Independence | Kind::Layers { siblings: true, .. });
+        (siblings && ds.layer == ss.layer && ds.member != ss.member).then_some(INDEPENDENCE_VIOLATION)
     }
 
     fn ignored(&self, c: &Compiled, s: u32, edge: Target, sc: &mut Scratch<'a>) -> bool {

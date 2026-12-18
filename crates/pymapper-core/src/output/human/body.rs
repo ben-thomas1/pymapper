@@ -35,6 +35,9 @@ impl Writer<'_, '_> {
     /// Contracts without the importer (it is the file): `imports forbidden repo.order_repo
     /// (contract: models are independent of repo)`. Cycles as their message.
     pub(super) fn architecture(&mut self, f: &Finding) {
+        if !self.r.findings().extra(f).is_empty() {
+            return self.plain(f);
+        }
         let (before, after) = match f.rule {
             LAYER_VIOLATION => ("imports higher layer ", ""),
             FORBIDDEN_IMPORT => ("imports forbidden ", ""),

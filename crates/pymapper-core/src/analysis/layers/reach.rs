@@ -1,198 +1,192 @@
-//! Transitive contracts: which contract module each unlisted module reaches through unlisted
-//! modules only. Reverse multi-source BFS over the import graph, every module and edge visited
-//! a bounded number of times: O(V + E) per contract (per container for layers).
+//! Reverse multi-source BFS through unlisted modules. Keep just the answers for
+//! edges leaving listed sources, with a bounded witness for each answer.
+
+use std::ops::Range;
 
 use super::Target;
-use super::compile::{Compiled, Kind, NO_ROLE};
+use super::compile::{Compiled, Kind, NO_ROLE, Space};
 use crate::graph::Graph;
 use crate::index::NONE;
+use crate::intern::FxHashMap;
+use crate::rules::codes::{FORBIDDEN_IMPORT, INDEPENDENCE_VIOLATION, LAYER_VIOLATION};
+use crate::rules::{Arg, Rule, SymbolId};
 
-/// Per unlisted module (no role in the contract): the listed module it reaches (local id).
-/// `NONE` when it reaches none.
-pub(super) enum Reach {
-    /// Per container `g`: `hit[g * n + v]`, the highest-layer module of `g` reached (lowest
-    /// layer index; ties: first found).
-    Layers { hit: Vec<u32>, n: usize },
-    /// The first two modules of distinct `modules` entries reached.
-    Independence { hit: Vec<[u32; 2]> },
-    /// Loaded module id, or an external contract member following the loaded ids.
-    Forbidden { hit: Vec<u32> },
+/// A shared long tail reached from many sources must not cost quadratic space.
+const MAX_VIA: usize = 32;
+
+struct Route {
+    rule: Rule,
+    target: Target,
+    via: Range<usize>,
+}
+
+/// A bridge can lead to both a higher layer and an independent sibling.
+#[derive(Default)]
+pub(super) struct Reach {
+    routes: FxHashMap<(u32, u32), [Option<Route>; 2]>,
+    via: Vec<Arg>,
 }
 
 impl Reach {
-    /// Highest-layer module of container `g` reached from `v`, if any.
-    #[inline]
-    pub fn layer_hit(&self, g: u32, v: u32) -> u32 {
-        match self {
-            Reach::Layers { hit, n } => hit[g as usize * n + v as usize],
-            _ => NONE,
+    pub(super) fn violations(&self, source: u32, bridge: u32) -> [Option<(Rule, Target, &[Arg])>; 2] {
+        let Some(routes) = self.routes.get(&(source, bridge)) else { return [None, None] };
+        routes.each_ref().map(|r| r.as_ref().map(|r| (r.rule, r.target, &self.via[r.via.clone()])))
+    }
+
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.routes.capacity() * size_of::<((u32, u32), [Option<Route>; 2])>() + self.via.capacity() * size_of::<Arg>()
+    }
+}
+
+/// First step from a module towards a listed destination. External targets follow
+/// the loaded ids. Two distinct members suffice to find one other than the importer.
+#[derive(Clone, Copy)]
+struct Step {
+    target: u32,
+    next: u32,
+}
+
+const EMPTY: Step = Step { target: NONE, next: NONE };
+
+struct Search<'a> {
+    c: &'a Compiled,
+    graph: &'a Graph,
+    space: &'a Space,
+    steps: Vec<[Step; 2]>,
+    queue: Vec<(u32, u32)>,
+    answers: Reach,
+}
+
+impl Search<'_> {
+    fn clear(&mut self) {
+        for (v, _) in self.queue.drain(..) {
+            self.steps[v as usize] = [EMPTY; 2];
         }
     }
 
-    /// A module of another `modules` entry than `member` reached from `v`, if any.
-    #[inline]
-    pub fn independence_hit(&self, c: &Compiled, v: u32, member: u32) -> u32 {
-        match self {
-            Reach::Independence { hit } => {
-                for &h in &hit[v as usize] {
-                    if h != NONE && c.slots[c.src[h as usize] as usize].member != member {
-                        return h;
+    /// Record a witness at the boundary of the contract. All intermediate modules
+    /// have already been visited towards this same target.
+    fn record(&mut self, rule: Rule, s: u32, d: u32, target: u32) {
+        let routes = self.answers.routes.entry((s, d)).or_default();
+        let route = &mut routes[usize::from(rule == INDEPENDENCE_VIOLATION)];
+        if route.is_some() {
+            return;
+        }
+        let via = &mut self.answers.via;
+        let start = via.len();
+        let mut v = d;
+        while v != target && v != NONE {
+            if via.len() - start == MAX_VIA {
+                via.push(Arg::Symbol(SymbolId::NONE));
+                break;
+            }
+            via.push(Arg::Symbol(SymbolId(self.space.nodes[v as usize])));
+            let [a, b] = self.steps[v as usize];
+            debug_assert!(a.target == target || b.target == target);
+            v = if a.target == target { a.next } else { b.next };
+        }
+        let n = self.steps.len() as u32;
+        let target = if target < n { Target::Module(target) } else { Target::External(target - n) };
+        *route = Some(Route { rule, target, via: start..via.len() });
+    }
+
+    /// A listed predecessor is a boundary, never a relay. Unlisted predecessors
+    /// are visited once, or twice for independent members.
+    fn walk(&mut self, rule: Rule, roots: &[u32], external: &[(u32, u32)]) {
+        let c = self.c;
+        let role = |v: u32| c.slots[c.src[v as usize] as usize];
+        let mut head = self.queue.len();
+        self.queue.extend(roots.iter().map(|&v| (v, v)));
+        for &(v, i) in external {
+            if c.src[v as usize] == NO_ROLE && c.dst[v as usize] == NO_ROLE {
+                let target = self.steps.len() as u32 + i;
+                self.steps[v as usize][0] = Step { target, next: NONE };
+                self.queue.push((v, target));
+            }
+        }
+        while head < self.queue.len() {
+            let (u, target) = self.queue[head];
+            head += 1;
+            for &p in self.graph.pred(u) {
+                if c.src[p as usize] != NO_ROLE {
+                    if u == target {
+                        continue; // Direct imports are checked at their own rows.
+                    }
+                    let violates = if rule == FORBIDDEN_IMPORT {
+                        true
+                    } else {
+                        let (src, dst) = (role(p), role(target));
+                        src.group == dst.group && if rule == LAYER_VIOLATION {
+                            dst.layer < src.layer
+                        } else {
+                            dst.layer == src.layer && src.member != dst.member
+                        }
+                    };
+                    if violates {
+                        self.record(rule, p, u, target);
+                    }
+                    continue;
+                }
+                if !c.dst.is_empty() && c.dst[p as usize] != NO_ROLE {
+                    continue;
+                }
+                let [first, other] = &mut self.steps[p as usize];
+                let step = Step { target, next: u };
+                if first.target == NONE {
+                    *first = step;
+                } else if rule == INDEPENDENCE_VIOLATION && other.target == NONE && role(first.target).member != role(target).member {
+                    *other = step;
+                } else {
+                    continue;
+                }
+                self.queue.push((p, target));
+            }
+        }
+    }
+
+    fn layers(&mut self, groups: u32, layers: u32, siblings: bool) {
+        let c = self.c;
+        let layers = layers as usize;
+        let mut buckets = vec![Vec::new(); groups as usize * layers];
+        for (v, &slot) in c.src.iter().enumerate() {
+            if slot != NO_ROLE {
+                let s = c.slots[slot as usize];
+                buckets[s.group as usize * layers + s.layer as usize].push(v as u32);
+            }
+        }
+        for group in buckets.chunks_exact(layers) {
+            // Highest first. Preserve visited marks across layers so only the
+            // highest reachable destination wins PM302.
+            for roots in group {
+                self.walk(LAYER_VIOLATION, roots, &[]);
+            }
+            self.clear();
+            if siblings {
+                // Each sibling layer is its own independence contract. Reuse
+                // the same queue and steps even when a bridge reaches many layers.
+                for roots in group {
+                    let member = |v: u32| c.slots[c.src[v as usize] as usize].member;
+                    if roots.iter().any(|&v| member(v) != member(roots[0])) {
+                        self.walk(INDEPENDENCE_VIOLATION, roots, &[]);
+                        self.clear();
                     }
                 }
-                NONE
             }
-            _ => NONE,
-        }
-    }
-
-    /// Forbidden target reached from `v`, if any.
-    #[inline]
-    pub(super) fn forbidden_hit(&self, v: u32) -> Option<Target> {
-        let Reach::Forbidden { hit } = self else { unreachable!("forbidden contract") };
-        match hit[v as usize] {
-            NONE => None,
-            m if m < hit.len() as u32 => Some(Target::Module(m)),
-            m => Some(Target::External(m - hit.len() as u32)),
-        }
-    }
-
-    pub fn heap_bytes(&self) -> usize {
-        match self {
-            Reach::Layers { hit, .. } => hit.capacity() * 4,
-            Reach::Independence { hit } => hit.capacity() * 8,
-            Reach::Forbidden { hit } => hit.capacity() * 4,
         }
     }
 }
 
-/// Whether local `v` is unlisted in `c` (an allowed intermediate of a transitive chain).
-#[inline]
-fn unlisted(c: &Compiled, v: u32) -> bool {
-    c.src[v as usize] == NO_ROLE && (c.dst.is_empty() || c.dst[v as usize] == NO_ROLE)
-}
-
-/// Layers: per container, layers in order from the highest, a reverse BFS from the layer's
-/// modules into unlisted modules not reached yet. A module reached from layer `l` first can
-/// not reach a higher layer (it would have been reached from it), so the first hit is the
-/// highest; every unlisted module is visited once per container.
-pub(super) fn layers(c: &Compiled, g: &Graph) -> Reach {
-    let Kind::Layers { groups, layers, .. } = c.kind else { unreachable!("layers contract") };
-    let n = c.src.len();
-    let mut hit = vec![NONE; n * groups as usize];
-    // Listed modules by (container, layer): counting sort over the slot buckets.
-    let buckets = (groups * layers) as usize;
-    let mut start = vec![0u32; buckets + 1];
-    let bucket = |v: usize| {
-        let s = c.slots[c.src[v] as usize];
-        (s.group * layers + s.layer) as usize
+pub(super) fn build(c: &Compiled, graph: &Graph, space: &Space, external: &[(u32, u32)]) -> Reach {
+    let mut search = Search {
+        c, graph, space, steps: vec![[EMPTY; 2]; space.len()], queue: Vec::new(), answers: Reach::default(),
     };
-    for v in 0..n {
-        if c.src[v] != NO_ROLE {
-            start[bucket(v) + 1] += 1;
+    match c.kind {
+        Kind::Layers { groups, layers, siblings } => search.layers(groups, layers, siblings),
+        Kind::Independence | Kind::Forbidden => {
+            let (rule, roles) = if c.kind == Kind::Independence { (INDEPENDENCE_VIOLATION, &c.src) } else { (FORBIDDEN_IMPORT, &c.dst) };
+            let roots: Vec<u32> = (0..roles.len() as u32).filter(|&v| roles[v as usize] != NO_ROLE).collect();
+            search.walk(rule, &roots, external);
         }
     }
-    for i in 0..buckets {
-        start[i + 1] += start[i];
-    }
-    let mut order = vec![0u32; start[buckets] as usize];
-    let mut cur = start.clone();
-    for v in 0..n {
-        if c.src[v] != NO_ROLE {
-            let b = bucket(v);
-            order[cur[b] as usize] = v as u32;
-            cur[b] += 1;
-        }
-    }
-    let mut queue: Vec<u32> = Vec::new();
-    for grp in 0..groups as usize {
-        let hit = &mut hit[grp * n..(grp + 1) * n];
-        for l in 0..layers as usize {
-            let b = grp * layers as usize + l;
-            queue.clear();
-            queue.extend_from_slice(&order[start[b] as usize..start[b + 1] as usize]);
-            let mut head = 0;
-            while head < queue.len() {
-                let u = queue[head];
-                head += 1;
-                let origin = if c.src[u as usize] != NO_ROLE { u } else { hit[u as usize] };
-                for &p in g.pred(u) {
-                    if hit[p as usize] == NONE && unlisted(c, p) {
-                        hit[p as usize] = origin;
-                        queue.push(p);
-                    }
-                }
-            }
-        }
-    }
-    Reach::Layers { hit, n }
-}
-
-/// Independence: one reverse BFS from every listed module; an unlisted module keeps the first
-/// two hits of distinct `modules` entries (enough to find one other than the importer's), so
-/// it is queued at most twice.
-pub(super) fn independence(c: &Compiled, g: &Graph) -> Reach {
-    let n = c.src.len();
-    let mut hit = vec![[NONE; 2]; n];
-    let member = |v: u32| c.slots[c.src[v as usize] as usize].member;
-    // (module, listed module reached).
-    let mut queue: Vec<(u32, u32)> = Vec::new();
-    for v in 0..n as u32 {
-        if c.src[v as usize] != NO_ROLE {
-            queue.push((v, v));
-        }
-    }
-    let mut head = 0;
-    while head < queue.len() {
-        let (u, origin) = queue[head];
-        head += 1;
-        let m = member(origin);
-        for &p in g.pred(u) {
-            if !unlisted(c, p) {
-                continue;
-            }
-            let h = &mut hit[p as usize];
-            if h[0] == NONE {
-                h[0] = origin;
-            } else if h[1] == NONE && member(h[0]) != m {
-                h[1] = origin;
-            } else {
-                continue;
-            }
-            queue.push((p, origin));
-        }
-    }
-    Reach::Independence { hit }
-}
-
-/// Forbidden: a reverse BFS from the loaded forbidden modules and from the unlisted modules
-/// that import a forbidden module which is not loaded (`seeds`: module, member), into unlisted
-/// modules.
-pub(super) fn forbidden(c: &Compiled, g: &Graph, seeds: &[(u32, u32)]) -> Reach {
-    let n = c.src.len();
-    let mut hit = vec![NONE; n];
-    let mut queue: Vec<(u32, u32)> = Vec::new();
-    for v in 0..n as u32 {
-        if c.dst[v as usize] != NO_ROLE {
-            queue.push((v, v));
-        }
-    }
-    for &(v, member) in seeds {
-        if unlisted(c, v) && hit[v as usize] == NONE {
-            let s = n as u32 + member;
-            hit[v as usize] = s;
-            queue.push((v, s));
-        }
-    }
-    let mut head = 0;
-    while head < queue.len() {
-        let (u, s) = queue[head];
-        head += 1;
-        for &p in g.pred(u) {
-            if hit[p as usize] == NONE && unlisted(c, p) {
-                hit[p as usize] = s;
-                queue.push((p, s));
-            }
-        }
-    }
-    Reach::Forbidden { hit }
+    search.answers
 }

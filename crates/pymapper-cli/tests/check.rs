@@ -280,7 +280,10 @@ transitive = true
     p.file("bridge.py", "from db import new\n");
     let r = p.check(&args);
     assert_eq!(r.expect_code(1).codes(), ["PM303", "PM303"]);
-    assert!(r.findings().iter().all(|s| s.contains("`db.new`")), "{}", r.stdout);
+    assert!(r.findings().iter().all(|s| s.contains("db.new")), "{}", r.stdout);
+    let r = p.check(&["--select", "PM303", "--output-format", "json"]);
+    assert!(r.stdout.contains("app -> bridge -> db.new"), "{}", r.stdout);
+    assert!(r.stdout.contains("change the import of `bridge` in `app`"), "{}", r.stdout);
 }
 
 #[test]
@@ -510,13 +513,82 @@ fn layering_contracts_from_config() {
     assert_eq!(lines.len(), 1, "{}", r.stdout);
     assert!(lines[0].starts_with("app/db.py:1:"), "{}", r.stdout);
     assert!(lines[0].contains("ui above db"), "{}", r.stdout);
-    // A contract naming an unknown module warns.
+    // A contract naming an unknown required layer is invalid.
     p.file(
         "pymapper.toml",
         "[[contracts]]\nname = \"typo\"\nkind = \"layers\"\nlayers = [\"app.ui\", \"app.dbb\"]\n",
     );
     let r = p.check(&["--select", "PM302"]);
+    r.expect_code(2);
     assert!(r.stderr.contains("app.dbb"), "{}", r.stderr);
+}
+
+#[test]
+fn missing_forbidden_source_cannot_pass_or_replace_a_baseline() {
+    let p = Project::new("contract-source");
+    p.file("app.py", "import json\n").file("pymapper.toml", r#"
+[[contracts]]
+name = "no-web"
+kind = "forbidden"
+source = ["app", "absent"]
+forbidden = ["external.web"]
+"#);
+    for format in ["human", "json", "sarif"] {
+        let r = p.check(&["--select", "PM303", "--output-format", format]);
+        assert!(r.expect_code(2).stderr.contains("source `absent`"), "{}", r.stderr);
+        assert!(r.stdout.is_empty(), "{}", r.stdout);
+    }
+    p.file("base.json", "keep me");
+    p.check(&["--update-baseline", "--baseline", "base.json"]).expect_code(2);
+    assert_eq!(std::fs::read_to_string(p.path("base.json")).unwrap(), "keep me");
+    p.check(&["--select", "PM302"]).expect_code(0);
+    p.file("absent/__init__.pyi", "pass\n");
+    p.check(&["--select", "PM303"]).expect_code(2);
+    p.file("absent/implementation.py", "pass\n");
+    p.check(&["--select", "PM303"]).expect_code(0);
+}
+
+#[test]
+fn mixed_transitive_layers_report_independent_witnesses() {
+    let p = Project::new("mixed-layers");
+    p.file("pymapper.toml", r#"
+[[contracts]]
+name = "layers"
+kind = "layers"
+layers = ["top", ["a", "b", "c"], "low"]
+independent-siblings = true
+transitive = true
+"#);
+    p.file("a.py", "import bridge\n").file("bridge.py", "import a, top, low, inner\n")
+        .file("inner.py", "import a, c\n").file("top.py", "").file("b.py", "").file("c.py", "").file("low.py", "");
+    let r = p.check(&["--select", "PM304"]);
+    assert!(r.expect_code(1).stdout.contains("a -> bridge -> inner -> c"), "{}", r.stdout);
+    let r = p.check(&["--select", "contracts"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM302", "PM304"]);
+    assert!(r.stdout.contains("a -> bridge -> top"), "{}", r.stdout);
+}
+
+#[test]
+fn contract_statements_use_the_module_token() {
+    let p = Project::new("contract-statements");
+    p.file("pymapper.toml", r#"
+[[contracts]]
+name = "ban"
+kind = "forbidden"
+source = ["app"]
+forbidden = ["db"]
+"#);
+    p.file("db.py", "a = b = 1\n");
+    p.file("app.py", "from db import (\n    a,\n    b,\n)\nimport db; import db\n");
+    let r = p.check(&["--select", "PM303"]);
+    let lines = r.expect_code(1).findings();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("app.py:1:6:") && lines[1].starts_with("app.py:5:8:") && lines[2].starts_with("app.py:5:19:"));
+    p.file("app.py", "from db import (  # pymapper: ignore[PM303]\n    a,\n    b,\n)\n");
+    p.check(&["--select", "PM303"]).expect_code(0);
+    p.file("app.py", "import db, db as other; import db\n");
+    let r = p.check(&["--select", "PM303"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM303", "PM303"]);
 }
 
 #[test]

@@ -16,6 +16,8 @@ pub(super) struct Space {
     pub nodes: Vec<NodeId>,
     /// [`ModId`] of every local id (`NONE` if the node has no name in the table).
     pub mods: Vec<ModId>,
+    /// Per module name, at least one implementation file is checked here or below.
+    pub runtime: Vec<bool>,
 }
 
 impl Space {
@@ -38,7 +40,21 @@ impl Space {
             };
             mods.push(m.unwrap_or(NONE));
         }
-        Space { nodes, mods }
+        let mut runtime = vec![false; table.len() as usize];
+        for (&v, &m) in nodes.iter().zip(&mods) {
+            if m == NONE || !ix.file(v).is_some_and(|f| super::contract_file(ix, f)) {
+                continue;
+            }
+            let mut current = Some(m);
+            while let Some(id) = current {
+                if runtime[id as usize] {
+                    break;
+                }
+                runtime[id as usize] = true;
+                current = table.parent(id);
+            }
+        }
+        Space { nodes, mods, runtime }
     }
 
     /// Local id of package/module node `v` (binary search), `NONE` if `v` is not one.
@@ -195,7 +211,9 @@ pub(super) fn compile(
         }
         ContractKind::Forbidden { source, forbidden } => {
             for (i, m) in source.iter().enumerate() {
-                if !add(m, Slot { group: 0, layer: 0, member: i as u32 }, &mut listed, &mut slots) {
+                if !table.lookup(ix, m.as_bytes()).is_some_and(|id| space.runtime[id as usize])
+                    || !add(m, Slot { group: 0, layer: 0, member: i as u32 }, &mut listed, &mut slots)
+                {
                     missing.push(MissingModule { contract: index, name: m.clone() });
                 }
             }

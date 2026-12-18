@@ -34,7 +34,7 @@ use pymapper_core::analysis::deadcode::{self, DeadCode, DeadCodeOptions, DeadCod
 use pymapper_core::analysis::dupes::{self, DupesParams, Fingerprints};
 use pymapper_core::analysis::{coupling, cycles, hotspot, layers};
 use pymapper_core::cache::CacheStats;
-use pymapper_core::config::{Config, Loaded, OutputFormat, RuleSelector};
+use pymapper_core::config::{Config, ContractKind, Loaded, OutputFormat, RuleSelector};
 use pymapper_core::deps::{HygieneContext, HygieneStats};
 use pymapper_core::extract::config::ConfigEvidence;
 use pymapper_core::graph::{CallFilter, call_graph};
@@ -42,7 +42,7 @@ use pymapper_core::index::Index;
 use pymapper_core::output::{self, Baseline, IndexContext, Options, Outcome, Report, RunNotes, Summary};
 use pymapper_core::resolve::{Imports, ResolvedCalls, resolve_calls};
 use pymapper_core::roots::{Origin, ProjectUnits, Roots};
-use pymapper_core::rules::codes::GOD_CLASS;
+use pymapper_core::rules::codes::{FORBIDDEN_IMPORT, GOD_CLASS, INDEPENDENCE_VIOLATION, LAYER_VIOLATION};
 use pymapper_core::rules::{self, BadCodeKind, FileId, FilterStats, Findings, Pass, RuleEngine};
 use pymapper_core::timing;
 use pymapper_core::walk::{Gitignore, Match};
@@ -315,7 +315,7 @@ impl Setup {
         };
         // The llm header states the dead-code mode of every unit, as `--stats` does.
         let llm = config.output_format == OutputFormat::Llm;
-        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || llm);
+        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || llm)?;
         let hygiene = input.roots.filter(|_| engine.should_run(Pass::Deps))
             .map(|roots| Hygiene::analyse(self, input, roots, &mut findings));
         let decls = hygiene.as_ref().map(|h| &h.decls);
@@ -753,7 +753,7 @@ fn analyse(
     scope: &[PathBuf],
     fps: Option<Fingerprints>,
     describe_modes: bool,
-) -> (Findings, Option<DeadCode>, Vec<String>) {
+) -> anyhow::Result<(Findings, Option<DeadCode>, Vec<String>)> {
     let (ix, imp) = (p.ix, p.imp);
     let mut out = Findings::new();
     if engine.should_run(Pass::Hotspot) {
@@ -766,8 +766,24 @@ fn analyse(
     if engine.should_run(Pass::Layers) && !config.contracts.is_empty() {
         let r = timing::time("layers", || layers::analyse(ix, imp, &config.contracts, &mut out));
         for m in &r.missing {
-            let contract = &config.contracts[m.contract as usize].name;
-            warn(format_args!("contract `{contract}`: module `{}` matches no analysed module", m.name));
+            let contract = &config.contracts[m.contract as usize];
+            let required = match &contract.kind {
+                ContractKind::Forbidden { source, .. } => {
+                    if !engine.is_enabled(FORBIDDEN_IMPORT) {
+                        continue;
+                    }
+                    source.contains(&m.name)
+                }
+                ContractKind::Independence { .. } => engine.is_enabled(INDEPENDENCE_VIOLATION),
+                ContractKind::Layers { containers, independent_siblings, .. } => {
+                    containers.is_empty() && (engine.is_enabled(LAYER_VIOLATION)
+                        || (*independent_siblings && engine.is_enabled(INDEPENDENCE_VIOLATION)))
+                }
+            };
+            if required {
+                anyhow::bail!("contract `{}`: source `{}` matches no analysed module", contract.name, m.name);
+            }
+            warn(format_args!("contract `{}`: module `{}` matches no analysed module", contract.name, m.name));
         }
     }
     let god_class = engine.should_run(Pass::Coupling) && engine.is_enabled(GOD_CLASS);
@@ -814,7 +830,7 @@ fn analyse(
     if let (Some(params), Some(fps)) = (DupesParams::from_engine(engine), fps) {
         timing::time("dupes", || dupes::analyse(ix, fps, &params, &mut out));
     }
-    (out, dead, modes)
+    Ok((out, dead, modes))
 }
 
 /// Warns once per application-mode unit without any entry point (every definition in it looks

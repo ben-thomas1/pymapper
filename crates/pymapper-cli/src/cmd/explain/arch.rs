@@ -3,6 +3,7 @@
 
 use pymapper_core::config::ContractKind;
 use pymapper_core::index::{FileId, NodeId};
+use pymapper_core::intern::Sym;
 use pymapper_core::resolve::res_flags;
 use pymapper_core::roots::Origin;
 use pymapper_core::rules::{Arg, Finding};
@@ -216,19 +217,20 @@ pub fn contract(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) 
         if let Some(src) = sources.get(&path) {
             doc.quote(src, f.loc.line, f.loc.line, &[f.loc.line]);
         }
-        if let Some(row) = ix.file_facts(f.loc.file.0).imports.range().find(|&r| ix.facts().imports.line[r] == f.loc.line) {
+        let file = f.loc.file.0;
+        let view = ix.file_view(file);
+        if let Some(row) = ix.file_facts(file).imports.range().find(|&r| {
+            let (line, col) = view.import_module_pos(r);
+            let st = &ix.facts().imports;
+            line == f.loc.line && f.loc.col == 1 + if line == st.line[r] { st.col[r] } else { col }
+        }) {
             doc.line(&format!("kind: {}", kind_words(cx.imp.flags(row))));
         }
     }
-    // The imported module: the second argument (a symbol, or a name for PM303).
-    let target = match args.get(1) {
+    // Transitive findings store the actual imported module as their first hop.
+    let target = match cx.findings.extra(f).first().or_else(|| args.get(1)) {
         Some(Arg::Symbol(s)) => Some(s.0),
-        _ if f.loc.file.0 < ix.file_count() => ix
-            .file_facts(f.loc.file.0)
-            .imports
-            .range()
-            .find(|&r| ix.facts().imports.line[r] == f.loc.line)
-            .map(|row| cx.imp.module_node(row)),
+        Some(&Arg::Name(raw)) => Sym::from_raw(raw).and_then(|name| ix.module_node(ix.str(name), 0)),
         _ => None,
     };
     if let Some(t) = target.filter(|&t| t < ix.node_count()) {
