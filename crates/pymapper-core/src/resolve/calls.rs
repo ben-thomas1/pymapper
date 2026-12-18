@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use super::Imports;
 use super::builtins::{BUILTIN_METHODS, BUILTINS, SymSet};
 use super::classes::{ClassId, Classes, MethodIndex, class_flags, mkind};
-use super::lookup::{Cx, Locals, R, Val};
+use super::lookup::{Cx, Locals, MAX_RECEIVERS, R, Val};
 use crate::extract::events::Receiver;
 use crate::extract::facts::{base_flags, call_flags, dec_flags};
 use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
@@ -828,16 +828,37 @@ fn resolve_site(
     decorator: bool,
 ) -> (Confidence, Reason) {
     let chain = s.chain;
-    if !decorator && matches!(s.recv, Receiver::None | Receiver::Dotted) && !chain.is_empty()
-        && let Some(vars) = loc.receiver_bindings(cx.ix, s.scope, chain[0], sink.site as usize)
+    // Follow the same candidate bindings for x.read(), x().read() and
+    // x.Factory().read(). A literal module load has no lexical receiver.
+    let row = sink.site as usize;
+    let result = if !decorator && s.recv == Receiver::Unknown { cx.ix.file_view(s.f).receiver_hint(row) } else { None };
+    let head = if matches!(s.recv, Receiver::None | Receiver::Dotted) {
+        chain.first().copied()
+    } else if let Some(hint) = result
+        && cx.ix.facts().calls.flags[row] & call_flags::RECEIVER_MASK != call_flags::LOADED_MODULE
+    {
+        let name = cx.ix.str(hint);
+        match name.iter().position(|&b| b == b'.') {
+            None => Some(hint),
+            Some(dot) => cx.ix.strings().get(name[..dot].trim_ascii()),
+        }
+    } else {
+        None
+    };
+    if !decorator && let Some(head) = head
+        && let Some(vars) = loc.receiver_bindings(cx.ix, s.scope, head, row, &mut [0; MAX_RECEIVERS])
     {
         let why = if s.scope == 0 { Reason::GlobalHint } else { Reason::LocalHint };
         let mut best = (Confidence::Unresolved, Reason::Variable);
         let start = sink.out.len();
-        for var in vars {
-            let row = var.r as usize;
+        for &row in vars {
+            let row = row as usize;
             let base = cx.binding(loc, s.f, row, 0, why);
-            let mut r = cx.attrs(loc, base, &chain[1..], 0);
+            let mut r = if let Some(callee) = result {
+                cx.result_attr(loc, s.f, s.scope, callee, chain, Some(base))
+            } else {
+                cx.attrs(loc, base, &chain[1..], 0)
+            };
             if matches!(r.val, Val::Unknown(_)) {
                 continue;
             }
@@ -901,13 +922,12 @@ fn resolve_site(
             (Some(_), None) => R::unknown(Reason::UnknownReceiver),
             (None, _) => R::unknown(Reason::NoClass),
         },
-        Receiver::Unknown if !decorator => match cx.ix.file_view(s.f).receiver_hint(sink.site as usize) {
-            Some(module) if cx.ix.facts().calls.flags[sink.site as usize] & call_flags::RECEIVER_MASK == call_flags::LOADED_MODULE =>
+        Receiver::Unknown => match result {
+            Some(module) if cx.ix.facts().calls.flags[row] & call_flags::RECEIVER_MASK == call_flags::LOADED_MODULE =>
                 cx.attrs(loc, cx.loaded_module(module), chain, 0),
-            Some(callee) => cx.result_attr(loc, s.f, s.scope, callee, chain, Some(sink.site as usize)),
+            Some(callee) => cx.result_attr(loc, s.f, s.scope, callee, chain, None),
             None => R::unknown(Reason::UnknownReceiver),
         },
-        Receiver::Unknown => R::unknown(Reason::UnknownReceiver),
     };
     if !decorator && s.recv == Receiver::Dotted && r.val == Val::Unknown(Reason::Parameter)
         && let [_, method] = *chain

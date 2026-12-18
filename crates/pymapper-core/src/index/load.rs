@@ -382,6 +382,7 @@ impl Sink {
             imports: more(b.imports),
             calls: more(b.calls),
             bindings: more(b.bindings),
+            branches: more(b.branches),
             decls: more(b.decls),
             names: more(b.names),
             exports: more(b.exports),

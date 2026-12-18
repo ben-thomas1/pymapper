@@ -180,6 +180,83 @@ fn both_arms_replace_an_earlier_value() {
 }
 
 #[test]
+fn conditional_receivers_follow_arm_and_return_boundaries() {
+    let src = r#"class A:
+    def read(self): pass
+class B:
+    def read(self): pass
+class C:
+    def read(self): pass
+def run(p, q):
+    x = A()
+    if p:
+        x = B()
+        return x.read()
+    else:
+        x.read()
+    x.read()
+    if q: x = C()
+    x.read()
+def alternate(p):
+    x = A()
+    if p: x = B()
+    else: x = C(x.read()); x.read()
+    x.read()
+def guarded_alias(p):
+    factory = A
+    if p: factory = B; return
+    factory().read()
+"#;
+    let fx = cfx(&[("app.py", src)]);
+    let reads = |name: &str| fx.out(name).into_iter().filter(|s| s.contains(".read ")).collect::<Vec<_>>();
+    assert_eq!(reads("app:run"), [
+        "app:B.read possible local-hint", "app:A.read likely local-hint", "app:A.read likely local-hint",
+        "app:A.read possible local-hint", "app:C.read possible local-hint",
+    ]);
+    assert_eq!(reads("app:alternate"), [
+        "app:A.read likely local-hint", "app:C.read possible local-hint",
+        "app:B.read possible local-hint", "app:C.read possible local-hint",
+    ]);
+    assert_eq!(reads("app:guarded_alias"), ["app:A.read likely local-hint"]);
+}
+
+#[test]
+fn constructor_aliases_keep_both_results_at_a_join() {
+    let src = r#"class A:
+    def read(self): pass
+class B:
+    def read(self): pass
+class Left:
+    Item = A
+    def __init__(self): self.child = A()
+class Right:
+    Item = B
+    def __init__(self): self.child = B()
+def run(p):
+    ctor = A
+    if p: ctor = B
+    ctor().read()
+    box = Left
+    if p: box = Right
+    box.Item().read()
+    box().child.read()
+def unknown(): pass
+def mixed(p):
+    ctor = A
+    if p: ctor = unknown
+    ctor().read()
+"#;
+    let fx = cfx(&[("app.py", src)]);
+    let reads = |name: &str| fx.out(name).into_iter().filter(|s| s.contains(".read ")).collect::<Vec<_>>();
+    assert_eq!(reads("app:run"), [
+        "app:A.read possible local-hint", "app:B.read possible local-hint",
+        "app:A.read possible local-hint", "app:B.read possible local-hint",
+        "app:A.read possible attr-hint", "app:B.read possible attr-hint",
+    ]);
+    assert_eq!(reads("app:mixed"), ["app:A.read possible local-hint"]);
+}
+
+#[test]
 fn receiver_assignment_follows_the_complete_rhs() {
     let src = "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\n\ndef run():\n    x=A()\n    x=(\n        B(x.read())\n    )\n    x.read()\n";
     let fx = cfx(&[("app.py", src)]);

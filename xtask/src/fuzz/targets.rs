@@ -244,6 +244,12 @@ fn extract(src: &[u8]) {
             panic!("{what} line {l} out of range (file has {} lines)", ff.lines);
         }
     }
+    let branches = &st.branches;
+    assert!(branches.binding.windows(2).all(|w| w[0] < w[1]), "branch bindings out of order");
+    for i in ff.branches.range() {
+        assert!(branches.binding[i] < ff.bindings.len && branches.arm_end[i] <= ff.calls.len);
+        assert!(branches.arm_end[i] <= branches.resume[i] && (branches.resume[i] == u32::MAX || branches.resume[i] <= ff.calls.len));
+    }
     assert!(v.evidence().windows(2).all(|w| w[0] < w[1]), "evidence not sorted and unique");
     for i in 0..metrics.len() {
         let r = metrics.row(i);

@@ -31,6 +31,15 @@ enum Handler {
     MayReturn,
 }
 
+/// One non-nested arm of an if/else. More than one assignment in an arm
+/// leaves its bindings conditional without narrowing any receiver.
+#[derive(Default)]
+struct Arm {
+    first: u32,
+    target: Option<Token>,
+    returns: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     kind: BlockKind,
@@ -262,8 +271,9 @@ struct Builder<'a, S: StrSink, const FULL: bool> {
     getattr_scope: Scope,
     getattr_param: Option<Token>,
     getattr_guard: Option<(usize, Sym)>,
-    /// Candidate for a simple if/else assignment (first binding, calls before else).
-    branch_pair: Option<(u32, u32)>,
+    arm: Option<Arm>,
+    /// A completed if arm while looking for its optional else.
+    then_arm: Option<Arm>,
     /// Offset of the last exception assertion, compared with a with-header.
     last_exception: u32,
     /// Two most recent chains (dedup of repeated chains by token position).
@@ -356,7 +366,8 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
         getattr_scope: NO_PARENT,
         getattr_param: None,
         getattr_guard: None,
-        branch_pair: None,
+        arm: None,
+        then_arm: None,
         last_exception: 0,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
@@ -619,6 +630,37 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         sort_dedup_tail(&mut self.st.evidence, start);
     }
 
+    fn finish_arm(&mut self, kind: BlockKind) {
+        let prev = self.then_arm.take();
+        let Some(mut arm) = self.arm.take() else { return };
+        let b = &mut self.st.bindings;
+        let rows = &mut self.st.branches;
+        let end = self.st.calls.len() - self.base.calls;
+        if b.len() != arm.first + 1 {
+            arm.target = None;
+        }
+        if let Some(prev) = prev {
+            if prev.returns {
+                if arm.target.is_some() {
+                    b.flags[arm.first as usize] |= binding_flags::REPLACES_PRIOR;
+                }
+            } else if let Some(a) = prev.target {
+                // Calls in the else arm never see the if assignment, even
+                // while evaluating an assignment to the same name.
+                *rows.resume.last_mut().expect("if assignment") = end;
+                if arm.returns || arm.target.is_some_and(|z| identifier(a.text(self.src)) == identifier(z.text(self.src))) {
+                    b.flags[prev.first as usize] |= binding_flags::REPLACES_PRIOR;
+                }
+            }
+        }
+        if arm.target.is_some() {
+            rows.push(arm.first - self.base.bindings, end, if arm.returns { u32::MAX } else { end });
+        }
+        if kind == BlockKind::If {
+            self.then_arm = Some(arm);
+        }
+    }
+
     /// Finalises the file: suppressions, line count, `__all__`, evidence, header.
     /// `sup_lines[i]` is the line of `sups[i]`.
     fn finish(&mut self, sups: &[Suppression], sup_lines: &[u32], lines: u32) -> FileFacts {
@@ -675,6 +717,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
             imports: run(b.imports, now.imports),
             calls: run(b.calls, now.calls),
             bindings: run(b.bindings, now.bindings),
+            branches: run(b.branches, now.branches),
             decls: run(b.decls, now.decls),
             names: run(b.names, now.names),
             exports: run(b.exports, now.exports),
@@ -750,7 +793,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         if FULL && (!self.sc.scan_apis.is_empty() || plugins::builtin(self.text(def.name))) {
             self.scan_binding(def.name, None, None);
         }
-        self.branch_pair = None;
+        self.arm = None;
+        self.then_arm = None;
         let parent = self.scope();
         let mut flags = 0;
         let n = self.sc.decs.len();
@@ -862,6 +906,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     }
 
     fn def_exit(&mut self, _kind: EvDefKind, end: End) {
+        self.then_arm = None;
         if self.sc.scopes.len() > 1
             && let Some(s) = self.sc.scopes.pop()
         {
@@ -885,14 +930,16 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         let mut imp_start = 0;
         let mut imp_end = 0;
         let mut handler = Handler::Other;
-        self.branch_pair = match b.kind {
-            _ if !FULL => None,
-            BlockKind::If if flags & B_COND == 0 && b.cond == IfCond::Other => Some((self.st.bindings.len(), 0)),
-            BlockKind::IfElse if flags & B_COND == 0 => self.branch_pair
-                .filter(|&(first, _)| self.st.bindings.len() == first + 1)
-                .map(|(first, _)| (first, self.st.calls.len())),
-            _ => None,
-        };
+        if FULL {
+            if b.kind != BlockKind::IfElse {
+                self.then_arm = None;
+            }
+            self.arm = match b.kind {
+                BlockKind::If | BlockKind::IfElse if flags & B_COND == 0 && b.cond == IfCond::Other =>
+                    Some(Arm { first: self.st.bindings.len(), ..Arm::default() }),
+                _ => None,
+            };
+        }
         match b.kind {
             BlockKind::If | BlockKind::Elif | BlockKind::IfElse => {
                 flags |= B_COND;
@@ -937,6 +984,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
 
     fn exit_stmt(&mut self, keyword: Token) {
         use crate::lex::TokenKind as K;
+        if FULL && keyword.kind == K::Return && let Some(arm) = &mut self.arm {
+            arm.returns = true;
+        }
         if self.cur & B_TRY_IE == 0 {
             return;
         }
@@ -995,18 +1045,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                 self.sc.for_names.pop();
             }
         }
-        // Both arms construct the same local. No earlier value can survive the
-        // join. Keep nested branches and reads before the else assignment conservative.
-        if kind == BlockKind::IfElse && let Some((first, calls)) = self.branch_pair.take() {
-            let b = &mut self.st.bindings;
-            let i = first as usize;
-            if b.len() == first + 2 && self.st.calls.len() == calls + 1
-                && b.scope[i] == b.scope[i + 1] && b.target[i] == b.target[i + 1]
-                && b.value_len[i + 1] == 1 && b.value_chain[i + 1] != b.target[i]
-                && [i, i + 1].iter().all(|&j| b.target_len[j] == 1 && b.value_kind(j) == ValueKind::Call)
-            {
-                b.flags[i] |= binding_flags::REPLACES_PRIOR;
-            }
+        if FULL && matches!(kind, BlockKind::If | BlockKind::IfElse) {
+            self.finish_arm(kind);
         }
         // Blocks below the current def's start belong to enclosing scopes.
         self.cur = match (self.sc.scopes.last(), self.sc.blocks.last()) {
@@ -1375,6 +1415,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             && !matches!(a.value, Value::None)
         {
             let h = identifier_hash(name.text(self.src));
+            if FULL && matches!(value, ValueKind::Call | ValueKind::Name) && let Some(arm) = &mut self.arm {
+                arm.target = Some(*name);
+            }
             let at = a.op.end();
             let mut rhs = Rhs { at, template: 0 };
             if FULL && !self.sc.scan_apis.is_empty() && !a.unpacked && matches!(a.value, Value::Call { .. } | Value::Other)

@@ -189,6 +189,16 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
         out.push('\n');
     }
 
+    for i in ff.branches.range() {
+        let b = &st.branches;
+        let _ = write!(out, "branch binding={} end={}", b.binding[i], b.arm_end[i]);
+        if b.resume[i] == u32::MAX {
+            out.push_str(" return\n");
+        } else {
+            let _ = writeln!(out, " resume={}", b.resume[i]);
+        }
+    }
+
     for i in ff.decls.range() {
         let d = &st.decls;
         let k = match decl_kind(d.kind[i]) {

@@ -156,9 +156,9 @@ impl Locals {
         &self.rows[i..j]
     }
 
-    /// Straight-line assignments replace earlier ones. A conditional assignment
-    /// leaves its predecessor possible too. Bound work at complicated joins.
-    pub fn receiver_bindings(&self, ix: &Index, scope: u32, name: Sym, call: usize) -> Option<&[Local]> {
+    /// Collect visible bindings in source order. Sibling arms and returns can
+    /// leave gaps. Bound the search, including skipped bindings, at complex joins.
+    pub fn receiver_bindings<'a>(&self, ix: &Index, scope: u32, name: Sym, call: usize, out: &'a mut [u32; MAX_RECEIVERS]) -> Option<&'a [u32]> {
         let rows = self.get(scope, name);
         if rows.first()?.kind != lkind::VAR {
             return None;
@@ -170,20 +170,36 @@ impl Locals {
         if end > 0 && b.kind[vars[end - 1].r as usize] >> 3 == 31 {
             return Some(&[]); // The assignment may still be evaluating its value.
         }
-        if vars.len() == 1 && end == 1 && !b.retains_prior(vars[0].r as usize) {
+        if vars.len() == 1 && end == 1 && b.flags[vars[0].r as usize] & binding_flags::CONDITIONAL == 0 {
             return None;
         }
-        let mut start = end;
-        while start > 0 {
-            if end - start == MAX_DEPTH as usize {
+        let rows = &ix.facts().branches;
+        let ff = fv.ff;
+        let site = call as u32 - ff.calls.start;
+        let mut start = out.len();
+        for (n, var) in vars[..end].iter().rev().enumerate() {
+            if n == MAX_RECEIVERS {
                 return Some(&[]);
             }
+            let row = var.r as usize;
+            let mut replaces = !b.retains_prior(row);
+            if b.flags[row] & binding_flags::CONDITIONAL != 0
+                && let Ok(i) = rows.binding[ff.branches.range()].binary_search(&(var.r - ff.bindings.start))
+            {
+                let i = ff.branches.start as usize + i;
+                if site < rows.arm_end[i] {
+                    replaces = true;
+                } else if site < rows.resume[i] {
+                    continue;
+                }
+            }
             start -= 1;
-            if !b.retains_prior(vars[start].r as usize) {
+            out[start] = var.r;
+            if replaces {
                 break;
             }
         }
-        Some(&vars[start..end])
+        Some(&out[start..])
     }
 }
 
@@ -236,6 +252,7 @@ thread_local! {
 
 /// Deepest chain of hints / aliases / re-exported variables followed.
 const MAX_DEPTH: u8 = 8;
+pub(super) const MAX_RECEIVERS: usize = MAX_DEPTH as usize;
 
 /// Read-only context of the call resolver.
 pub(super) struct Cx<'a> {
@@ -321,17 +338,13 @@ impl Cx<'_> {
         self.attrs(loc, r, rest, depth)
     }
 
-    /// Resolve a bounded dotted class name retained with a receiver.
-    pub fn hinted_class(&self, loc: &Locals, f: FileId, scope: u32, hint: Sym, site: Option<usize>) -> Option<(ClassId, Confidence)> {
+    /// Resolve a bounded dotted class name retained with a receiver. At a
+    /// call site the first name may already have been resolved for this arm.
+    pub fn hinted_class(&self, loc: &Locals, f: FileId, scope: u32, hint: Sym, base: Option<R>) -> Option<(ClassId, Confidence)> {
         let ix = self.ix;
         let mut names = ix.str(hint).split(|&b| b == b'.').map(|s| ix.strings().get(s.trim_ascii()));
         let head = names.next()??;
-        let mut r = if let Some(call) = site && let Some(vars) = loc.receiver_bindings(ix, scope, head, call) {
-            let [binding] = vars else { return None };
-            self.binding(loc, f, binding.r as usize, 0, Reason::LocalHint)
-        } else {
-            self.name(loc, f, scope, head, 0)
-        };
+        let mut r = base.unwrap_or_else(|| self.name(loc, f, scope, head, 0));
         if head == hint && r.val == Val::Unknown(Reason::Parameter) {
             return self.cls_param(loc, f, scope, head).map(|c| (c, Confidence::Likely));
         }
@@ -351,8 +364,8 @@ impl Cx<'_> {
     }
 
     /// Keep the same confidence as an assigned construction hint.
-    pub fn result_attr(&self, loc: &Locals, f: FileId, scope: u32, callee: Sym, attrs: &[Sym], site: Option<usize>) -> R {
-        let Some((c, conf)) = self.hinted_class(loc, f, scope, callee, site) else { return R::unknown(Reason::UnknownReceiver) };
+    pub fn result_attr(&self, loc: &Locals, f: FileId, scope: u32, callee: Sym, attrs: &[Sym], base: Option<R>) -> R {
+        let Some((c, conf)) = self.hinted_class(loc, f, scope, callee, base) else { return R::unknown(Reason::UnknownReceiver) };
         let instance = R::new(Val::Instance(c), conf.max(Confidence::Likely), Reason::LocalHint);
         self.attrs(loc, instance, attrs, 0)
     }
