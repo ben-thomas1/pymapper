@@ -390,7 +390,12 @@ impl Imports {
     /// Import row bound to `name` in the module imported as `receiver`, if any.
     pub(crate) fn member_import(&self, ix: &Index, f: FileId, receiver: Sym, name: Sym) -> Option<u32> {
         let Global::Module(m) = self.global(ix, f, receiver)? else { return None };
-        let member = self.ns.get(ix.file(m)?, name)?;
+        self.global_import(ix.file(m)?, name)
+    }
+
+    /// The import row bound to a name in this module's global namespace.
+    pub(crate) fn global_import(&self, f: FileId, name: Sym) -> Option<u32> {
+        let member = self.ns.get(f, name)?;
         (member.base() == kind::IMPORT).then_some(member.r)
     }
 

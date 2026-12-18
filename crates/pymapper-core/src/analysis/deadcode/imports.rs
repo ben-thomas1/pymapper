@@ -2,11 +2,11 @@
 
 use super::evidence::import_hit;
 use super::seeds::FileInfo;
-use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, file_flags, import_flags};
-use crate::index::{FileId, Index, NONE, NodeKind};
-use crate::intern::Sym;
+use crate::extract::facts::{DECL_ATTRIBUTE, DECL_FRAME_NAME, DECL_GLOBAL_READ, DECL_RECEIVER, file_flags, import_flags};
+use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
+use crate::intern::{FxHashMap, FxHashSet, Sym};
 use crate::reach::{BitSet, FileModes};
-use crate::resolve::{Imports, res_flags};
+use crate::resolve::{Global, Imports, res_flags};
 use crate::rules::dead_code::reason;
 
 /// An import that its own file does not use (yet to be checked against other files).
@@ -45,13 +45,31 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
     let files = ix.file_count();
     // Rows another import resolves through (re-exports), and files someone star-imports.
     let mut reexported = BitSet::new(rows);
+    for &row in &info.dict_imports {
+        reexported.insert(row);
+    }
     let mut starred = BitSet::new(files);
     let decls = &ix.facts().decls;
+    let mut frame_readers = FxHashSet::default();
     for f in 0..files {
-        for r in ix.file_facts(f).decls.range().skip(1) {
-            if decls.kind[r] == DECL_ATTRIBUTE && decls.kind[r - 1] == DECL_RECEIVER
-                && let Some(row) = imp.member_import(ix, f, decls.name[r - 1], decls.name[r])
-            {
+        let range = ix.file_facts(f).decls.range();
+        for r in range.clone() {
+            if decls.kind[r] == DECL_FRAME_NAME {
+                let function = ix.def_node(f, decls.scope[r]);
+                frame_readers.insert(function);
+                // A decorator factory can return an inner decorator.
+                if let Some(parent) = ix.parent(function) && ix.kind(parent) == NodeKind::Function {
+                    frame_readers.insert(parent);
+                }
+            }
+            let row = if decls.kind[r] == DECL_GLOBAL_READ {
+                imp.global_import(f, decls.name[r])
+            } else if r > range.start && decls.kind[r] == DECL_ATTRIBUTE && decls.kind[r - 1] == DECL_RECEIVER {
+                imp.member_import(ix, f, decls.name[r - 1], decls.name[r])
+            } else {
+                None
+            };
+            if let Some(row) = row {
                 reexported.insert(row);
             }
         }
@@ -71,12 +89,19 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
     }
     let future = ix.strings().get(b"__future__");
     let mut out = Vec::new();
+    let mut registered = FxHashMap::default();
     for f in 0..files {
         if !info.included[f as usize] {
             continue;
         }
         let view = ix.file_view(f);
         let ff = ix.file_facts(f);
+        if !frame_readers.is_empty() {
+            registered.clear();
+            if !ff.imports.is_empty() {
+                registrations(ix, imp, f, &frame_readers, &mut registered);
+            }
+        }
         let unknown_exports = ff.has(file_flags::ALL_DYNAMIC) && !ff.has(file_flags::ALL_PUBLIC);
         let init = ix.kind(ix.file_node(f)) == NodeKind::Package;
         let library = modes.library(f);
@@ -93,6 +118,9 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
             let from = flags & import_flags::FROM != 0;
             let alias = st.alias[row];
             let Some(name) = alias.or(if from { st.name[row] } else { module.first().copied() }) else { continue };
+            if registered.get(&(st.scope[row], name)).is_some_and(|&line| st.line[row] < line) {
+                continue;
+            }
             let mut pen = 0u8;
             let mut why = 0u32;
             if rflags & res_flags::EXPORTED != 0 {
@@ -143,6 +171,30 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
         }
     }
     out
+}
+
+/// Only a matching earlier import in the decorated definition's own scope
+/// can be consumed by a decorator looking up its previous binding by name.
+fn registrations(ix: &Index, imp: &Imports, f: FileId, readers: &FxHashSet<NodeId>, out: &mut FxHashMap<(u32, Sym), u32>) {
+    let ff = ix.file_facts(f);
+    let view = ix.file_view(f);
+    let st = ix.facts();
+    for row in ff.decorators.range() {
+        let target = match view.decorator_chain(row) {
+            [name] => imp.global(ix, f, *name),
+            [module, name] => match imp.global(ix, f, *module) {
+                Some(Global::Module(m)) => ix.file(m).and_then(|file| imp.global(ix, file, *name)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(Global::Def(v)) = target && readers.contains(&v) {
+            let def = view.def_row(st.decorators.owner[row]);
+            if let Some(name) = st.defs.name[def] {
+                out.insert((st.defs.parent[def], name), st.defs.name_line[def]);
+            }
+        }
+    }
 }
 
 /// Confidence and reasons of a candidate after the evidence scan; `None` when the scan found a

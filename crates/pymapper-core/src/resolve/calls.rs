@@ -324,7 +324,7 @@ impl ResolvedCalls {
     /// Resolve the receiver of sparse dynamic attribute lookups on demand,
     /// using the same lexical bindings and constructor hints as normal calls.
     pub(crate) fn lookup_targets(&self, ix: &Index, imp: &Imports, mut visit: impl FnMut(FileId, usize, Option<NodeId>)) {
-        use crate::extract::facts::{DECL_LOOKUP, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN};
+        use crate::extract::facts::{DECL_DICTIONARY, DECL_GLOBAL_LOOKUP, DECL_LOOKUP, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN};
         let tables = Tables::new(ix);
         let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
         let mut loc = Locals::default();
@@ -332,7 +332,11 @@ impl ResolvedCalls {
         for f in 0..ix.file_count() {
             for row in ix.file_facts(f).decls.range() {
                 match d.kind[row] {
-                    DECL_LOOKUP | DECL_LOOKUP_CALL => {}
+                    DECL_LOOKUP | DECL_LOOKUP_CALL | DECL_DICTIONARY => {}
+                    DECL_GLOBAL_LOOKUP => {
+                        visit(f, row, Some(ix.file_node(f)));
+                        continue;
+                    }
                     DECL_LOOKUP_CHAIN => {
                         visit(f, row, None);
                         continue;
@@ -354,7 +358,10 @@ impl ResolvedCalls {
                         _ => None,
                     }
                 };
-                visit(f, row, receiver);
+                // An instance dictionary contains instance data, not every method.
+                if d.kind[row] != DECL_DICTIONARY || receiver.is_some_and(|v| matches!(ix.kind(v), NodeKind::Module | NodeKind::Package)) {
+                    visit(f, row, receiver);
+                }
             }
         }
     }
@@ -376,7 +383,7 @@ impl ResolvedCalls {
     /// for bare names (including aliases and shadowing). A member read can
     /// refer to a matching attribute called elsewhere in this file.
     pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<(NodeId, NodeId)> {
-        use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, DECL_RESULT_RECEIVER, DECL_VALUE};
+        use crate::extract::facts::{DECL_ATTRIBUTE, DECL_DICTIONARY, DECL_DICT_KEY, DECL_GLOBAL_READ, DECL_RECEIVER, DECL_RESULT_RECEIVER, DECL_VALUE};
         let tables = Tables::new(ix);
         let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
         let mut loc = Locals::default();
@@ -394,6 +401,22 @@ impl ResolvedCalls {
                 let src = ix.def_node(f, scope);
                 let name = d.name[r];
                 match d.kind[r] {
+                    DECL_GLOBAL_READ => {
+                        if let Val::Def(dst) = cx.global(&loc, f, name, 0, false).val {
+                            out.push((src, dst));
+                        }
+                    }
+                    DECL_DICT_KEY if r > ff.decls.start as usize && d.kind[r - 1] == DECL_DICTIONARY => {
+                        if scope != 0 && !loc.is_for(f) {
+                            loc.build(ix, f);
+                        }
+                        let owner = cx.name(&loc, f, scope, d.name[r - 1], 0);
+                        if matches!(owner.val, Val::Module(_) | Val::Def(_))
+                            && let Val::Def(dst) = cx.attrs(&loc, owner, &[name], 0).val
+                        {
+                            out.push((src, dst));
+                        }
+                    }
                     DECL_VALUE => {
                         if scope != 0 && !loc.is_for(f) {
                             loc.build(ix, f);
