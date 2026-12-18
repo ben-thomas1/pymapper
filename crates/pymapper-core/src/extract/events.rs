@@ -76,6 +76,8 @@ pub struct Param {
     pub kind: ParamKind,
     pub has_default: bool,
     pub annotated: bool,
+    /// A simple annotation name (or a quoted forward reference), if available.
+    pub annotation: Option<Token>,
 }
 
 /// A class base or class keyword (`metaclass=M`). `names` is the dotted chain
@@ -87,6 +89,7 @@ pub struct Base<'a> {
     /// `Some(kw)` for a keyword argument (`metaclass=...`).
     pub keyword: Option<Token>,
     pub subscripted: bool,
+    pub protocol: bool,
     /// `*bases` / `**kw`.
     pub starred: bool,
 }
@@ -448,6 +451,11 @@ pub trait Visitor {
     /// As [`Visitor::attribute`], with the base when it is a single name.
     fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
         self.attribute(tok);
+    }
+    /// First attribute of a simple call result. `callee` spans the dotted name.
+    #[inline(always)]
+    fn result_attribute(&mut self, tok: Token, callee: Token) {
+        self.attribute_of(tok, None);
     }
     /// Plain (non-f/t) string literal.
     #[inline(always)]

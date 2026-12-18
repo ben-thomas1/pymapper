@@ -202,6 +202,8 @@ fn file_entries(ix: &Index, f: FileId, dynamic: [Option<Sym>; 2], out: &mut Vec<
     for row in ff.defs.range().skip(1) {
         if st.defs.parent[row] == 0
             && let Some(name) = st.defs.name[row]
+            // The index assigns the unsuffixed id to an overload group's implementation.
+            && ix.dup(ix.def_node(f, (row - d0) as u32)) == 0
         {
             out.push(Entry { name, r: (row - d0) as u32, kind: kind::DEF });
         }

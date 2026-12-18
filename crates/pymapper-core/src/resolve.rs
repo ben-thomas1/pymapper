@@ -76,12 +76,17 @@
 //!   by code directly in it, so methods do not see class attributes), then the module (defs,
 //!   imports, assignments, star imports), then the builtins of Python 3.15. `global` jumps to
 //!   the module, `nonlocal` skips the own scope. A parameter or a variable without a usable
-//!   value shadows outer names (the call is unresolved). Several different bindings of the
-//!   name in one scope lower the confidence one level.
+//!   value shadows outer names. Overload groups bind to the implementation when present.
 //! - Values: an assignment `x = Foo(...)` makes `x` an instance of `Foo` (`Likely`); `x = y`
 //!   is an alias. Instances come from the caller's scopes ([`Reason::LocalHint`]), module-level
 //!   variables of any module ([`Reason::GlobalHint`]) and `self.x = Foo()` in methods
-//!   ([`Reason::AttrHint`]). Hints and aliases are followed 8 deep.
+//!   ([`Reason::AttrHint`]). The same hints apply to direct `Foo().method()` calls.
+//!   Follow hints and aliases 8 deep. Straight-line receiver assignments replace earlier
+//!   ones. A conditional assignment keeps earlier alternatives at `Possible` confidence.
+//! - Receiver annotations: direct calls on a parameter with a simple class annotation
+//!   can reach that class's method. A Protocol contributes at most 64 candidate classes
+//!   matching up to 32 required methods by name, including inherited members. Both
+//!   are `Possible` evidence. No project code is executed.
 //! - Attributes: of a module with `from m import a` semantics (submodules, re-exports, star
 //!   imports, stubs); of a class or instance through its C3 MRO (defs first, then on instances
 //!   instance attributes, then class attributes). A class with a base that is not loaded is

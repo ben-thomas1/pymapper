@@ -31,6 +31,8 @@ struct ScopeFrame {
     def: u32,
     /// Block depth when the def started: blocks below belong to enclosing scopes.
     blocks: usize,
+    /// First typed parameter belonging to this scope.
+    typed: usize,
     /// Context flags at the start of the body (only `B_TC` is inherited into a def).
     base: u8,
     /// Context flags of the enclosing code, restored at the end of the def.
@@ -44,6 +46,8 @@ struct ScopeFrame {
 pub(super) struct Scratch {
     /// Def stack; `[0]` is `<module>`.
     scopes: Vec<ScopeFrame>,
+    /// Only store an annotation in the facts when its parameter is used as a receiver.
+    typed: Vec<(Token, Token)>,
     /// Def flags of each decorator seen since the last def (malformed input can
     /// leave decorators without a def: only the def's own count is used).
     decs: Vec<u16>,
@@ -51,7 +55,7 @@ pub(super) struct Scratch {
     evidence: EvidenceFilter,
     /// Name hash, scope and source offset. A following call event removes the callee.
     reads: Vec<(u32, Scope, u32)>,
-    attributes: Vec<(u32, Scope, Option<Token>)>,
+    attributes: Vec<(u32, Scope, Option<Token>, u8)>,
     /// Attribute spellings do not use a bare import of the same name.
     member_hashes: Vec<u32>,
     import_names: Vec<(usize, u32, Token)>,
@@ -187,6 +191,8 @@ struct Builder<'a, S: StrSink> {
     last_try: Option<(usize, u32, u32)>,
     /// Keyword offset distinguishes comma lists from statements separated by semicolons.
     last_import: u32,
+    /// Candidate for a simple if/else assignment (first binding, calls before else).
+    branch_pair: Option<(u32, u32)>,
     /// Two most recent chains (dedup of repeated chains by token position).
     cache: [ChainKey; 2],
     /// Slot of `cache` to overwrite next.
@@ -195,6 +201,8 @@ struct Builder<'a, S: StrSink> {
     main_line: u32,
     /// Offset and kind of the most recent name or attribute.
     last_read: (u32, u8),
+    /// First attribute and callee in `C(...).field.method()`.
+    result: Option<(u32, Token)>,
     /// Open `getattr` / `hasattr` calls, outermost first (`ga_len` of them).
     ga: [Getattr; GA_NEST],
     ga_len: usize,
@@ -206,6 +214,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
     strs.begin_file(src);
     let mut sc = std::mem::take(&mut st.scratch);
     sc.scopes.clear();
+    sc.typed.clear();
     sc.decs.clear();
     sc.blocks.clear();
     sc.evidence.begin_file();
@@ -239,7 +248,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         0,
         0,
     );
-    sc.scopes.push(ScopeFrame { def: module - base.defs, blocks: 0, base: 0, outer: 0, bound: 0 });
+    sc.scopes.push(ScopeFrame { def: module - base.defs, blocks: 0, typed: 0, base: 0, outer: 0, bound: 0 });
     let b = Builder {
         src,
         st,
@@ -252,10 +261,12 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         pending_bases: 0,
         last_try: None,
         last_import: u32::MAX,
+        branch_pair: None,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
         main_line: 0,
         last_read: (u32::MAX, 0),
+        result: None,
         ga: [Getattr::default(); GA_NEST],
         ga_len: 0,
     };
@@ -453,11 +464,11 @@ impl<S: StrSink> Builder<'_, S> {
                 *last = scope;
             }
         }
-        for &(h, scope, base) in &self.sc.attributes {
+        for &(h, scope, base, kind) in &self.sc.attributes {
             if let Some(&(name, _)) = self.sc.callees.get(&h) {
                 if let Some(t) = base {
                     let receiver = self.strs.ident(src, t.start, t.len);
-                    self.st.decls.push(scope, DECL_RECEIVER, receiver);
+                    self.st.decls.push(scope, kind, receiver);
                 }
                 self.st.decls.push(scope, DECL_ATTRIBUTE, name);
             }
@@ -525,7 +536,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn base(&mut self, b: &Base<'_>) {
         let chain = self.chain(b.names);
         let keyword = b.keyword.map(|k| self.sym(k));
-        let flags = if b.subscripted { base_flags::SUBSCRIPTED } else { 0 } | if b.starred { base_flags::STARRED } else { 0 };
+        let flags = if b.subscripted { base_flags::SUBSCRIPTED } else { 0 }
+            | if b.starred { base_flags::STARRED } else { 0 }
+            | if b.protocol { base_flags::PROTOCOL } else { 0 };
         self.st.bases.push(0, chain.c, chain.len, keyword, flags);
         self.pending_bases += 1;
     }
@@ -533,6 +546,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn def_enter(&mut self, def: &Def<'_>) {
         use def_flags::*;
         self.bind(identifier_hash(def.name.text(self.src)), false);
+        self.branch_pair = None;
         let parent = self.scope();
         let mut flags = 0;
         let n = self.sc.decs.len();
@@ -570,6 +584,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let pstart = self.st.params.len() - self.base.params;
         let scope = self.st.defs.len() - self.base.defs;
         let mut bound = 0;
+        let typed = self.sc.typed.len();
         for p in def.params {
             let h = identifier_hash(p.name.text(self.src));
             bound |= 1u64 << (h & 63);
@@ -581,6 +596,14 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             }
             if p.annotated {
                 f |= param_flags::ANNOTATED;
+                if let Some(mut t) = p.annotation && t.len <= 256 && self.sc.typed.len() - typed < 32 {
+                    if t.kind == crate::lex::TokenKind::String {
+                        (t.start, t.len) = string_content(self.src, t).unwrap_or((0, 0));
+                    }
+                    if t.len != 0 {
+                        self.sc.typed.push((p.name, t));
+                    }
+                }
             }
             self.st.params.push(s, f);
         }
@@ -603,7 +626,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             nparams as u16,
         );
         let base = self.cur & B_TC;
-        self.sc.scopes.push(ScopeFrame { def: row - self.base.defs, blocks: self.sc.blocks.len(), base, outer: self.cur, bound });
+        self.sc.scopes.push(ScopeFrame { def: row - self.base.defs, blocks: self.sc.blocks.len(), typed, base, outer: self.cur, bound });
         self.cur = base;
     }
 
@@ -614,6 +637,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             let row = (self.base.defs + s.def) as usize;
             self.st.defs.end[row] = end.end;
             self.st.defs.end_line[row] = end.line;
+            self.sc.typed.truncate(s.typed);
             self.cur = s.outer;
         }
     }
@@ -622,6 +646,13 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let depth = self.sc.blocks.len();
         let mut flags = self.cur;
         let mut imp_start = 0;
+        self.branch_pair = match b.kind {
+            BlockKind::If if flags & B_COND == 0 && b.cond == IfCond::Other => Some((self.st.bindings.len(), 0)),
+            BlockKind::IfElse if flags & B_COND == 0 => self.branch_pair
+                .filter(|&(first, _)| self.st.bindings.len() == first + 1)
+                .map(|(first, _)| (first, self.st.calls.len())),
+            _ => None,
+        };
         match b.kind {
             BlockKind::If | BlockKind::Elif | BlockKind::IfElse => {
                 flags |= B_COND;
@@ -674,6 +705,19 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if kind == BlockKind::For {
             while self.sc.for_names.last().is_some_and(|p| p.0 == self.sc.blocks.len()) {
                 self.sc.for_names.pop();
+            }
+        }
+        // Both arms construct the same local. No earlier value can survive the
+        // join. Keep nested branches and reads before the else assignment conservative.
+        if kind == BlockKind::IfElse && let Some((first, calls)) = self.branch_pair.take() {
+            let b = &mut self.st.bindings;
+            let i = first as usize;
+            if b.len() == first + 2 && self.st.calls.len() == calls + 1
+                && b.scope[i] == b.scope[i + 1] && b.target[i] == b.target[i + 1]
+                && b.value_len[i + 1] == 1 && b.value_chain[i + 1] != b.target[i]
+                && [i, i + 1].iter().all(|&j| b.target_len[j] == 1 && b.value_kind(j) == ValueKind::Call)
+            {
+                b.flags[i] |= binding_flags::REPLACES_PRIOR;
             }
         }
         // Blocks below the current def's start belong to enclosing scopes.
@@ -745,7 +789,27 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             true => (&c.names[c.names.len() - MAX_CHAIN..], Receiver::Unknown),
             false => (c.names, c.receiver),
         };
-        let chain = self.chain(names);
+        let mut flags = receiver_u8(recv) << call_flags::RECEIVER_SHIFT;
+        let hint = match (recv, names) {
+            (Receiver::Unknown, [head, ..]) if names.len() < MAX_CHAIN =>
+                self.result.filter(|(first, _)| *first == head.start).map(|(_, t)| t),
+            (Receiver::Dotted, [param, _]) if self.lambdas == 0 && !self.sc.typed.is_empty() => {
+                let start = self.sc.scopes.last().map_or(0, |s| s.typed);
+                self.sc.typed[start..].iter().find(|(name, _)| self.text(*name) == self.text(*param)).map(|&(_, t)| t)
+            }
+            _ => None,
+        };
+        let chain = if let Some(callee) = hint {
+            let start = len32(self.st.names.len()) - self.base.names;
+            for token in std::iter::once(callee).chain(names.iter().copied()) {
+                let sym = self.sym(token);
+                self.st.names.push(sym);
+            }
+            flags |= call_flags::RECEIVER_HINT;
+            ChainCol { c: Sym::from_index(start), len: names.len() as u8 + 1 }
+        } else {
+            self.chain(names)
+        };
         if let Some(tok) = names.last() {
             let h = if tok.start != self.last_read.0 {
                 identifier_hash(tok.text(self.src))
@@ -765,7 +829,6 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             self.sc.callees.insert(h, (name, NO_PARENT));
         }
         let scope = self.scope();
-        let mut flags = receiver_u8(recv) << call_flags::RECEIVER_SHIFT;
         if self.cur & B_MAIN != 0 {
             flags |= call_flags::MAIN_GUARD;
         }
@@ -870,6 +933,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if self.cur & B_COND != 0 {
             flags |= binding_flags::CONDITIONAL;
         }
+        if self.cur & B_MAIN != 0 && self.sc.blocks.len() == 1 {
+            flags |= binding_flags::REPLACES_PRIOR;
+        }
         let scope = self.scope();
         if scope == 0 && a.target.len() == 1 && self.text(a.target[0]) == b"__all__" {
             self.dunder_all(a);
@@ -888,11 +954,13 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
                 self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
             }
         }
+        let calls = &self.st.calls.line[self.base.calls as usize..];
+        let prior = calls.iter().rev().take(31).take_while(|&&n| n >= a.pos.line).count() as u8;
         self.st.bindings.push(
             scope,
             target.c,
             target.len,
-            assign_kind_u8(a.kind),
+            assign_kind_u8(a.kind) | (prior << 3),
             flags,
             value_chain.c,
             value_chain.len,
@@ -928,7 +996,14 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let h = identifier_hash(self.text(tok));
         self.sc.member_hashes.push(h);
         self.last_read = (tok.start, DECL_ATTRIBUTE);
-        self.sc.attributes.push((h, self.scope(), base));
+        self.sc.attributes.push((h, self.scope(), base, DECL_RECEIVER));
+    }
+
+    #[inline]
+    fn result_attribute(&mut self, tok: Token, callee: Token) {
+        self.attribute_of(tok, Some(callee));
+        self.sc.attributes.last_mut().expect("attribute").3 = DECL_RESULT_RECEIVER;
+        self.result = Some((tok.start, callee));
     }
 
     fn string_in(&mut self, tok: Token, role: StringRole) {
@@ -975,7 +1050,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
                 let start = (seg.as_ptr() as usize - src.as_ptr() as usize) as u32;
                 let h = identifier_hash(seg);
                 if start > s && src[start as usize - 1] == b'.' {
-                    self.sc.attributes.push((h, scope, prev));
+                    self.sc.attributes.push((h, scope, prev, DECL_RECEIVER));
                 } else {
                     self.sc.reads.push((h, scope, start));
                 }
@@ -1021,7 +1096,7 @@ impl<S: StrSink> Builder<'_, S> {
             NameShape::Const(s, l) => {
                 if l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
                     let name = &self.src[s as usize..(s + l) as usize];
-                    self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver));
+                    self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver, DECL_RECEIVER));
                 }
             }
             NameShape::Prefix(s, l) if l > 0 => {

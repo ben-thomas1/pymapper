@@ -109,6 +109,79 @@ impl Cfx {
 // --- Ported from the old v2 / integration regressions -------------------------------------------
 
 #[test]
+fn overloaded_calls_resolve_to_implementations() {
+    let fx = cfx(&[
+        ("lib.py", "from typing import overload\n@overload\ndef convert(x: str) -> str: ...\n@overload\ndef convert(x: int) -> int: ...\ndef convert(x): return x\ndef run(): return convert(1)\n"),
+        ("app.py", "from lib import convert as make\nfrom typing import overload as sig\ndef caller(): return make(1)\ndef outer():\n    @sig\n    def inner(x: int) -> int: ...\n    @sig\n    def inner(x: str) -> str: ...\n    def inner(x): return x\n    return inner(1)\n"),
+    ]);
+    assert_eq!(fx.out("lib:run"), ["lib:convert certain global"]);
+    assert_eq!(fx.out("app:caller"), ["lib:convert certain imported"]);
+    assert_eq!(fx.out("app:outer"), ["app:outer.inner certain local"]);
+}
+
+#[test]
+fn calls_on_constructor_results_keep_the_class_through_arguments() {
+    let fx = cfx(&[
+        ("lib.py", "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\nclass Holder:\n    def __init__(self): self.child = A()\n"),
+        ("app.py", "import lib\nfrom lib import A, B\ndef run():\n    A().read()\n    (lib.B(A())).read()\n    lib.Holder().child.read()\n"),
+    ]);
+    let calls: Vec<_> = fx.out("app:run").into_iter().filter(|s| s.contains(".read ")).collect();
+    assert_eq!(calls, ["lib:A.read likely local-hint", "lib:B.read likely local-hint", "lib:A.read likely attr-hint"]);
+}
+
+#[test]
+fn ordered_and_conditional_receiver_assignments() {
+    let fx = cfx(&[("app.py", "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\n\ndef run():\n    x=A(); x.read(); x=B(); x.read()\n    x=A()\n    x.read()\n\ndef conditional(flag):\n    if flag:\n        x = A()\n    else:\n        x = B()\n    x.read()\n")]);
+    let reads = |name: &str| fx.out(name).into_iter().filter(|s| s.contains(".read ")).collect::<Vec<_>>();
+    assert_eq!(reads("app:run"), ["app:A.read likely local-hint", "app:B.read likely local-hint", "app:A.read likely local-hint"]);
+    let mut conditional = reads("app:conditional");
+    conditional.sort();
+    assert_eq!(conditional, ["app:A.read possible local-hint", "app:B.read possible local-hint"]);
+}
+
+#[test]
+fn both_arms_replace_an_earlier_value() {
+    let src = "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\nclass C:\n    def read(self): pass\ndef run(flag):\n    x=A()\n    if flag:\n        x=B()\n    else:\n        x=C()\n    x.read()\n";
+    let fx = cfx(&[("app.py", src)]);
+    let reads: Vec<_> = fx.out("app:run").into_iter().filter(|s| s.contains(".read ")).collect();
+    assert_eq!(reads, ["app:B.read possible local-hint", "app:C.read possible local-hint"]);
+}
+
+#[test]
+fn receiver_assignment_follows_the_complete_rhs() {
+    let src = "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\n\ndef run():\n    x=A()\n    x=(\n        B(x.read())\n    )\n    x.read()\n";
+    let fx = cfx(&[("app.py", src)]);
+    let reads: Vec<_> = fx.out("app:run").into_iter().filter(|s| s.contains(".read ")).collect();
+    assert_eq!(reads, ["app:A.read likely local-hint", "app:B.read likely local-hint"]);
+}
+
+#[test]
+fn aliases_keep_the_binding_visible_when_they_were_created() {
+    let fx = cfx(&[("app.py", "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\ndef run():\n    C=A; C=B; C().read()\n    x=A(); x=C(); y=x; x=A(); y.read()\n")]);
+    let reads: Vec<_> = fx.out("app:run").into_iter().filter(|s| s.contains(".read ")).collect();
+    assert_eq!(reads, ["app:B.read likely local-hint", "app:B.read likely local-hint"]);
+}
+
+#[test]
+fn protocol_calls_keep_concrete_implementations_as_candidates() {
+    let fx = cfx(&[
+        ("api.py", "from typing import Protocol\nclass Reader(Protocol):\n    def read_row(self): ...\n    def close(self): ...\n"),
+        ("app.py", "from api import Reader\nclass Memory:\n    def read_row(self): pass\n    def close(self): pass\nclass Other:\n    def read_row(self): pass\n\ndef display(reader: Reader): reader.read_row()\ndef preview(reader: 'Reader'): reader.read_row()\ndef unknown(reader): reader.read_row()\nreaders = {'memory': Memory()}\ndisplay(readers['memory'])\npreview(Memory())\n"),
+    ]);
+    for caller in ["app:display", "app:preview"] {
+        assert_eq!(fx.out(caller), ["app:Memory.read_row possible protocol-method"]);
+    }
+    assert!(fx.out("app:unknown").is_empty());
+}
+
+#[test]
+fn inherited_protocol_and_inherited_implementation() {
+    let fx = cfx(&[("app.py", "from typing import Protocol as P\nclass Reader(P):\n    def read(self): ...\nclass Closable(Reader, P):\n    def close(self): ...\nclass Base:\n    def read(self): pass\nclass Full(Base):\n    def close(self): pass\nclass Partial:\n    def read(self): pass\ndef run(x: Closable): x.read()\ndef direct(x: Full): x.read()\n")]);
+    assert_eq!(fx.out("app:run"), ["app:Base.read possible protocol-method"]);
+    assert_eq!(fx.out("app:direct"), ["app:Base.read possible parameter-hint"]);
+}
+
+#[test]
 fn from_import_call_is_certain() {
     let fx = cfx(&[("a.py", "from b import foo\n\ndef caller():\n    foo()\n"), ("b.py", "def foo():\n    return 1\n")]);
     assert_eq!(fx.out("a:caller"), ["b:foo certain imported"]);

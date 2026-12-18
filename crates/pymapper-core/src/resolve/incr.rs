@@ -735,7 +735,9 @@ pub(crate) fn reresolve_calls(
             if !*a {
                 let fv = ix.file_view(f as FileId);
                 let ff = ix.file_facts(f as FileId);
-                *a = ff.calls.range().any(|row| hit(fv.call_chain(row)))
+                // A new implementation of a different protocol member can
+                // make an inherited method a candidate for a typed receiver.
+                *a = ff.calls.range().any(|row| hit(fv.call_chain(row)) || fv.receiver_hint(row).is_some())
                     || ff.decorators.range().any(|row| hit(fv.decorator_chain(row)));
             }
         });

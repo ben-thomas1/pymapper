@@ -26,12 +26,12 @@ mod lkind {
 
 /// A name bound in a function or class scope (16 bytes).
 #[derive(Clone, Copy, Debug)]
-struct Local {
+pub(super) struct Local {
     scope: u32,
     name: Sym,
     /// Def row (file-relative) for `DEF`, else a store-absolute row of the bindings, imports
     /// or params table.
-    r: u32,
+    pub r: u32,
     kind: u8,
 }
 
@@ -64,6 +64,7 @@ impl Locals {
             let p = st.defs.parent[row];
             if p != 0
                 && let Some(name) = st.defs.name[row]
+                && ix.dup(ix.def_node(f, d)) == 0
             {
                 self.rows.push(Local { scope: p, name, r: d, kind: lkind::DEF });
             }
@@ -75,7 +76,7 @@ impl Locals {
         }
         for row in ff.bindings.range() {
             let s = st.bindings.scope[row];
-            if s != 0 && st.bindings.target_len[row] == 1 {
+            if st.bindings.target_len[row] == 1 {
                 self.rows.push(Local { scope: s, name: st.bindings.target[row], r: row as u32, kind: lkind::VAR });
             }
         }
@@ -153,6 +154,36 @@ impl Locals {
         let i = self.rows.partition_point(|l| (l.scope, l.name.to_raw()) < key);
         let j = i + self.rows[i..].partition_point(|l| (l.scope, l.name.to_raw()) == key);
         &self.rows[i..j]
+    }
+
+    /// Straight-line assignments replace earlier ones. A conditional assignment
+    /// leaves its predecessor possible too. Bound work at complicated joins.
+    pub fn receiver_bindings(&self, ix: &Index, scope: u32, name: Sym, call: usize) -> Option<&[Local]> {
+        let rows = self.get(scope, name);
+        if rows.first()?.kind != lkind::VAR {
+            return None;
+        }
+        let b = &ix.facts().bindings;
+        let fv = ix.file_view(self.f);
+        let vars = &rows[..rows.partition_point(|e| e.kind == lkind::VAR)];
+        let end = vars.partition_point(|e| fv.bound_before(e.r as usize, call));
+        if end > 0 && b.kind[vars[end - 1].r as usize] >> 3 == 31 {
+            return Some(&[]); // The assignment may still be evaluating its value.
+        }
+        if vars.len() == 1 && end == 1 && !b.retains_prior(vars[0].r as usize) {
+            return None;
+        }
+        let mut start = end;
+        while start > 0 {
+            if end - start == MAX_DEPTH as usize {
+                return Some(&[]);
+            }
+            start -= 1;
+            if !b.retains_prior(vars[start].r as usize) {
+                break;
+            }
+        }
+        Some(&vars[start..end])
     }
 }
 
@@ -288,6 +319,31 @@ impl Cx<'_> {
         let Some((&first, rest)) = chain.split_first() else { return R::unknown(Reason::UnknownReceiver) };
         let r = self.name(loc, f, scope, first, depth);
         self.attrs(loc, r, rest, depth)
+    }
+
+    /// Resolve a bounded dotted class name retained with a receiver.
+    pub fn hinted_class(&self, loc: &Locals, f: FileId, scope: u32, hint: Sym, site: Option<usize>) -> Option<(ClassId, Confidence)> {
+        let ix = self.ix;
+        let mut names = ix.str(hint).split(|&b| b == b'.').map(|s| ix.strings().get(s.trim_ascii()));
+        let head = names.next()??;
+        let mut r = if let Some(call) = site && let Some(vars) = loc.receiver_bindings(ix, scope, head, call) {
+            let [binding] = vars else { return None };
+            self.binding(loc, f, binding.r as usize, 0, Reason::LocalHint)
+        } else {
+            self.name(loc, f, scope, head, 0)
+        };
+        for step in names {
+            r = self.attr(loc, r, step?, 0);
+        }
+        let Val::Def(v) = r.val else { return None };
+        Some((self.classes.id(ix, v)?, r.conf))
+    }
+
+    /// Keep the same confidence as an assigned construction hint.
+    pub fn result_attr(&self, loc: &Locals, f: FileId, scope: u32, callee: Sym, attrs: &[Sym], site: Option<usize>) -> R {
+        let Some((c, conf)) = self.hinted_class(loc, f, scope, callee, site) else { return R::unknown(Reason::UnknownReceiver) };
+        let instance = R::new(Val::Instance(c), conf.max(Confidence::Likely), Reason::LocalHint);
+        self.attrs(loc, instance, attrs, 0)
     }
 
     /// Applies attribute steps `segs` to `r`.
@@ -478,7 +534,18 @@ impl Cx<'_> {
         }
         let scope = b.scope[brow];
         let chain = ix.file_view(f).binding_value(brow);
-        let r = self.chain(loc, f, scope, chain, depth + 1);
+        // An alias captures its source binding at assignment time.
+        let r = if loc.is_for(f) && let Some((&head, rest)) = chain.split_first()
+            && let rows = loc.get(scope, head)
+            && rows.first().is_some_and(|e| e.kind == lkind::VAR)
+            && let n = rows.partition_point(|e| e.kind == lkind::VAR && (e.r as usize) < brow)
+            && n != 0 && !b.retains_prior(rows[n - 1].r as usize)
+        {
+            let base = self.binding(loc, f, rows[n - 1].r as usize, depth + 1, why);
+            self.attrs(loc, base, rest, depth + 1)
+        } else {
+            self.chain(loc, f, scope, chain, depth + 1)
+        };
         match (vk, r.val) {
             (_, Val::Unknown(Reason::External | Reason::Builtin | Reason::Dynamic)) => r,
             (ValueKind::Call, Val::Def(v)) if ix.kind(v) == NodeKind::Class => match self.classes.id(ix, v) {

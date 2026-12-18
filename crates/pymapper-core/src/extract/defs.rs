@@ -196,7 +196,12 @@ impl<V: Visitor> Parser<'_, V> {
                 Shape::Subscript => (&self.shape, true),
                 _ => (&[], false),
             };
-            self.v.base(&Base { names, keyword, subscripted, starred });
+            let protocol = match names {
+                [n] => self.typing.lookup(n.text(self.src)) == Binding::Protocol,
+                [m, n] => self.typing.dotted(m.text(self.src), n.text(self.src)) == Binding::Protocol,
+                _ => false,
+            };
+            self.v.base(&Base { names, keyword, subscripted, protocol, starred });
             count += 1;
             if self.eat(K::Comma).is_none() && !self.at(K::RPar) {
                 self.diag(DiagKind::UnexpectedToken);
@@ -256,14 +261,23 @@ impl<V: Visitor> Parser<'_, V> {
     /// Annotation and default of a parameter.
     fn param_rest(&mut self, name: Token, kind: ParamKind) {
         let annotated = self.eat(K::Colon).is_some();
-        if annotated {
-            self.expr(S_COMMA | S_ASSIGN | S_TYPE);
-        }
+        let annotation = if annotated {
+            let first = self.peek(0);
+            match self.expr(S_COMMA | S_ASSIGN | S_TYPE) {
+                Shape::Name | Shape::Subscript => self.shape.last().map(|last| Token {
+                    start: first.start, len: last.end() - first.start, kind: K::Name,
+                }),
+                _ if first.kind == K::String && first.end() == self.last_end => Some(first),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let has_default = self.eat(K::Equal).is_some();
         if has_default {
             self.expr(S_COMMA);
         }
-        self.params.push(Param { name, kind, has_default, annotated });
+        self.params.push(Param { name, kind, has_default, annotated, annotation });
     }
 
     /// PEP 695 type parameters `[T: bound = default, *Ts, **P]`, into `self.type_params`.
