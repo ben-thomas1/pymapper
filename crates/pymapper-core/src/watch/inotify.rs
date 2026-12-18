@@ -81,7 +81,7 @@ impl Backend {
                 }
             }
             if i < recursive {
-                r.add_subdirs(root.as_os_str().as_bytes());
+                r.add_subdirs(root.as_os_str().as_bytes(), false);
             }
         }
         let thread = std::thread::Builder::new().name("pymapper-watch".to_owned()).spawn(move || r.run());
@@ -146,18 +146,30 @@ impl Reader {
     /// Watches every directory below `dir` (iteratively, no symlinks, skipping hidden
     /// directories and `__pycache__`). Directories that vanish or cannot be read are
     /// skipped; running out of watches asks for a rescan (the session then works from walks).
-    fn add_subdirs(&mut self, dir: &[u8]) {
+    fn add_subdirs(&mut self, dir: &[u8], report_files: bool) {
         let mut stack: Vec<Box<[u8]>> = vec![dir.into()];
         while let Some(d) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(std::ffi::OsStr::from_bytes(&d)) else { continue };
             for e in rd.flatten() {
-                if !e.file_type().is_ok_and(|t| t.is_dir()) || skipped(e.file_name().as_bytes()) {
+                let Ok(kind) = e.file_type() else { continue };
+                let name = e.file_name();
+                if !kind.is_dir() {
+                    // A file may arrive before the new directory's watch is
+                    // installed. Announce the contents found after registration.
+                    // The queue merges duplicate notifications from the kernel.
+                    if report_files && kind.is_file() {
+                        let parts = [&d[..], &b"/"[..], name.as_bytes()];
+                        self.queue.push([(&parts[..], 0)]);
+                    }
                     continue;
                 }
-                let mut p = Vec::with_capacity(d.len() + 1 + e.file_name().len());
+                if skipped(name.as_bytes()) {
+                    continue;
+                }
+                let mut p = Vec::with_capacity(d.len() + 1 + name.len());
                 p.extend_from_slice(&d);
                 p.push(b'/');
-                p.extend_from_slice(e.file_name().as_bytes());
+                p.extend_from_slice(name.as_bytes());
                 match self.add(&p) {
                     Ok(_) => stack.push(p.into()),
                     Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => {
@@ -254,8 +266,12 @@ impl Reader {
         for (mask, p) in dirs.drain(..) {
             if mask & libc::IN_MOVED_FROM != 0 {
                 self.remove_tree(&p);
-            } else if self.add(&p).is_ok() {
-                self.add_subdirs(&p);
+            } else {
+                match self.add(&p) {
+                    Ok(_) => self.add_subdirs(&p, true),
+                    Err(e) if e.raw_os_error() == Some(libc::ENOSPC) => self.queue.push_rescan(),
+                    Err(_) => {}
+                }
             }
         }
         // The kernel dropped these watches (directory deleted or unmounted): forget them.

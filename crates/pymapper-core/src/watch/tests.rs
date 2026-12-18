@@ -411,6 +411,20 @@ fn watcher_reports_file_and_directory_changes() {
     wait_for(&w, &a);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn moving_a_populated_tree_reports_files_created_before_inotify_registration() {
+    let root = TempDir::new("move-in");
+    let outside = TempDir::new("staging");
+    outside.write("pkg/nested/pyproject.toml", "[project]\nname='nested'\n");
+    let w = Watcher::new(&[root.path()], opts(20, 200)).expect("watch");
+    fs::rename(outside.path().join("pkg"), root.path().join("pkg")).expect("move tree");
+    let batch = wait_for(&w, &root.path().join("pkg/nested/pyproject.toml"));
+    assert!(!batch.rescan());
+    let later = root.write("pkg/nested/later.py", "x = 1\n");
+    wait_for(&w, &later);
+}
+
 #[test]
 fn watcher_stops_on_waker_and_rejects_missing_roots() {
     let d = TempDir::new("stop");
