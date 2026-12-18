@@ -123,9 +123,7 @@ pub(crate) use name_enum;
 name_enum!(
     /// How dead-code analysis treats the public API (design: dead code (e)).
     Mode, "mode", {
-        /// Application if the project declares entry points (`[project.scripts]`,
-        /// `[project.gui-scripts]`, `[project.entry-points]`, `entry_points.txt`) or has a
-        /// `__main__` module / guard; library otherwise.
+        /// Decide per unit from commands, launchers and published package APIs.
         Auto = "auto",
         /// Only code reachable from entry points is live.
         Application = "application",
@@ -695,6 +693,8 @@ pub struct Config {
     pub threads: u32,
     /// Library vs application dead-code mode.
     pub mode: Mode,
+    /// Exact project-relative unit directories and their mode under `auto`.
+    pub unit_modes: Vec<(PathBuf, Mode)>,
     /// Finding output format.
     pub output_format: OutputFormat,
     /// Grouping of the human output.
@@ -740,6 +740,7 @@ impl Config {
             cache_dir: root.join(DEFAULT_CACHE_DIR),
             threads: 0,
             mode: Mode::Auto,
+            unit_modes: Vec::new(),
             output_format: OutputFormat::Human,
             group_by: GroupBy::Category,
             color: ColorChoice::Auto,

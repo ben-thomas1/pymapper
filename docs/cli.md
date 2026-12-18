@@ -153,8 +153,8 @@ A score measures the available evidence. Even a 100 can miss a runtime
 reference through a callback, notebook, plugin or native extension.
 
 - `--mode library` treats public APIs as roots. `--mode application` follows
-  entry points. `--mode auto` decides per package using scripts, `__main__`
-  modules and guards. Inspect the decision with `check --select deadcode --stats`.
+  entry points. `--mode auto` decides per project unit. Inspect its decision
+  and ignored guards with `check --select deadcode --stats`.
 - `--preset` enables conventions for `pytest`, `fastapi`, `flask`, `django`,
   `click` or `pydantic`. Use `[entrypoints]` for project-specific callbacks.
 - `--coverage FILE` reads coverage.py JSON when dead-code checks run.
@@ -162,6 +162,43 @@ reference through a callback, notebook, plugin or native extension.
   of weakly referenced code. Entries containing out-of-range executed, missing
   or excluded lines are ignored with a warning. Other entries still apply.
   `--no-coverage` ignores a configured report.
+
+### Choosing the mode of a workspace member
+
+Each file belongs to its nearest project unit. In auto mode, commands declared
+in `[project.scripts]` or `[project.gui-scripts]` select application mode unless
+the top-level package supplying the command also publishes a public API in its
+`__init__.py`. Public definitions, explicit exports and package re-exports
+provide that evidence. A library's command is still a live entry point.
+
+Standalone scripts and conventional launchers (`__main__`, `main`, `cli`,
+`app`, `run`) also suggest an application. Ordinary guards inside packages
+and demo guards beside other code remain live without deciding the mode.
+Tests, private paths and examples do not decide the mode. A named launcher in
+`tools/` or `scripts/` can. Collections with several published packages favour
+library mode unless there is a declared command or a conventional root launcher.
+In library mode, omission from a public module's `__all__` alone gives a public
+definition confidence 70. An explicit import can still use that definition.
+
+For ambiguous layouts, override individual units in `pymapper.toml` or use
+`[tool.pymapper.unit-modes]` in `pyproject.toml`. Keys are exact directories
+relative to the project root. Use `"."` for the root. A global `application` or
+`library` mode takes precedence over the table.
+
+```toml
+[unit-modes]
+"apps/client" = "application"
+"libs/shared" = "library"
+```
+
+The root and nested `pyproject.toml` directories form units. The first-party
+walk also recognises an existing local source directory from setuptools
+`setup.cfg` (`[options] package_dir` with an empty key or
+`[options.packages.find] where`) or a literal `setup.py` call such as
+`setup(package_dir={"": "lib"})` or `setup(packages=find_packages("src"))`.
+The Python forms require imports from setuptools. The scanner reads at most
+128 KiB per metadata file and never runs build code. Use `src` for dynamic
+or renamed package layouts.
 
 ## Output formats
 

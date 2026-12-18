@@ -36,6 +36,16 @@ pub(super) fn to_toml(c: &Config) -> String {
     }
     w.strs("presets", c.presets.iter().map(|p| p.as_str()));
 
+    if !c.unit_modes.is_empty() {
+        w.out.push_str("\n[unit-modes]\n");
+        for (dir, mode) in &c.unit_modes {
+            quote(&mut w.out, &dir.to_string_lossy());
+            w.out.push_str(" = ");
+            quote(&mut w.out, mode.as_str());
+            w.out.push('\n');
+        }
+    }
+
     w.out.push_str("\n[rules]\n");
     if let Some(sel) = &c.rules.select {
         w.selectors("select", sel);

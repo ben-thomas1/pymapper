@@ -349,6 +349,7 @@ fn file_seeds(
     let ff = ix.file_facts(f);
     let view = ix.file_view(f);
     let defs = &ix.facts().defs;
+    let importable = library && ff.has(file_flags::ALL_DEFINED) && module_is_public(ix, m);
     let base = ff.defs.start as usize;
     let n = ff.defs.len as usize;
     sc.marks.clear();
@@ -426,7 +427,7 @@ fn file_seeds(
         }
         if library {
             if mark & PUBLIC != 0 {
-                put(seed, Why::LibraryPublic);
+                put(seed, if importable && parent == 0 { Why::Importable } else { Why::LibraryPublic });
             }
             if in_class && kind == DefKind::Function && flags & (def_flags::PRIVATE | def_flags::DUNDER) == 0 {
                 put(seed, Why::ApiMethod);

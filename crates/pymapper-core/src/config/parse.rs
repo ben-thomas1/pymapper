@@ -35,6 +35,7 @@ pub(super) const ROOT_KEYS: &[&str] = &[
     "cache-dir",
     "threads",
     "mode",
+    "unit-modes",
     "output-format",
     "group-by",
     "color",
@@ -452,6 +453,23 @@ fn apply_root(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "cache-dir" => set(&mut cfg.cache_dir, cx.path(key, v)),
             "threads" => set(&mut cfg.threads, cx.u32(key, v, 0, super::MAX_THREADS)),
             "mode" => set(&mut cfg.mode, cx.name::<Mode>(key, v)),
+            "unit-modes" => {
+                let Some(map) = cx.table(key, v) else { continue };
+                let mut modes = Vec::with_capacity(map.len());
+                for (k, v) in map.iter() {
+                    let raw: &str = k.get_ref();
+                    let dir = normalize(Path::new(raw));
+                    if raw.trim().is_empty() || dir.is_absolute() || dir.starts_with("..") || raw.contains(['*', '?']) {
+                        cx.error(k.span(), format!("`{key}` expects an exact project-relative directory, got `{raw}`"), None);
+                    } else if modes.iter().any(|(path, _)| path == &dir) {
+                        cx.error(k.span(), format!("`{key}` repeats directory `{raw}`"), None);
+                    } else if let Some(mode) = cx.name::<Mode>(&join(key, raw), v) {
+                        modes.push((dir, mode));
+                    }
+                }
+                modes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                cfg.unit_modes = modes;
+            }
             "output-format" => set(&mut cfg.output_format, cx.name::<OutputFormat>(key, v)),
             "group-by" => set(&mut cfg.group_by, cx.name::<GroupBy>(key, v)),
             "color" => set(&mut cfg.color, cx.name::<ColorChoice>(key, v)),

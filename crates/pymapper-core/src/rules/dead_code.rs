@@ -28,8 +28,9 @@ when it carries an unknown decorator that may register it; 50 for a method of a 
 that is not loaded (it may override a framework method); 70 when the defining module uses \
 dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module \
 of a base class does (name-based dispatch); in application mode 30 when \
-listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API \
-and 50 for a public method of a class that is not part of it (its instances may reach callers). \
+listed in `__all__` or re-exported. In library mode a public name omitted from a public module's \
+`__all__` scores 70 because explicit imports still work. A public name in a private module \
+scores 80. A public method outside the API scores 50 because callers may obtain instances. \
 With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports \
 it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name \
 is both called and passed as a value, the value reference carries the confidence of the scope \

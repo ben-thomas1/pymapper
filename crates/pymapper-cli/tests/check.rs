@@ -799,6 +799,61 @@ fn auto_mode_is_decided_per_project_unit() {
 }
 
 #[test]
+fn unit_mode_overrides_are_exact_and_global_mode_wins() {
+    let p = monorepo("unit-overrides");
+    p.file("pymapper.toml", "[unit-modes]\n'apps/app'='library'\n'libs/lib'='application'\n")
+        .file("libs/library/pyproject.toml", "[project]\nname='other'\n")
+        .file("libs/library/extra.py", "def unrelated(): pass\n");
+    let r = p.check(&["-n", "--select", "PM401", "--stats"]);
+    r.expect_code(1);
+    assert!(r.stdout.contains("public_tool") && !r.stdout.contains("orphan") && !r.stdout.contains("unrelated"), "{}", r.stdout);
+    assert!(r.stderr.contains("unit-modes"), "{}", r.stderr);
+    let r = p.check(&["-n", "--select", "PM401", "--mode", "library"]);
+    assert!(!r.stdout.contains("public_tool"), "{}", r.stdout);
+    let r = p.check(&["-n", "--select", "PM401", "--mode", "application"]);
+    assert!(r.stdout.contains("orphan") && r.stdout.contains("unrelated"), "{}", r.stdout);
+}
+
+#[test]
+fn a_library_can_ship_a_cli_and_a_demo_without_losing_its_api() {
+    let p = Project::new("mixed-api");
+    p.file("pyproject.toml", "[project]\nname='pkg'\n")
+        .file("pkg/__init__.py", "")
+        .file("pkg/api.py", "def endpoint(): pass\ndef _old(): pass\n")
+        .file("pkg/worker.py", "def _demo(): pass\nif __name__ == '__main__': _demo()\n");
+    let run = || p.check(&["-n", "--select", "PM401", "--stats"]);
+    let r = run();
+    assert!(r.stdout.contains("_old") && !r.stdout.contains("endpoint") && !r.stdout.contains("_demo"), "{}", r.stdout);
+    p.file("pkg/__main__.py", "print('hello')\n");
+    assert!(run().stdout.contains("endpoint"), "the package launcher is an entry point");
+    p.file("pkg/__init__.py", "from .api import endpoint\n__all__=['endpoint']\n")
+        .file("pkg/cli.py", "def main(): pass\n")
+        .file("pkg/api.py", "def endpoint(): pass\ndef another_api(): pass\ndef _old(): pass\n")
+        .file("pyproject.toml", "[project]\nname='pkg'\n[project.scripts]\npkg='pkg.cli:main'\n");
+    let r = run();
+    assert!(r.stderr.contains("library") && r.stderr.contains("pkg/__init__.py"), "{}", r.stderr);
+    assert!(r.stdout.contains("_old") && !r.stdout.contains("another_api"), "{}", r.stdout);
+    for init in ["from pkg.api import endpoint\n", "def exported(): pass\n"] {
+        p.file("pkg/__init__.py", init);
+        assert!(!run().stdout.contains("another_api"), "{init}");
+    }
+    p.file("pkg/__init__.py", "")
+        .file("pkg/implementation.py", "__all__=['utility']\ndef utility(): pass\n");
+    assert!(run().stdout.contains("another_api"), "implementation exports must not change CLI mode");
+}
+
+#[test]
+fn single_scripts_and_helper_launchers_are_still_applications() {
+    for name in ["project/task.py", "demo.py", "scripts/main.py", "tools/cli.py"] {
+        let p = Project::new("launcher");
+        p.file(name, "def unused(): pass\nif __name__ == '__main__': pass\n")
+            .file("tests/test_launch.py", "def test_ok(): pass\n");
+        let r = p.check(&["-n", "--select", "PM401"]);
+        assert!(r.stdout.contains("unused"), "{name}: {}", r.stdout);
+    }
+}
+
+#[test]
 fn single_package_mode_is_unchanged() {
     // Application (a `__main__` guard): the unreachable public function is reported.
     let p = simple_project("single-app");

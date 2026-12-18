@@ -114,16 +114,18 @@
 # Dead-code mode:
 #   "application" - only code reachable from entry points is live.
 #   "library"     - public (non-underscore) names in public modules are also roots.
-#   "auto"        - decided per project unit: the project root and every directory below it
-#                   with a pyproject.toml (monorepo packages); each file belongs to its
-#                   nearest unit. A unit is application if its pyproject.toml declares entry
-#                   points ([project.scripts], [project.gui-scripts], [project.entry-points])
-#                   or one of its files is a __main__ module / has an
-#                   `if __name__ == "__main__":` guard; library otherwise.
+#   "auto"        - decide per project unit. Declared commands, package launchers
+#                   and standalone scripts suggest an application. A library can
+#                   also ship a command when the package publishes a public API.
+#                   Demo and test guards stay live without changing the mode.
 # "application" / "library" force that mode for every unit. An application-mode unit without
 # any entry point (no __main__ guard, scripts, entrypoint rules or tests) gets a warning: every
 # definition in it looks unused. (CLI: `--mode`; `check --stats` shows the unit counts.)
 # mode = "auto"
+# Exact unit directories relative to the project root. Use "." for the root.
+# The global application or library mode takes precedence over this table.
+# unit-modes = {}
+#   unit-modes = { "apps/tool" = "application", "libs/api" = "library" }
 # cost: O(files) to assign files to units; one pyproject.toml parse per unit.
 
 # Finding output format:

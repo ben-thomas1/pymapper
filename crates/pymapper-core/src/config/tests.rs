@@ -69,6 +69,17 @@ fn template_as_shipped_is_the_defaults() {
 }
 
 #[test]
+fn unit_modes_use_exact_project_relative_paths() {
+    let c = ok("[unit-modes]\n'.'='library'\n'./apps/tool/'='application'\n");
+    assert_eq!(c.unit_modes, [(PathBuf::from("."), Mode::Library), (PathBuf::from("apps/tool"), Mode::Application)]);
+    assert_eq!(ok(&c.to_toml()), c);
+    for dir in ["", "/pkg", "../pkg", "lib/*"] {
+        assert!(one_err(&format!("[unit-modes]\n'{dir}'='library'\n")).message.contains("project-relative"));
+    }
+    assert!(one_err("[unit-modes]\n'lib'='library'\n'./lib'='application'\n").message.contains("repeats"));
+}
+
+#[test]
 fn template_documented_defaults_match_code() {
     let text = uncomment_defaults(TEMPLATE);
     // Guard against the uncommenting silently matching nothing.

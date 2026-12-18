@@ -802,6 +802,7 @@ fn engine_selection_and_suppressions() {
     assert_eq!(left, [(UNUSED_FUNCTION, 10), (UNUSED_IMPORT, 2)]);
     // Ignoring the whole category skips the pass.
     cfg.rules.ignore.push("PM4".parse().expect("selector"));
+    let opts = DeadCodeOptions::from_config(&cfg, &m, None, &[]);
     let engine = RuleEngine::new(&cfg);
     let mut out = Findings::new();
     let dc = analyse(&f.ix, &f.imp, &f.calls, &opts, &engine, &mut out);
@@ -810,6 +811,7 @@ fn engine_selection_and_suppressions() {
     // Only PM405.
     cfg.rules.ignore.clear();
     cfg.rules.select = Some(vec!["PM405".parse().expect("selector")]);
+    let opts = DeadCodeOptions::from_config(&cfg, &m, None, &[]);
     let engine = RuleEngine::new(&cfg);
     let mut out = Findings::new();
     analyse(&f.ix, &f.imp, &f.calls, &opts, &engine, &mut out);
