@@ -124,6 +124,7 @@ pub(crate) mod incr;
 mod lookup;
 mod modules;
 mod namespace;
+mod references;
 
 #[cfg(test)]
 mod calls_tests;
@@ -137,6 +138,7 @@ pub use classes::{ClassId, Classes, class_flags};
 pub use edges::{ExtEdge, ExtKind, ModuleEdge};
 pub use imports::{ImportStatus, res_flags};
 pub use modules::{ModId, ModKind, ModuleTable};
+pub use references::ValueReference;
 
 use std::time::Instant;
 

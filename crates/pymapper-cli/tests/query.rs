@@ -269,6 +269,24 @@ fn positional_paths_filter_rows_and_never_reroot() {
 }
 
 #[test]
+fn impact_separates_values_from_call_sites_and_ignores_shadowed_names() {
+    let p = Project::new("value-sites");
+    p.file("lib.py", "def work(): pass\n")
+        .file("app.py", "from lib import work as fn\ndef factory(): return fn\ndef other(fn): return fn\nregistry = [fn]\nfn()\n");
+    let r = p.run(&["impact", "lib:work", "--format", "json"]);
+    r.expect_code(0);
+    for key in ["\"references\":2", "\"references_shown\":2", "\"edge\":\"value\"", "\"symbol\":\"app:factory\"", "\"line\":2,\"col\":23"] {
+        assert!(r.stdout.contains(key), "missing {key} in {}", r.stdout);
+    }
+    assert!(!r.stdout.contains("app:other"));
+    let text = p.run(&["impact", "lib:work", "--llm"]).stdout;
+    assert!(text.contains("app:factory [value, certain] reads lib:work"), "{text}");
+    assert!(!p.run(&["callers", "lib:work"]).stdout.contains("factory"));
+    let capped = p.run(&["impact", "lib:work", "--limit", "1", "--format", "json"]).stdout;
+    assert!(capped.contains("\"references_truncated\":true"), "{capped}");
+}
+
+#[test]
 fn impact_counts_affected_code_tests_and_importers() {
     let p = sample("impact");
     let r = p.run(&["impact", "app.util:helper"]);

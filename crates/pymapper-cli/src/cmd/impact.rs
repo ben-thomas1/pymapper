@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use pymapper_core::analysis::testfiles;
 use pymapper_core::index::NodeId;
 use pymapper_core::query::{CallCounts, Impact, Query, Scratch};
+use pymapper_core::resolve::ValueReference;
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts, Side};
@@ -56,13 +57,15 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let opts = args.walk.walk(depth);
     let mut scratch = Scratch::default();
     let imp = timing::time("query", || q.impact(target, &opts, &mut scratch));
+    let references = timing::time("query.references", || q.calls().references(q.index(), q.imports(), target, opts.min_conf))?;
     let limit = s.row_limit;
     let importer_limit = if !s.json && args.flags.limit.is_none() { limit.min(TOP_IMPORTERS) } else { limit };
     let mut stdout = io::stdout().lock();
     let mut w = s.writer(&mut stdout);
     if w.llm {
         let filters = llm::walk_args(opts.min_conf, opts.overrides, opts.scope);
-        let c = timing::time("output", || write_llm(&s, &q, &mut w, target, &imp, &args.symbol, importer_limit));
+        llm::header(&mut w, "impact", &args.symbol);
+        let c = timing::time("output", || write_llm(&s, &q, &mut w, target, &imp, &references, importer_limit));
         let id = llm::qid_arg(&w, target);
         llm::next(&mut w, &s, |args| format!("`pymapper analyze callers {id}{filters}{args}` for direct call sites · `pymapper explain {id}{args}` for findings"));
         finish(w)?;
@@ -82,8 +85,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         if w.json {
             w.close_array(rows.shown);
         }
-        // One cap for both sections: importers get what the call rows left.
-        let importers = write_importers(&s, &q, &mut w, target, &imp, importer_limit.min(limit - rows.shown));
+        // Put references to the specific symbol ahead of module importers.
+        let refs = write_references(&s, &mut w, target, &references, limit - rows.shown);
+        let importers = write_importers(&s, &q, &mut w, target, &imp, importer_limit.min(limit - rows.shown - refs.shown));
         if w.json {
             w.open_array("modules");
             for (i, &(m, n)) in imp.modules.iter().enumerate() {
@@ -107,19 +111,70 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             w.key_num("test_importers", u64::from(imp.test_importers));
             hops::json_calls(&mut w, calls);
             hops::json_counts(&mut w, &rows);
+            w.key_num("references", references.len() as u64);
+            w.key_num("references_shown", refs.shown as u64);
+            w.key_num("references_outside_paths", refs.outside as u64);
+            w.key_bool("references_truncated", refs.shown < refs.matched);
             w.key_num("importers_shown", importers.shown as u64);
             w.key_num("importers_outside_paths", importers.outside as u64);
             w.key_bool("importers_truncated", importers.shown < importers.matched);
             w.str("}");
             w.json_end();
         } else {
-            summary_line(&mut w, target, &imp, &rows, &importers, calls);
+            summary_line(&mut w, target, &imp, &rows, &refs, &importers, calls);
         }
         rows
     });
     finish(w)?;
     s.report_stats(&q, &[("reached", imp.walk.hops.len() as u64), ("importers", imp.importers.len() as u64), ("shown", counts.shown as u64)]);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Value reads and calls have different semantics. Both can occur in one scope.
+fn write_references(s: &Session, w: &mut Writer<'_>, target: NodeId, sites: &[ValueReference], limit: usize) -> RowCounts {
+    let mut counts = RowCounts::default();
+    if w.json {
+        w.open_array("references");
+    }
+    for r in sites {
+        if !s.file_in_scope(r.file) {
+            counts.outside += 1;
+            continue;
+        }
+        counts.matched += 1;
+        if counts.shown >= limit {
+            continue;
+        }
+        if w.json {
+            w.item(counts.shown);
+            w.str("{");
+            w.symbol_fields(r.owner, true);
+            w.key_str("edge", "value");
+            w.key("via", false);
+            w.qid(target);
+            w.key_str("confidence", r.confidence.as_str());
+            w.key_site("site", r.file, r.line, r.col);
+            w.str("}");
+        } else {
+            w.loc(r.file, r.line, r.col);
+            w.qid(r.owner);
+            w.str(" [value, ");
+            w.str(r.confidence.as_str());
+            w.str("] reads ");
+            w.qid(target);
+            w.end_line();
+        }
+        counts.shown += 1;
+    }
+    if w.json {
+        w.close_array(counts.shown);
+    } else if w.llm && counts.matched > 0 {
+        llm::count(w, counts.matched as u64, "value reference", "value references");
+        w.str(" in scope. A read can pass or store the value without invoking it.");
+        hops::filter_note(w, &counts);
+        w.end_line();
+    }
+    counts
 }
 
 /// Writes the transitive importers under the positional paths, each at its first import
@@ -192,7 +247,7 @@ fn write_importers(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeI
 }
 
 /// Reachability in the call graph and exposure through imports are independent.
-fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts, importers: &RowCounts, calls: CallCounts) {
+fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts, refs: &RowCounts, importers: &RowCounts, calls: CallCounts) {
     w.str("impact of ");
     hops::describe_target(w, target);
     w.str(": ");
@@ -212,6 +267,10 @@ fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts,
         w.str(" possible, ");
         w.num(u64::from(calls.dispatch_only));
         w.str(" via dispatch in scope)");
+    }
+    if refs.matched + refs.outside > 0 {
+        w.str(" · ");
+        llm::count(w, (refs.matched + refs.outside) as u64, "value reference", "value references");
     }
     w.str(" · ");
     w.num(imp.importers.len() as u64);
@@ -233,18 +292,18 @@ fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts,
             w.num(u64::from(n));
         }
     }
-    let both = RowCounts {
-        matched: rows.matched + importers.matched,
-        shown: rows.shown + importers.shown,
-        outside: rows.outside + importers.outside,
+    let all = RowCounts {
+        matched: rows.matched + refs.matched + importers.matched,
+        shown: rows.shown + refs.shown + importers.shown,
+        outside: rows.outside + refs.outside + importers.outside,
     };
-    hops::filter_note(w, &both);
+    hops::filter_note(w, &all);
     w.end_line();
 }
 
 /// The llm rendering (ISSUES O4): affected symbols first, grouped by file; the importing
 /// modules collapsed to a count and the first [`TOP_IMPORTERS`] (direct importers first).
-fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp: &Impact, arg: &str, importer_limit: usize) -> hops::WalkCounts {
+fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp: &Impact, references: &[ValueReference], importer_limit: usize) -> hops::WalkCounts {
     let ix = q.index();
     let c = hops::walk_counts(s, &imp.walk, s.row_limit);
     // The target's modules (a def: its own module): their importers are direct.
@@ -265,7 +324,6 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
         importers.push((!modules.contains(via), i));
     }
     let direct = importers.iter().filter(|x| !x.0).count();
-    llm::header(w, "impact", arg);
     llm::target(w, target);
     llm::sep(w);
     llm::root(w, s);
@@ -303,6 +361,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
         w.end_line();
         hops::write_llm_rows(s, q, w, &imp.walk, Side::Callers, s.row_limit, true);
     }
+    write_references(s, w, target, references, s.row_limit.saturating_sub(c.rows.shown));
     if !importers.is_empty() {
         // Direct importers first, then in breadth-first order.
         importers.sort_by_key(|&(indirect, i)| (indirect, i));

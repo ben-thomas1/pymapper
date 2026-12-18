@@ -288,7 +288,7 @@ Run project queries under `pymapper analyze`. Without a subcommand it runs
 | `summary [PATH]...` | Counts, resolution, import cycles and hotspots. `--top N` limits each ranking (default 10). `--include-tests` and `--all-origins` widen the rankings. |
 | `callers SYMBOL` | Direct callers and sites. Add `--depth N` or `--transitive` to follow more hops. |
 | `callees SYMBOL` | Direct callees with the same traversal controls. |
-| `impact SYMBOL` | Transitive callers, affected tests and importing modules. `--depth N` bounds call traversal. |
+| `impact SYMBOL` | Transitive callers, value references, affected tests and importing modules. `--depth N` bounds call traversal. |
 | `path FROM TO` | A shortest call chain. `--imports` selects an import chain, `--max-len N` bounds the search and `--node` restricts the endpoints. |
 | `imports SYMBOL` | Imports in both directions. Use `--direction in` or `out`, `--runtime` to omit type-only imports, or `--depth N` to group by package. |
 | `cycles` | Import cycles, optionally through `--symbol NAME`. Add `--calls` with a symbol to inspect recursion. |
@@ -351,6 +351,15 @@ matching rows before the display limit. `resolved` is `certain` plus `likely`.
 Adding `possible` and `dispatch_only` accounts for all results. An override
 definition marks a dispatch link. If the same pair also has a qualifying call,
 the counts use the call confidence.
+
+For a function or class, `impact` also locates direct reads such as a callback
+passed to `sorted`, a returned function or a stored bound method. Each `[value]`
+row identifies the containing scope and the read site. JSON keeps these edges in
+`references`, separate from `results` and `importers`. A read can change the
+behaviour of its owner without establishing a call. This query reopens candidate
+Python files, so run it on a consistent checkout. It uses the same lexical and
+receiver hints as calls. Aliases carried through containers or arbitrary factories
+can have further uses that the query cannot see.
 
 `impact` reports module exposure separately. Importing a module alone does
 not prove a symbol was used. JSON `tests` counts all call-graph results in tests.
