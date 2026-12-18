@@ -11,8 +11,8 @@ use std::collections::BinaryHeap;
 use super::{Query, edge};
 use crate::analysis::hotspot::{Metric, top_functions};
 use crate::analysis::testfiles;
-use crate::index::{FileId, NodeId, NodeKind};
-use crate::resolve::ImportStatus;
+use crate::index::{FileId, NodeId, NodeKind, NONE};
+use crate::resolve::{Confidence, ImportStatus};
 use crate::roots::Origin;
 
 /// Options of [`Query::summary`].
@@ -51,6 +51,32 @@ pub struct Ranked {
     pub value: u32,
 }
 
+/// Disjoint groups of callers or callees. A dispatch link is not a call site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallCounts {
+    pub certain: u32,
+    pub likely: u32,
+    pub possible: u32,
+    pub dispatch_only: u32,
+}
+
+impl CallCounts {
+    pub fn resolved(self) -> u32 {
+        self.certain + self.likely
+    }
+
+    /// A missing call confidence denotes a link reachable only through dispatch.
+    pub fn record(&mut self, call: Option<Confidence>) {
+        match call {
+            Some(Confidence::Certain) => self.certain += 1,
+            Some(Confidence::Likely) => self.likely += 1,
+            Some(Confidence::Possible) => self.possible += 1,
+            Some(Confidence::Unresolved) => {}
+            None => self.dispatch_only += 1,
+        }
+    }
+}
+
 /// Result of [`Query::summary`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -68,14 +94,14 @@ pub struct Summary {
     pub calls_by_conf: [u64; 4],
     /// Distinct (caller, callee) pairs.
     pub call_edges: u64,
+    pub pair_counts: CallCounts,
     /// Cyclic components of the cycle import graph and the size of the largest.
     pub import_cycles: u32,
     pub largest_import_cycle: u32,
     /// Functions with the highest cognitive / cyclomatic complexity.
     pub cognitive: Vec<Ranked>,
     pub cyclomatic: Vec<Ranked>,
-    /// Classes and functions with the most distinct callers (real calls only: a base method
-    /// that only dispatches to an override does not count).
+    /// Classes and functions with the most distinct certain or likely callers.
     pub most_called: Vec<Ranked>,
     /// Packages and modules with the most importing modules.
     pub most_imported: Vec<Ranked>,
@@ -130,13 +156,26 @@ impl TopK {
 }
 
 impl Query<'_> {
+    /// Direct callers of this node. Keep real calls when an override connects
+    /// the same pair, and exclude recursion just as a caller walk does.
+    pub fn caller_counts(&self, target: NodeId) -> CallCounts {
+        let g = self.call_graph().reverse();
+        let mut counts = CallCounts::default();
+        for (&v, &l) in g.neighbours(target).iter().zip(g.neighbour_labels(target)) {
+            if v != target {
+                counts.record(edge(l, false).map(|(c, _)| c));
+            }
+        }
+        counts
+    }
+
     /// Summary of the whole program (see [`Summary`]).
     pub fn summary(&self, opts: &SummaryOptions) -> Summary {
         self.summary_where(opts, |_| true)
     }
 
     /// [`Query::summary`] with rankings restricted to the files `keep` accepts (counts still
-    /// cover the whole program; namespace packages, which have no file, rank as before).
+    /// cover the whole program). Namespace packages rank if a file below them is eligible.
     pub fn summary_where(&self, opts: &SummaryOptions, keep: impl Fn(FileId) -> bool) -> Summary {
         let ix = self.ix;
         let mut s = Summary::default();
@@ -155,7 +194,8 @@ impl Query<'_> {
                 && (opts.include_tests || !testfiles::is_test_file(ix, f))
                 && keep(f)
         };
-        let mut called = TopK::new(opts.top);
+        let top = opts.top.min(ix.node_count() as usize);
+        let mut called = TopK::new(top);
         let mut origin = Origin::FirstParty;
         let mut next_dist = 0;
         for v in 0..ix.node_count() {
@@ -174,9 +214,8 @@ impl Query<'_> {
                 NodeKind::Class => c.classes += 1,
                 _ => c.functions += 1,
             }
-            if kind.is_def() && ix.file(v).is_some_and(rankable) {
-                let real = self.graph.reverse().neighbour_labels(v).iter().filter(|&&l| edge(l, false).is_some()).count();
-                called.push(v, real as u32);
+            if top > 0 && kind.is_def() && ix.file(v).is_some_and(rankable) {
+                called.push(v, self.caller_counts(v).resolved());
             }
         }
         let ist = self.imp.stats();
@@ -184,10 +223,13 @@ impl Query<'_> {
         s.import_edges = ist.module_edges;
         s.import_by_status = ist.by_status;
         s.unresolved_imports = s.import_breakdown()[2..].iter().map(|(_, n)| n).sum();
-        let cst = self.calls.stats();
+        let cst = self.calls().stats();
         s.call_sites = cst.calls;
         s.calls_by_conf = cst.by_conf;
-        s.call_edges = u64::from(self.graph.edge_count());
+        s.call_edges = u64::from(self.call_graph().edge_count());
+        for &l in self.call_graph().forward().labels() {
+            s.pair_counts.record(edge(l, false).map(|(c, _)| c));
+        }
         let (cg, scc) = self.cycle_graph();
         for c in 0..scc.count() {
             if scc.is_cyclic(cg.graph(), c) {
@@ -196,16 +238,26 @@ impl Query<'_> {
             }
         }
         let to_ranked = |v: Vec<(NodeId, u32)>| v.into_iter().map(|(node, value)| Ranked { node, value }).collect();
-        s.cognitive = to_ranked(top_functions(ix, Metric::Cognitive, opts.top, rankable));
-        s.cyclomatic = to_ranked(top_functions(ix, Metric::Mccabe, opts.top, rankable));
+        if top == 0 {
+            return s;
+        }
+        s.cognitive = to_ranked(top_functions(ix, Metric::Cognitive, top, rankable));
+        s.cyclomatic = to_ranked(top_functions(ix, Metric::Mccabe, top, rankable));
         s.most_called = called.into_vec();
         let mg = self.import_graph();
-        let mut imported = TopK::new(opts.top);
-        for m in 0..mg.len() {
+        let mut imported = TopK::new(top);
+        // Module ids are in pre-order. The next eligible file lies inside
+        // a namespace exactly when it precedes the end of its subtree.
+        let mut next_file = NONE;
+        for m in (0..mg.len()).rev() {
             let v = mg.node(m);
             let ok = match ix.file(v) {
-                Some(f) => (!opts.first_party_only || ix.file_origin(f) == Origin::FirstParty) && keep(f),
-                None => !opts.first_party_only,
+                Some(f) if rankable(f) => {
+                    next_file = v;
+                    true
+                }
+                Some(_) => false,
+                None => next_file < ix.subtree(v).end,
             };
             if ok {
                 imported.push(v, mg.graph().reverse().degree(m));

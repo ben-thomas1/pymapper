@@ -329,7 +329,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
     if calls {
         w.str("A call cycle is direct or mutual recursion; tags are the edge confidence.");
         w.end_line();
-        llm::call_blind_spots(w, s);
+        llm::call_blind_spots(w, q);
     } else {
         w.str("Graph: first-party imports");
         if s.config.analysis.type_checking_cycles {
@@ -411,17 +411,16 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
         let other = pairs.len().saturating_sub(n);
         if other > 0 {
             llm::count(w, other as u64, "other import edge", "other import edges");
-            w.str(" between members (`pymapper explain` on the PM301 id lists every one).");
+            w.str(" between members. Explain the PM301 finding ID for details.");
             w.end_line();
         }
     }
     llm::trailer(w, counts.matched, counts.shown, counts.outside, "cycles");
-    let next = if calls {
-        "`pymapper analyze callers <member>` to see who enters the recursion".to_owned()
-    } else if counts.matched == 0 {
-        "nothing to do; `pymapper analyze cycles --calls --symbol <f>` finds recursion".to_owned()
-    } else {
-        "remove a dependency or move shared names to a lower-level module · `pymapper check --select PM301 --llm` for the finding ids".to_owned()
-    };
-    llm::next(w, &next);
+    let id = target.map(|v| llm::qid_arg(w, v));
+    let filters = llm::walk_args(walk.min_conf, walk.overrides, walk.scope);
+    llm::next(w, s, |args| match (calls, id) {
+        (true, Some(id)) => format!("`pymapper analyze callers {id}{filters}{args}` to inspect incoming calls"),
+        (false, Some(id)) if counts.matched == 0 => format!("`pymapper analyze imports {id}{args}` to inspect imports"),
+        _ => format!("`pymapper check --select PM301 --llm{args}` for import cycle findings"),
+    });
 }

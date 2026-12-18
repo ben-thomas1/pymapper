@@ -49,18 +49,18 @@
 //!   statements, see [`crate::extract::metrics`]). Class fan-out: distinct classes, other than
 //!   the class and the classes nested in it, that contain the target of a call edge from the
 //!   class's subtree (a constructor edge targets the class itself; a method targets its class).
-//!   Calls to plain functions do not count. Which edges count is up to the caller's
-//!   [`CallFilter`](crate::graph::CallFilter) when building the graph.
+//!   Calls to plain functions and dispatch-only links do not count. Build
+//!   the graph with [`class_call_graph`] for PM204.
 //! - Findings are for first-party `.py` files only, at line 1, column 1 of the module, and
 //!   for a god class at its name. Every value is a measured fact: confidence 100.
 
 use crate::analysis::testfiles;
 use crate::config::Thresholds;
 use crate::extract::facts::{DefKind, FileView, def_flags};
-use crate::graph::Graph;
+use crate::graph::{CallFilter, Graph, call_graph};
 use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
 use crate::intern::Sym;
-use crate::resolve::{Imports, res_flags};
+use crate::resolve::{Imports, Reason, ResolvedCalls, res_flags};
 use crate::roots::Origin;
 use crate::rules::codes::{GOD_CLASS, GOD_MODULE, HIGH_FAN_OUT, MAIN_SEQUENCE_DISTANCE};
 use crate::rules::{Arg, Findings, Location, Pass, RuleEngine, SymbolId};
@@ -316,6 +316,12 @@ pub fn enclosing_class(ix: &Index, mut v: NodeId) -> Option<NodeId> {
     }
 }
 
+/// Exclude override links before folding parallel edges so a real call between
+/// the same methods is retained.
+pub fn class_call_graph(ix: &Index, calls: &ResolvedCalls) -> Graph {
+    call_graph(ix, calls, CallFilter::default().without(Reason::Override))
+}
+
 /// Distinct classes, other than `class` and the classes nested in it, containing a call
 /// target of a node in `class`'s subtree (see the module docs). `scratch` is reused.
 pub fn class_fan_out(ix: &Index, cg: &Graph, class: NodeId, scratch: &mut Vec<NodeId>) -> u32 {
@@ -339,7 +345,7 @@ pub fn class_fan_out(ix: &Index, cg: &Graph, class: NodeId, scratch: &mut Vec<No
 /// FileId order, module findings before the file's god classes) and returns the per-file
 /// counts, which are built even when no rule is enabled. Without a call graph (`calls`) the
 /// god-class rule is skipped; when given, it must be a graph over the nodes of `ix` (see
-/// [`crate::graph::call_graph`]).
+/// [`class_call_graph`]).
 pub fn analyse(ix: &Index, imp: &Imports, calls: Option<&Graph>, engine: &RuleEngine, out: &mut Findings) -> CouplingReport {
     if let Some(cg) = calls {
         assert_eq!(cg.node_count(), ix.node_count(), "call graph is not over the nodes of this index");

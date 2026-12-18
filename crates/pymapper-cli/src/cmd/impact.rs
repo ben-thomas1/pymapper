@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use pymapper_core::analysis::testfiles;
 use pymapper_core::index::NodeId;
-use pymapper_core::query::{Impact, Query, Scratch};
+use pymapper_core::query::{CallCounts, Impact, Query, Scratch};
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts, Side};
@@ -42,8 +42,7 @@ pub struct Args {
 /// Most affected modules named in the concise summary line.
 const TOP_MODULES: usize = 3;
 
-/// Importing modules named in llm output (the rest are counted): a change to a function
-/// rarely concerns every transitive importer of its module (ISSUES F9).
+/// Default number of importer examples in text and agent output.
 const TOP_IMPORTERS: usize = 10;
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
@@ -58,10 +57,14 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let mut scratch = Scratch::default();
     let imp = timing::time("query", || q.impact(target, &opts, &mut scratch));
     let limit = s.row_limit;
+    let importer_limit = if !s.json && args.flags.limit.is_none() { limit.min(TOP_IMPORTERS) } else { limit };
     let mut stdout = io::stdout().lock();
     let mut w = s.writer(&mut stdout);
     if w.llm {
-        let c = timing::time("output", || write_llm(&s, &q, &mut w, target, &imp, &args.symbol));
+        let filters = llm::walk_args(opts.min_conf, opts.overrides, opts.scope);
+        let c = timing::time("output", || write_llm(&s, &q, &mut w, target, &imp, &args.symbol, importer_limit));
+        let id = llm::qid_arg(&w, target);
+        llm::next(&mut w, &s, |args| format!("`pymapper analyze callers {id}{filters}{args}` for direct call sites · `pymapper explain {id}{args}` for findings"));
         finish(w)?;
         s.report_stats(&q, &[("reached", imp.walk.hops.len() as u64), ("importers", imp.importers.len() as u64), ("shown", c.rows.shown as u64)]);
         return Ok(ExitCode::SUCCESS);
@@ -75,12 +78,12 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             if depth == u32::MAX { w.str("null") } else { w.num(u64::from(depth)) }
             w.open_array("results");
         }
-        let rows = hops::write_rows(&s, &q, &mut w, &imp.walk, Side::Callers, limit, true);
+        let (rows, calls) = hops::write_rows(&s, &q, &mut w, &imp.walk, Side::Callers, limit, true);
         if w.json {
             w.close_array(rows.shown);
         }
         // One cap for both sections: importers get what the call rows left.
-        let importers = write_importers(&s, &q, &mut w, target, &imp, limit - rows.shown);
+        let importers = write_importers(&s, &q, &mut w, target, &imp, importer_limit.min(limit - rows.shown));
         if w.json {
             w.open_array("modules");
             for (i, &(m, n)) in imp.modules.iter().enumerate() {
@@ -100,12 +103,17 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             w.key_num("tests", u64::from(imp.tests));
             w.key_num("files", u64::from(imp.files));
             w.key_num("importers", imp.importers.len() as u64);
+            w.key_num("test_callers", u64::from(imp.test_callers));
+            w.key_num("test_importers", u64::from(imp.test_importers));
+            hops::json_calls(&mut w, calls);
             hops::json_counts(&mut w, &rows);
             w.key_num("importers_shown", importers.shown as u64);
+            w.key_num("importers_outside_paths", importers.outside as u64);
+            w.key_bool("importers_truncated", importers.shown < importers.matched);
             w.str("}");
             w.json_end();
         } else {
-            summary_line(&mut w, target, &imp, &rows, &importers);
+            summary_line(&mut w, target, &imp, &rows, &importers, calls);
         }
         rows
     });
@@ -183,26 +191,39 @@ fn write_importers(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeI
     c
 }
 
-/// `impact of pkg.mod:f (function, pkg/mod.py:3): 5 affected (4 symbols, 1 module level),
-/// 1 in tests, 2 files; 2 importing modules; most affected: pkg.a 3, pkg.b 2`.
-fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts, importers: &RowCounts) {
+/// Reachability in the call graph and exposure through imports are independent.
+fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts, importers: &RowCounts, calls: CallCounts) {
     w.str("impact of ");
     hops::describe_target(w, target);
     w.str(": ");
     w.num(imp.walk.hops.len() as u64);
-    w.str(" affected (");
+    w.str(if imp.walk.hops.len() == 1 { " graph node (" } else { " graph nodes (" });
     w.num(u64::from(imp.symbols));
     w.str(if imp.symbols == 1 { " symbol, " } else { " symbols, " });
     w.num(u64::from(imp.module_scopes));
     w.str(" module level), ");
-    w.num(u64::from(imp.tests));
-    w.str(" in tests, ");
+    llm::count(w, u64::from(imp.test_callers), "resolved test caller", "resolved test callers");
+    w.str(", ");
     w.num(u64::from(imp.files));
-    w.str(if imp.files == 1 { " file; " } else { " files; " });
+    w.str(if imp.files == 1 { " file" } else { " files" });
+    if calls.possible > 0 || calls.dispatch_only > 0 {
+        w.str(" (");
+        w.num(u64::from(calls.possible));
+        w.str(" possible, ");
+        w.num(u64::from(calls.dispatch_only));
+        w.str(" via dispatch in scope)");
+    }
+    w.str(" · ");
     w.num(imp.importers.len() as u64);
     w.str(if imp.importers.len() == 1 { " importing module" } else { " importing modules" });
+    w.str(" (");
+    llm::count(w, u64::from(imp.test_importers), "test importer", "test importers");
+    w.str(")");
+    if !imp.importers.is_empty() {
+        w.str(". An import alone does not establish a call");
+    }
     if !imp.modules.is_empty() {
-        w.str("; most affected: ");
+        w.str(" · modules on graph paths: ");
         for (i, &(m, n)) in imp.modules.iter().take(TOP_MODULES).enumerate() {
             if i > 0 {
                 w.str(", ");
@@ -223,9 +244,9 @@ fn summary_line(w: &mut Writer<'_>, target: u32, imp: &Impact, rows: &RowCounts,
 
 /// The llm rendering (ISSUES O4): affected symbols first, grouped by file; the importing
 /// modules collapsed to a count and the first [`TOP_IMPORTERS`] (direct importers first).
-fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp: &Impact, arg: &str) -> hops::WalkCounts {
+fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp: &Impact, arg: &str, importer_limit: usize) -> hops::WalkCounts {
     let ix = q.index();
-    let c = hops::walk_counts(s, &imp.walk, s.row_limit, true);
+    let c = hops::walk_counts(s, &imp.walk, s.row_limit);
     // The target's modules (a def: its own module): their importers are direct.
     let modules = match (ix.kind(target).is_def(), ix.file(target)) {
         (true, Some(f)) => ix.file_node(f)..ix.file_node(f) + 1,
@@ -249,8 +270,8 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
     llm::sep(w);
     llm::root(w, s);
     w.end_line();
-    w.str("Affected: ");
-    w.num(c.rows.matched as u64);
+    w.str("Graph nodes across the project: ");
+    w.num(imp.walk.hops.len() as u64);
     w.str(" (");
     llm::count(w, u64::from(imp.symbols), "symbol", "symbols");
     w.str(", ");
@@ -258,30 +279,34 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
     w.str(" module level) in ");
     llm::count(w, u64::from(imp.files), "file", "files");
     w.str(", ");
-    w.num(u64::from(imp.tests));
-    w.str(" in tests, ");
-    w.num(c.possible as u64);
-    w.str(" only through a possible edge · importing modules: ");
+    llm::count(w, u64::from(imp.test_callers), "resolved test caller", "resolved test callers");
+    w.str(". In scope: ");
+    w.num(u64::from(c.calls.resolved()));
+    w.str(" resolved, ");
+    w.num(u64::from(c.calls.possible));
+    w.str(" possible, ");
+    w.num(u64::from(c.calls.dispatch_only));
+    w.str(" via dispatch · importing modules: ");
     w.num(importers.len() as u64);
     w.str(" (");
     w.num(direct as u64);
     w.str(" direct, ");
-    w.num(in_tests as u64);
-    w.str(" in tests)");
+    llm::count(w, in_tests as u64, "test importer", "test importers");
+    w.str(")");
     w.end_line();
     w.str("Tags are the least sure edge on the path back to the target.");
     w.end_line();
-    llm::call_blind_spots(w, s);
+    llm::call_blind_spots(w, q);
     if c.rows.matched > 0 {
         w.end_line();
-        w.str("Affected symbols, grouped by file (closest first):");
+        w.str("Graph nodes grouped by file (closest first):");
         w.end_line();
         hops::write_llm_rows(s, q, w, &imp.walk, Side::Callers, s.row_limit, true);
     }
     if !importers.is_empty() {
         // Direct importers first, then in breadth-first order.
         importers.sort_by_key(|&(indirect, i)| (indirect, i));
-        let top = importers.len().min(TOP_IMPORTERS).min(s.row_limit);
+        let top = importers.len().min(importer_limit);
         w.end_line();
         w.str("## Importing modules (");
         w.num(importers.len() as u64);
@@ -290,7 +315,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
             w.num(top as u64);
             w.str(" shown, direct first");
         }
-        w.str("): import the target's module, so a removed or renamed name breaks them; most do not call it");
+        w.str(") · an import alone does not establish use of the symbol");
         w.end_line();
         for &(indirect, i) in &importers[..top] {
             let m = imp.importers[i];
@@ -314,13 +339,13 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
         }
         if top < importers.len() {
             w.num((importers.len() - top) as u64);
-            w.str(" more importing modules not displayed (use --output-format json for all).");
+            w.str(" more importing modules not displayed (use --limit 0 for all).");
             w.end_line();
         }
     }
     if !imp.modules.is_empty() {
         w.end_line();
-        w.str("Most affected modules: ");
+        w.str("Modules on graph paths: ");
         for (i, &(m, n)) in imp.modules.iter().take(TOP_MODULES).enumerate() {
             if i > 0 {
                 w.str(", ");
@@ -331,8 +356,6 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
         }
         w.end_line();
     }
-    llm::trailer(w, c.rows.matched, c.rows.shown, c.rows.outside + outside, "affected symbols");
-    let id = llm::qid_arg(w, target);
-    llm::next(w, &format!("`pymapper analyze callers {id}` for the direct call sites · `pymapper explain {id}` for findings on it"));
+    llm::trailer(w, c.rows.matched, c.rows.shown, c.rows.outside + outside, "graph nodes");
     c
 }

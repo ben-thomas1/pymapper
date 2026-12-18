@@ -69,9 +69,9 @@ fn llm_golden(name: &str, args: &[&str], code: i32) -> String {
 fn callers_and_callees() {
     let out = llm_golden("callers-llm.txt", &["callers", "models.order:Order"], 0);
     // Grouped by caller module, possible calls counted, blind spots stated once.
-    assert!(out.contains("5 callers in 3 files (4 possible)"), "{out}");
+    assert!(out.contains("1 resolved caller, 4 possible in 3 files"), "{out}");
     assert!(out.contains("\n## services/pricing.py (services.pricing)\n"), "{out}");
-    assert!(out.contains("Not call edges"), "{out}");
+    assert!(out.contains("Static analysis can miss callbacks"), "{out}");
     llm_golden("callers-capped-llm.txt", &["callers", "models.order:Order", "--limit", "2"], 0);
     let out = llm_golden("callees-llm.txt", &["callees", "app:main"], 0);
     assert!(out.contains("# pymapper analyze callees app:main\n"), "{out}");
@@ -80,7 +80,7 @@ fn callers_and_callees() {
 #[test]
 fn capped_lists_end_with_the_trailer() {
     let (_, out, _) = run(&demo(), &["callers", "models.order:Order", "--llm", "--limit", "2"]);
-    assert!(out.contains("\n3 more callers not displayed. Use --limit 0 to show all.\n"), "{out}");
+    assert!(out.contains("\n3 more results not displayed. Use --limit 0 to show all.\n"), "{out}");
     let (_, all, _) = run(&demo(), &["callers", "models.order:Order", "--llm", "--limit", "0"]);
     assert!(!all.contains("not displayed"), "{all}");
 }
@@ -88,13 +88,13 @@ fn capped_lists_end_with_the_trailer() {
 #[test]
 fn impact_shows_symbols_first_and_collapses_importers() {
     let out = llm_golden("impact-llm.txt", &["impact", "services.pricing:calculate_price"], 0);
-    let symbols = out.find("Affected symbols").expect("symbols section");
+    let symbols = out.find("Graph nodes grouped").expect("symbols section");
     let importers = out.find("## Importing modules").expect("importers section");
     assert!(symbols < importers, "{out}");
     let out = llm_golden("impact-capped-llm.txt", &["impact", "models.base", "--limit", "3"], 0);
     assert!(out.contains("## Importing modules (9; first 3 shown, direct first)"), "{out}");
     assert!(out.contains("6 more importing modules not displayed"), "{out}");
-    assert!(out.contains("5 more affected symbols not displayed. Use --limit 0 to show all."), "{out}");
+    assert!(out.contains("5 more graph nodes not displayed. Use --limit 0 to show all."), "{out}");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn path_found_and_not_found() {
     let out = llm_golden("path-imports-llm.txt", &["path", "app", "models.base", "--imports"], 0);
     assert!(out.contains("[import, top-level]"), "{out}");
     let out = llm_golden("path-none-llm.txt", &["path", "services.pricing:legacy_discount", "app:main"], 1);
-    assert!(out.contains("No call path (exit 1)"), "{out}");
+    assert!(out.contains("No call path in the selected graph (exit 1)"), "{out}");
 }
 
 #[test]
@@ -119,11 +119,15 @@ fn imports_and_cycles() {
 #[test]
 fn summary_most_called_skips_possible_edges() {
     let out = llm_golden("summary-llm.txt", &["summary"], 0);
-    // BaseModel.validate has 2 resolved callers and 3 possible ones: the text output counts
-    // all 5, the llm ranking only the 2 (ISSUES F9).
-    assert!(out.contains("BaseModel.validate: 2 callers (+3 possible)"), "{out}");
+    assert!(out.contains("BaseModel.validate: 2 callers · 2 certain, 3 possible"), "{out}");
     let (_, text, _) = run(&demo(), &["summary"]);
-    assert!(text.contains("most called models.base:BaseModel.validate (5 callers)"), "{text}");
+    assert!(text.contains("most called models.base:BaseModel.validate (2 callers) · 2 certain, 3 possible"), "{text}");
+    assert!(!text.contains("most called models.order:Order.total"), "{text}");
+    let (_, json, _) = run(&demo(), &["summary", "--output-format", "json"]);
+    let callers = json.split_once(r#""most_called""#).unwrap().1.split_once(r#""most_imported""#).unwrap().0;
+    let row = callers.lines().find(|line| line.contains("BaseModel.validate")).unwrap();
+    assert!(row.contains(r#""value":2,"resolved":2,"certain":2,"likely":0,"possible":3,"dispatch_only":0"#), "{row}");
+    assert!(!callers.contains("Order.total"), "{callers}");
 }
 
 #[test]
@@ -131,6 +135,20 @@ fn deps() {
     llm_golden("deps-llm.txt", &["deps"], 0);
     llm_golden("deps-score-llm.txt", &["deps", "--score"], 0);
 
+}
+
+#[test]
+fn next_commands_keep_scope_and_do_not_echo_private_overrides() {
+    let (code, out, _) = run(&repo(), &[
+        "callers", "calculate_price", "tests/shop", "--llm", "--edges", "likely",
+        "--no-overrides", "--scope", "node", "--exclude", "team's cache",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let next = out.split_once("Next: ").unwrap().1;
+    assert!(next.contains(r#"--edges likely --no-overrides --scope node --exclude 'team'\''s cache' -- tests/shop"#), "{next}");
+    let (code, out, _) = run(&demo(), &["summary", "--llm", "--config", "extend-exclude = ['private_directory']"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains("private_directory") && !out.contains("Next: `pymapper"), "{out}");
 }
 
 #[test]

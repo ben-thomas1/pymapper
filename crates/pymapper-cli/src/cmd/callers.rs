@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pymapper_core::index::NodeId;
-use pymapper_core::query::{Query, Scratch, Walk};
+use pymapper_core::query::{CallCounts, Query, Scratch, Walk, WalkOptions};
 use pymapper_core::timing;
 
 use super::query::hops::{self, Side, WalkCounts};
@@ -61,7 +61,7 @@ pub fn run_walk(args: Args, side: Side) -> anyhow::Result<ExitCode> {
     let mut stdout = io::stdout().lock();
     let mut w = s.writer(&mut stdout);
     if w.llm {
-        let c = timing::time("output", || write_llm(&s, &q, &mut w, &walk, side, target, depth, &args.symbol));
+        let c = timing::time("output", || write_llm(&s, &q, &mut w, &walk, side, target, &opts, &args.symbol));
         finish(w)?;
         s.report_stats(&q, &[("reached", walk.hops.len() as u64), ("shown", c.rows.shown as u64)]);
         return Ok(ExitCode::SUCCESS);
@@ -75,7 +75,7 @@ pub fn run_walk(args: Args, side: Side) -> anyhow::Result<ExitCode> {
             if depth == u32::MAX { w.str("null") } else { w.num(u64::from(depth)) }
             w.open_array("results");
         }
-        let counts = hops::write_rows(&s, &q, &mut w, &walk, side, s.row_limit, false);
+        let (counts, calls) = hops::write_rows(&s, &q, &mut w, &walk, side, s.row_limit, false);
         if w.json {
             w.close_array(counts.shown);
             w.key("summary", false);
@@ -83,17 +83,12 @@ pub fn run_walk(args: Args, side: Side) -> anyhow::Result<ExitCode> {
             w.key("results", true);
             w.num(counts.matched as u64);
             hops::json_counts(&mut w, &counts);
+            hops::json_calls(&mut w, calls);
             w.str("}");
             w.json_end();
         } else {
-            w.num(counts.matched as u64);
-            w.str(" ");
-            w.str(match (side, counts.matched == 1) {
-                (Side::Callers, true) => "caller of ",
-                (Side::Callers, false) => "callers of ",
-                (Side::Callees, true) => "callee of ",
-                (Side::Callees, false) => "callees of ",
-            });
+            describe_calls(&mut w, side, calls);
+            w.str(" of ");
             hops::describe_target(&mut w, target);
             if depth == u32::MAX {
                 w.str(", transitive");
@@ -111,31 +106,42 @@ pub fn run_walk(args: Args, side: Side) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn describe_calls(w: &mut Writer<'_>, side: Side, c: CallCounts) {
+    let resolved = c.resolved();
+    w.num(u64::from(resolved));
+    if resolved == 0 || c.possible > 0 || c.dispatch_only > 0 {
+        w.str(" resolved");
+    }
+    w.str(match (side, resolved == 1) {
+        (Side::Callers, true) => " caller",
+        (Side::Callers, false) => " callers",
+        (Side::Callees, true) => " callee",
+        (Side::Callees, false) => " callees",
+    });
+    if c.possible > 0 {
+        w.str(", ");
+        w.num(u64::from(c.possible));
+        w.str(" possible");
+    }
+    if c.dispatch_only > 0 {
+        w.str(", ");
+        llm::count(w, u64::from(c.dispatch_only), "dispatch link", "dispatch links");
+    }
+}
+
 /// The llm rendering of `callers` / `callees` (see `query::llm`).
 #[allow(clippy::too_many_arguments)]
-fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: Side, target: NodeId, depth: u32, arg: &str) -> WalkCounts {
-    let name = if side == Side::Callers { "callers" } else { "callees" };
-    let c = hops::walk_counts(s, walk, s.row_limit, false);
-    llm::header(w, name, arg);
+fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: Side, target: NodeId, opts: &WalkOptions, arg: &str) -> WalkCounts {
+    let depth = opts.depth;
+    let c = hops::walk_counts(s, walk, s.row_limit);
+    llm::header(w, if side == Side::Callers { "callers" } else { "callees" }, arg);
     llm::target(w, target);
     llm::sep(w);
     llm::root(w, s);
     llm::sep(w);
-    match side {
-        Side::Callers => llm::count(w, c.rows.matched as u64, "caller", "callers"),
-        Side::Callees => llm::count(w, c.rows.matched as u64, "callee", "callees"),
-    }
+    describe_calls(w, side, c.calls);
     w.str(" in ");
     llm::count(w, c.files as u64, "file", "files");
-    w.str(" (");
-    w.num(c.possible as u64);
-    w.str(" possible");
-    if c.dispatch > 0 {
-        w.str(", ");
-        w.num(c.dispatch as u64);
-        w.str(" dispatch only");
-    }
-    w.str(")");
     if depth == u32::MAX {
         w.str(" · transitive");
     } else if depth > 1 {
@@ -143,28 +149,19 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: 
         w.num(u64::from(depth));
     }
     w.end_line();
-    w.str("Confidence: certain/likely = resolved call; possible = guessed from a unique method name; dispatch = base method to an override.");
+    w.str("Certain and likely edges count as resolved. Possible edges are guesses. Dispatch links connect base methods to overrides.");
     w.end_line();
-    llm::call_blind_spots(w, s);
+    llm::call_blind_spots(w, q);
     hops::write_llm_rows(s, q, w, walk, side, s.row_limit, false);
-    llm::trailer(w, c.rows.matched, c.rows.shown, c.rows.outside, name);
+    llm::trailer(w, c.rows.matched, c.rows.shown, c.rows.outside, "results");
     let id = llm::qid_arg(w, target);
-    let next = match side {
-        Side::Callers if c.rows.matched == 0 => format!(
-            "nothing calls it statically; check dynamic use with `grep -rnw {} {} --include='*.py'` or `pymapper explain {id}`",
-            short_name(w.ix, target),
-            llm::root_arg(s)
+    let filters = llm::walk_args(opts.min_conf, opts.overrides, opts.scope);
+    llm::next(w, s, |args| match side {
+        Side::Callers if c.calls.resolved() == 0 => format!(
+            "Check dynamic references and unresolved uses before deletion. See `pymapper explain {id}{args}` for evidence."
         ),
-        Side::Callers => format!("`pymapper analyze impact {id}` for everything that depends on it transitively · `--depth N` for callers of callers"),
-        Side::Callees => format!("`pymapper analyze callees {id} --depth 2` to go deeper · `pymapper analyze callers <callee>` for other users of a callee"),
-    };
-    llm::next(w, &next);
+        Side::Callers => format!("`pymapper analyze impact {id}{filters}{args}` for transitive dependencies"),
+        Side::Callees => format!("`pymapper analyze callees {id} --depth 2{filters}{args}` for two hops"),
+    });
     c
-}
-
-/// The bare name of `v` (last segment of its qualified id, without a `#N` suffix).
-pub fn short_name(ix: &pymapper_core::index::Index, v: NodeId) -> String {
-    let id = ix.qid_string(v);
-    let tail = id.rsplit([':', '.']).next().unwrap_or(&id);
-    tail.split('#').next().unwrap_or(tail).to_owned()
 }

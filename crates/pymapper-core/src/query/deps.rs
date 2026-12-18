@@ -218,6 +218,7 @@ impl Query<'_> {
         let inside = |v: NodeId| ix.is_descendant(target, v);
         let rep = |w: NodeId| representative(ix, opts.level, target, w);
         match dir {
+            _ if opts.calls == CallFilter::NONE => {}
             Direction::Out => {
                 // Override edges (base method -> override) live in the overriding class's file:
                 // with a filter that keeps them, also scan the files of callees outside.
@@ -225,7 +226,7 @@ impl Query<'_> {
                 extra.clear();
                 if opts.calls.keeps(Confidence::Certain, Reason::Override) {
                     for v in ix.subtree(target) {
-                        for &w in self.graph.succ(v) {
+                        for &w in self.call_graph().succ(v) {
                             if !inside(w)
                                 && let Some(f) = ix.file(w)
                                 && files.binary_search(&f).is_err()
@@ -238,7 +239,7 @@ impl Query<'_> {
                     extra.dedup();
                 }
                 for &f in files.iter().chain(extra.iter()) {
-                    for e in self.calls.file_edges(f) {
+                    for e in self.calls().file_edges(f) {
                         if !opts.calls.keeps(e.conf, e.reason) || !inside(e.src) || inside(e.dst) {
                             continue;
                         }
@@ -247,16 +248,13 @@ impl Query<'_> {
                         agg.row(r).add_call(e.conf, new);
                     }
                 }
-                if opts.imports {
-                    self.imports_out(target, &files, opts, &mut agg, &mut external);
-                }
             }
             Direction::In => {
                 // Caller files: from the reverse call graph, outside the target.
                 let callers = &mut scratch.buf;
                 callers.clear();
                 for v in ix.subtree(target) {
-                    for &u in self.graph.pred(v) {
+                    for &u in self.call_graph().pred(v) {
                         if !inside(u)
                             && let Some(f) = ix.file(u)
                         {
@@ -270,7 +268,7 @@ impl Query<'_> {
                 // Override edges live in the overriding class's file: the target's own files.
                 let extra = files.iter().filter(|f| overrides && callers.binary_search(f).is_err());
                 for &f in callers.iter().chain(extra) {
-                    for e in self.calls.file_edges(f) {
+                    for e in self.calls().file_edges(f) {
                         if !opts.calls.keeps(e.conf, e.reason) || !inside(e.dst) || inside(e.src) {
                             continue;
                         }
@@ -280,9 +278,13 @@ impl Query<'_> {
                         agg.row(r).add_call(e.conf, new);
                     }
                 }
-                if opts.imports && !ix.kind(target).is_def() {
-                    self.imports_in(target, opts, &mut agg, &mut scratch.queue);
-                }
+            }
+        }
+        if opts.imports {
+            match dir {
+                Direction::Out => self.imports_out(target, &files, opts, &mut agg, &mut external),
+                Direction::In if !ix.kind(target).is_def() => self.imports_in(target, opts, &mut agg, &mut scratch.queue),
+                Direction::In => {}
             }
         }
         let mut deps = agg.out;

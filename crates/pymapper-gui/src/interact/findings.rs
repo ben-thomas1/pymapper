@@ -2,7 +2,7 @@
 //! once in the background after loading, mapped to nodes and aggregated for badges.
 //!
 //! ```text
-//!   RuleEngine ─> hotspot, cycles, layers, coupling (+ the query's call graph), dead code   (as check)
+//!   RuleEngine ─> hotspot, cycles, layers, coupling (without override links), dead code
 //!             ─> suppressions + per-file-ignores filter (below-confidence findings kept:
 //!                the panel's confidence slider filters them)
 //!             ─> node per finding (its symbol, else the innermost def at its line)
@@ -153,10 +153,8 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
         passes.push("contracts");
     }
     if engine.should_run(Pass::Coupling) {
-        // The query's call graph has exactly `call_graph(.., CallFilter::default())`'s edges
-        // (every edge with a target, parallel edges folded); coupling reads only adjacency.
-        let cg = engine.is_enabled(GOD_CLASS).then(|| q.call_graph());
-        coupling::analyse(ix, imp, cg, &engine, &mut out);
+        let cg = engine.is_enabled(GOD_CLASS).then(|| coupling::class_call_graph(ix, a.calls()));
+        coupling::analyse(ix, imp, cg.as_ref(), &engine, &mut out);
         passes.push("coupling");
     }
     if engine.should_run(Pass::DeadCode) {

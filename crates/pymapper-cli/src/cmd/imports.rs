@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use pymapper_core::graph::CallFilter;
 use pymapper_core::index::{Index, NodeId};
 use pymapper_core::query::{DepOptions, Deps, Direction, ExternalDep, ImportSite, Query, Scratch};
-use pymapper_core::resolve::{Confidence, ExtKind, ImportStatus, res_flags};
+use pymapper_core::resolve::{ExtKind, ImportStatus, res_flags};
 use pymapper_core::rollup::Level;
 use pymapper_core::timing;
 
@@ -87,8 +87,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     }
     let opts = DepOptions {
         level: args.depth.map_or(Level::Module, Level::Depth),
-        // Imports only: a filter that keeps no call edge.
-        calls: CallFilter { threshold: Confidence::Certain, exclude: u64::MAX },
+        calls: CallFilter::NONE,
         imports: true,
         import_exclude: if args.runtime { res_flags::TYPE_ONLY } else { 0 },
     };
@@ -448,5 +447,5 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, dep
         llm::trailer(w, side.counts.matched, side.counts.shown, side.counts.outside, what);
     }
     let id = llm::qid_arg(w, target);
-    llm::next(w, &format!("`pymapper analyze cycles --symbol {id}` for import cycles through it · `pymapper analyze impact {id}` for what a change can break"));
+    llm::next(w, s, |args| format!("`pymapper analyze cycles --symbol {id}{args}` for import cycles · `pymapper analyze impact {id}{args}` for possible effects of a change"));
 }

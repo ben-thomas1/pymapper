@@ -992,6 +992,10 @@ fn parallel_override_edge_keeps_the_weaker_real_call() {
     // With override edges: the best edge is the dispatch.
     assert_eq!(find(&q.callees(base, &o, &mut s), sub), Some((Confidence::Likely, true)));
     assert_eq!(find(&q.callers(sub, &o, &mut s), base), Some((Confidence::Likely, true)));
+    let best = q.callers(sub, &o, &mut s);
+    assert_eq!(best.hops.iter().find(|h| h.node == base).unwrap().call_confidence, Some(Confidence::Possible));
+    let strict = q.callers(sub, &WalkOptions { min_conf: Confidence::Likely, ..o }, &mut s);
+    assert_eq!(strict.hops.iter().find(|h| h.node == base).unwrap().call_confidence, None);
     // Without: the weaker real call is still there.
     assert_eq!(find(&q.callees(base, &real, &mut s), sub), Some((Confidence::Possible, false)));
     assert_eq!(find(&q.callers(sub, &real, &mut s), base), Some((Confidence::Possible, false)));
@@ -1012,9 +1016,13 @@ fn parallel_override_edge_keeps_the_weaker_real_call() {
     assert_eq!((p.conf(0), p.dispatch(0)), (Some(Confidence::Possible), false));
     assert!(q.path(a, b, &PathOptions { overrides: false, ..po }, &mut s).is_none());
 
-    // Most called counts real callers only.
+    // A possible call survives beside the override, but cannot inflate rankings.
     let sm = q.summary(&SummaryOptions::default());
-    assert!(sm.most_called.contains(&Ranked { node: sub, value: 1 }), "{:?}", sm.most_called);
+    let pairs = sm.pair_counts;
+    assert_eq!(sm.call_edges, u64::from(pairs.resolved() + pairs.possible + pairs.dispatch_only));
+    assert_eq!(q.caller_counts(sub), CallCounts { possible: 1, ..CallCounts::default() });
+    assert_eq!(q.caller_counts(b), CallCounts { dispatch_only: 1, ..CallCounts::default() });
+    assert!(sm.most_called.iter().all(|r| r.node != sub), "{:?}", sm.most_called);
     assert!(sm.most_called.iter().all(|r| r.node != b), "{:?}", sm.most_called);
 }
 

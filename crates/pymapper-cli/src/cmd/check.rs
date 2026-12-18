@@ -37,7 +37,6 @@ use pymapper_core::cache::CacheStats;
 use pymapper_core::config::{Config, ContractKind, Loaded, OutputFormat, RuleSelector};
 use pymapper_core::deps::{HygieneContext, HygieneStats};
 use pymapper_core::extract::config::ConfigEvidence;
-use pymapper_core::graph::{CallFilter, call_graph};
 use pymapper_core::index::Index;
 use pymapper_core::output::{self, Baseline, IndexContext, Options, Outcome, Report, RunNotes, Summary};
 use pymapper_core::resolve::{Imports, ResolvedCalls, resolve_calls};
@@ -872,7 +871,7 @@ fn analyse(
     let calls = if god_class || dead_code { p.calls.or(owned.as_ref()) } else { None };
     if engine.should_run(Pass::Coupling) {
         let cg = match &calls {
-            Some(c) if god_class => Some(timing::time("graph.build", || call_graph(ix, c, CallFilter::default()))),
+            Some(c) if god_class => Some(timing::time("graph.build", || coupling::class_call_graph(ix, c))),
             _ => None,
         };
         timing::time("coupling", || coupling::analyse(ix, imp, cg.as_ref(), engine, &mut out));

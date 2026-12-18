@@ -11,7 +11,7 @@ use pymapper_core::config::{Config, OutputFormat};
 use pymapper_core::analysis::cycles::CycleOptions;
 use pymapper_core::index::{FileId, Index, NodeId};
 use pymapper_core::query::{LookupOptions, Match, Query, QueryOptions, Resolved, Scope, WalkOptions};
-use pymapper_core::resolve::{Confidence, ResolvedCalls, resolve_calls};
+use pymapper_core::resolve::Confidence;
 use pymapper_core::timing;
 
 use super::render::{Writer, finish};
@@ -100,7 +100,8 @@ pub struct Session {
     pub config: Config,
     pub root: PathBuf,
     pub project: Project,
-    pub calls: ResolvedCalls,
+    /// Safe, shell-quoted project options and paths to append to suggested commands.
+    pub hints: Option<String>,
     pub mode: Mode,
     /// Shorthand for `mode == Mode::Json`.
     pub json: bool,
@@ -141,7 +142,7 @@ fn scope_bits(ix: &Index, files: &[bool]) -> Vec<u64> {
 }
 
 impl Session {
-    /// Loads the same project and explicit targets as `check`, then resolves calls.
+    /// Loads the same project and explicit targets as `check`.
     /// Positional paths also filter the query results. Configuration errors, paths that do not exist
     /// and the `sarif` / `github` formats are usage errors.
     pub fn open(name: &str, flags: QueryFlags, paths: Vec<PathBuf>, explicit_limit: Option<u32>) -> anyhow::Result<Session> {
@@ -151,7 +152,7 @@ impl Session {
             timing::enable(true);
         }
         let explicit = !paths.is_empty();
-        let mut loaded = timing::time("config", || flags.config.load(paths))?;
+        let (mut loaded, hints) = timing::time("config", || flags.config.load(paths))?;
         let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
         pipeline::require_paths(&loaded.scope, true, None)?;
         pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
@@ -185,7 +186,6 @@ impl Session {
         if scope.iter().any(|s| root.starts_with(s)) {
             scope.clear();
         }
-        let calls = resolve_calls(&project.index, &project.imports);
         let in_scope: Option<Vec<bool>> = (!scope.is_empty()).then(|| {
             let ix = &project.index;
             (0..ix.file_count()).map(|f| scope.iter().any(|s| ix.file_path(f).starts_with(s))).collect()
@@ -202,13 +202,13 @@ impl Session {
         }
         let nodes_in_scope = in_scope.as_deref().map_or_else(Vec::new, |s| scope_bits(&project.index, s));
         let json = mode == Mode::Json;
-        Ok(Session { t0, stats, config, root, project, calls, mode, json, cwd, row_limit, in_scope, nodes_in_scope })
+        Ok(Session { t0, stats, config, root, project, hints, mode, json, cwd, row_limit, in_scope, nodes_in_scope })
     }
 
-    /// The query state (call graph built here, O(V + E)).
+    /// Resolve calls only for commands that inspect them.
     pub fn query(&self) -> Query<'_> {
         let opts = QueryOptions { cycles: CycleOptions::from_config(&self.config) };
-        timing::time("query.build", || Query::with_options(&self.project.index, &self.project.imports, &self.calls, opts))
+        Query::from_imports(&self.project.index, &self.project.imports, opts)
     }
 
     /// Whether positional paths filter the output.
@@ -293,10 +293,12 @@ impl Session {
             ("files", s.files),
             ("loc", s.lines),
             ("nodes", u64::from(ix.node_count())),
-            ("call_edges", self.calls.edges().len() as u64),
             ("query_kb", (q.heap_bytes() / 1000) as u64),
             ("threads", rayon::current_num_threads() as u64),
         ];
+        if let Some(calls) = q.resolved_calls() {
+            all.push(("call_edges", calls.edges().len() as u64));
+        }
         all.extend_from_slice(counters);
         if let Some(cs) = &self.project.cache {
             all.extend([("cache_hits", cs.hits + cs.verified), ("cache_misses", cs.misses)]);

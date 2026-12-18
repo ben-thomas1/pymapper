@@ -1097,7 +1097,6 @@ fn hotspot_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
 fn coupling_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
     use pymapper_core::analysis::coupling;
     use pymapper_core::config::Config;
-    use pymapper_core::graph::{CallFilter, call_graph};
     use pymapper_core::index::{Inputs, load};
     use pymapper_core::resolve::{Attribution, resolve_calls, resolve_imports};
     use pymapper_core::roots::Origin;
@@ -1108,7 +1107,7 @@ fn coupling_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
     let ix = load(inputs);
     let imp = resolve_imports(&ix, &Attribution::new());
     let calls = resolve_calls(&ix, &imp);
-    let cg = timing::time("graph.build", || call_graph(&ix, &calls, CallFilter::default()));
+    let cg = timing::time("graph.build", || coupling::class_call_graph(&ix, &calls));
     let engine = RuleEngine::new(&Config { preview: true, ..Config::new(root) });
     let mut out = Findings::new();
     let report = timing::time("coupling.analyse", || coupling::analyse(&ix, &imp, Some(&cg), &engine, &mut out));
