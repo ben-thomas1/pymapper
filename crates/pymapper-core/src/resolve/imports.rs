@@ -315,7 +315,7 @@ impl Names<'_> {
         }
         if fl & import_flags::STAR != 0 {
             flags |= res_flags::STAR;
-        } else if st.imports.scope[row] == 0 && self.exported(f, row) {
+        } else if st.imports.scope[row] == 0 && st.imports.load(row).is_none() && self.exported(f, row) {
             flags |= res_flags::EXPORTED;
         }
         let p = self.p1[row];

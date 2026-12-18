@@ -10,6 +10,7 @@ mod defs;
 pub mod config;
 pub mod events;
 mod expr;
+mod loads;
 pub(crate) mod lines;
 pub mod facts;
 pub mod metrics;

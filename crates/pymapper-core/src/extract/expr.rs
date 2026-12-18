@@ -472,6 +472,9 @@ impl<V: Visitor> Parser<'_, V> {
                         let first = self.chain.first().copied().unwrap_or(t);
                         let pos = self.pos(first.start);
                         self.v.call(&Call { names: &self.chain, receiver, lpar: t, pos });
+                        if s.chain_base == ChainBase::Plain && s.fstrings == 0 {
+                            self.literal_call();
+                        }
                     }
                 }
                 s.impure += call as u32;
@@ -487,7 +490,9 @@ impl<V: Visitor> Parser<'_, V> {
                         Some(b"print") if s.chain_base == ChainBase::Plain && self.chain.len() == 1
                             && self.typing.lookup(b"print") == Binding::Print => StringRole::Literal,
                         Some(b"cast" | b"ForwardRef") => StringRole::Annotation,
-                        Some(b"eval" | b"exec" | b"compile") => StringRole::Code,
+                        Some(b"eval" | b"compile") if s.chain_base == ChainBase::Plain && self.chain.len() == 1 => StringRole::Code,
+                        Some(b"exec") if s.chain_base == ChainBase::Plain && self.chain.len() == 1
+                            && self.typing.lookup(b"exec") == Binding::Execute => StringRole::Code,
                         _ => StringRole::Unknown,
                     }
                 } else {
@@ -772,10 +777,15 @@ impl<V: Visitor> Parser<'_, V> {
             Shape::Empty => Value::None,
             Shape::Subscript | Shape::Other => Value::Other,
         };
+        let binding = if shape == Shape::Other && op.kind == K::Equal {
+            super::loads::snippet(self.src, op.end(), self.last_end).map_or(Binding::Other, Binding::Snippet)
+        } else {
+            Binding::Other
+        };
         for r in &self.tgt_recs[from..to] {
             let target = &self.tgt[r.start as usize..(r.start + r.len) as usize];
             if let [name] = target {
-                self.typing.bind(name.text(self.src), Binding::Other);
+                self.typing.bind(name.text(self.src), binding);
             }
             let pos = self.lines.pos(target[0].start);
             self.v.assign(&Assign { kind, target, unpacked: r.unpacked, starred: r.starred, op, value, pos });

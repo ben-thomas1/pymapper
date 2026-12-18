@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::extract::events::{
-    Assign, Base, Block, BlockKind, Call, Decorator, Def, Diagnostic, End, IfCond, Import, StringRole, Value, Visitor,
+    Assign, Base, Block, BlockKind, Call, Decorator, Def, Diagnostic, End, IfCond, Import, LoadSource, Pos, StringRole, Value, Visitor,
 };
 use crate::extract::events::DefKind as EvDefKind;
 use crate::extract::{Parser, Tee};
@@ -191,6 +191,10 @@ struct Builder<'a, S: StrSink> {
     last_try: Option<(usize, u32, u32)>,
     /// Keyword offset distinguishes comma lists from statements separated by semicolons.
     last_import: u32,
+    /// Scope of a module-level `__getattr__`, if present.
+    getattr_scope: Scope,
+    getattr_param: Option<Token>,
+    getattr_guard: Option<(usize, Sym)>,
     /// Candidate for a simple if/else assignment (first binding, calls before else).
     branch_pair: Option<(u32, u32)>,
     /// Two most recent chains (dedup of repeated chains by token position).
@@ -203,6 +207,8 @@ struct Builder<'a, S: StrSink> {
     last_read: (u32, u8),
     /// First attribute and callee in `C(...).field.method()`.
     result: Option<(u32, Token)>,
+    /// Callee and returned module of the last literal load.
+    loaded: Option<(Token, Token)>,
     /// Open `getattr` / `hasattr` calls, outermost first (`ga_len` of them).
     ga: [Getattr; GA_NEST],
     ga_len: usize,
@@ -261,12 +267,16 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         pending_bases: 0,
         last_try: None,
         last_import: u32::MAX,
+        getattr_scope: NO_PARENT,
+        getattr_param: None,
+        getattr_guard: None,
         branch_pair: None,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
         main_line: 0,
         last_read: (u32::MAX, 0),
         result: None,
+        loaded: None,
         ga: [Getattr::default(); GA_NEST],
         ga_len: 0,
     };
@@ -626,6 +636,10 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             nparams as u16,
         );
         let base = self.cur & B_TC;
+        if parent == 0 && self.text(def.name) == b"__getattr__" {
+            self.getattr_scope = row - self.base.defs;
+            self.getattr_param = def.params.first().map(|p| p.name);
+        }
         self.sc.scopes.push(ScopeFrame { def: row - self.base.defs, blocks: self.sc.blocks.len(), typed, base, outer: self.cur, bound });
         self.cur = base;
     }
@@ -701,6 +715,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn block_exit(&mut self, kind: BlockKind, _end: End, _last_case: bool) {
         if let Some(f) = self.sc.blocks.pop() && f.kind == BlockKind::Try {
             self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
+        }
+        if self.getattr_guard.is_some_and(|(depth, _)| depth == self.sc.blocks.len()) {
+            self.getattr_guard = None;
         }
         if kind == BlockKind::For {
             while self.sc.for_names.last().is_some_and(|p| p.0 == self.sc.blocks.len()) {
@@ -791,8 +808,16 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         };
         let mut flags = receiver_u8(recv) << call_flags::RECEIVER_SHIFT;
         let hint = match (recv, names) {
-            (Receiver::Unknown, [head, ..]) if names.len() < MAX_CHAIN =>
-                self.result.filter(|(first, _)| *first == head.start).map(|(_, t)| t),
+            (Receiver::Unknown, [head, ..]) if names.len() < MAX_CHAIN => {
+                self.result.filter(|(first, _)| *first == head.start).map(|(_, callee)| {
+                    if let Some((load, module)) = self.loaded && load.start == callee.start {
+                        flags = call_flags::LOADED_MODULE;
+                        module
+                    } else {
+                        callee
+                    }
+                })
+            }
             (Receiver::Dotted, [param, _]) if self.lambdas == 0 && !self.sc.typed.is_empty() => {
                 let start = self.sc.scopes.last().map_or(0, |s| s.typed);
                 self.sc.typed[start..].iter().find(|(name, _)| self.text(*name) == self.text(*param)).map(|&(_, t)| t)
@@ -908,13 +933,78 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         }
     }
 
+    fn literal_import(&mut self, module: &[Token], name: Option<Token>, level: u8, pos: Pos, source: LoadSource) {
+        let mut flags = import_flags::NAME_USE;
+        let generated = match source {
+            LoadSource::Literal { head, result } => {
+                if self.lambda_local(head) {
+                    return;
+                }
+                self.loaded = result.map(|m| (head, m));
+                false
+            }
+            LoadSource::Generated { continuation } => {
+                if continuation {
+                    flags |= import_flags::CONTINUATION;
+                }
+                true
+            }
+        };
+        let chain = self.chain(module);
+        let name = name.map(|t| self.sym(t));
+        if name.is_some() {
+            flags |= import_flags::FROM;
+        }
+        if self.cur & B_TC != 0 {
+            flags |= import_flags::TYPE_CHECKING;
+        }
+        if self.cur & B_TRY_IE != 0 {
+            flags |= import_flags::TRY_IMPORT_ERROR;
+        }
+        if generated || self.cur & B_COND != 0 {
+            flags |= import_flags::CONDITIONAL;
+        }
+        self.st.imports.push(self.scope(), chain.c, chain.len, name, None, level, flags, pos.line, pos.col, u8::from(generated), u32::MAX);
+    }
+
+    fn generated_code(&mut self, head: Token, start: u32, len: u32, fragment: bool, pos: Pos) {
+        if !self.lambda_local(head) {
+            crate::extract::loads::embedded(self.src, start, len, fragment, pos, self);
+        }
+    }
+
+    fn name_guard(&mut self, name: Token, literal: Token) {
+        if self.scope() == self.getattr_scope && self.getattr_guard.is_none()
+            && self.getattr_param.is_some_and(|param| self.text(param) == self.text(name))
+            && let Some((s, len)) = string_content(self.src, literal) && len != 0 && len <= 256
+        {
+            self.getattr_guard = Some((self.sc.blocks.len(), self.strs.ident(self.src, s, len)));
+        }
+    }
+
+    fn returned_name(&mut self, name: Token) {
+        if self.scope() == self.getattr_scope {
+            if let Some((_, attr)) = self.getattr_guard {
+                self.st.decls.push(self.getattr_scope, DECL_LAZY_GUARD, attr);
+            } else if self.cur & B_COND != 0 {
+                return;
+            }
+            let sym = self.sym(name);
+            self.st.decls.push(self.getattr_scope, DECL_LAZY_RETURN, sym);
+        }
+    }
+
     fn assign(&mut self, a: &Assign<'_>) {
         // Value first: it usually repeats the chain of the call event just seen.
         // An unpacked target gets one element of the value: its shape is unknown.
         let (value, value_chain) = match a.value {
             Value::None => (ValueKind::None, ChainCol::EMPTY),
             _ if a.unpacked => (ValueKind::Other, ChainCol::EMPTY),
-            Value::Call { names } => (ValueKind::Call, self.chain(names)),
+            Value::Call { names } => match self.loaded {
+                Some((head, module)) if names.first().copied() == Some(head) =>
+                    (ValueKind::LoadedModule, self.chain(&[module])),
+                _ => (ValueKind::Call, self.chain(names)),
+            },
             Value::Name(names) => (ValueKind::Name, self.chain(names)),
             Value::Strings(_) => (ValueKind::Strings, ChainCol::EMPTY),
             Value::Other => (ValueKind::Other, ChainCol::EMPTY),
@@ -1246,7 +1336,7 @@ fn last_line_len(src: &[u8]) -> u32 {
 }
 
 /// Content span `(start, len)` of a plain string literal token (prefix and quotes stripped).
-pub(super) fn string_content(src: &[u8], t: Token) -> Option<(u32, u32)> {
+pub(in crate::extract) fn string_content(src: &[u8], t: Token) -> Option<(u32, u32)> {
     let s = t.text(src);
     let mut i = 0;
     while i < s.len() && s[i].is_ascii_alphabetic() {

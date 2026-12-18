@@ -158,8 +158,13 @@ impl<V: Visitor> Parser<'_, V> {
                 self.bump();
             }
             K::Return | K::Raise | K::Del | K::Assert => {
-                self.bump();
-                self.expr(0);
+                let keyword = self.bump();
+                let shape = self.expr(0);
+                if keyword.kind == K::Return && self.def_depth == 1 && shape == super::expr::Shape::Name
+                    && let [name] = *self.shape
+                {
+                    self.v.returned_name(name);
+                }
             }
             K::Global | K::Nonlocal => self.decl_stmt(),
             K::Import => self.import_stmt(lazy),

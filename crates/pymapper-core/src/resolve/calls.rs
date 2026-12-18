@@ -137,10 +137,12 @@ pub enum Reason {
     ProtocolMethod = 34,
     /// An implementation suggested by the receiver parameter's annotation.
     ParameterHint = 35,
+    /// A name imported and returned by a module's `__getattr__`.
+    LazyExport = 36,
 }
 
 impl Reason {
-    pub const COUNT: usize = 36;
+    pub const COUNT: usize = 37;
 
     #[inline]
     pub fn from_u8(v: u8) -> Reason {
@@ -181,6 +183,7 @@ impl Reason {
             Reason::NoClass,
             Reason::ProtocolMethod,
             Reason::ParameterHint,
+            Reason::LazyExport,
         ];
         ALL[(v as usize).min(Reason::COUNT - 1)]
     }
@@ -223,6 +226,7 @@ impl Reason {
             Reason::NoClass => "no-class",
             Reason::ProtocolMethod => "protocol-method",
             Reason::ParameterHint => "parameter-hint",
+            Reason::LazyExport => "lazy-export",
         }
     }
 }
@@ -347,8 +351,15 @@ impl ResolvedCalls {
         let d = &ix.facts().decls;
         for f in 0..ix.file_count() {
             let ff = ix.file_facts(f);
-            if ff.decls.len == 0 || ix.file_origin(f) != crate::roots::Origin::FirstParty {
+            if ix.file_origin(f) != crate::roots::Origin::FirstParty {
                 continue;
+            }
+            for row in ff.imports.range() {
+                if ix.facts().imports.load(row) == Some(crate::extract::facts::Load::Generated)
+                    && let Some(target) = imp.target(row) && ix.kind(target).is_def()
+                {
+                    out.push((ix.def_node(f, ix.facts().imports.scope[row]), target));
+                }
             }
             let mut indexed = false;
             for r in ff.decls.range() {
@@ -827,6 +838,8 @@ fn resolve_site(
             (None, _) => R::unknown(Reason::NoClass),
         },
         Receiver::Unknown if !decorator => match cx.ix.file_view(s.f).receiver_hint(sink.site as usize) {
+            Some(module) if cx.ix.facts().calls.flags[sink.site as usize] & call_flags::RECEIVER_MASK == call_flags::LOADED_MODULE =>
+                cx.attrs(loc, cx.loaded_module(module), chain, 0),
             Some(callee) => cx.result_attr(loc, s.f, s.scope, callee, chain, Some(sink.site as usize)),
             None => R::unknown(Reason::UnknownReceiver),
         },

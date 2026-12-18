@@ -61,7 +61,15 @@ impl<V: Visitor> Parser<'_, V> {
     /// `if`/`elif` condition up to (not including) the `:`.
     fn if_condition(&mut self) -> IfCond {
         self.tgt.clear();
-        match self.expr(S_COLON | S_CAPTURE) {
+        let shape = self.expr(S_COLON | S_CAPTURE);
+        if self.def_depth == 1 && let [a, eq, b] = *self.tgt && eq.kind == K::EqEqual {
+            match (a.kind, b.kind) {
+                (K::Name, K::String) => self.v.name_guard(a, b),
+                (K::String, K::Name) => self.v.name_guard(b, a),
+                _ => {}
+            }
+        }
+        match shape {
             Shape::Name | Shape::Other => condition(self.src, &self.typing, &self.tgt, 0),
             _ => IfCond::Other,
         }

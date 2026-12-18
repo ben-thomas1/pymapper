@@ -108,6 +108,7 @@ pub use strs::{SpanStrs, StrSink};
 pub(crate) use strs::identifier;
 
 use super::events::{AssignKind, DeclKind, DiagKind, ParamKind, Receiver};
+pub(super) use build::string_content;
 use super::splice::{Splice, splice_col};
 use crate::intern::Sym;
 
@@ -286,6 +287,8 @@ pub mod call_flags {
     /// (see [`Calls::receiver`](super::Calls::receiver)); one byte per call row less.
     pub const RECEIVER_SHIFT: u32 = 5;
     pub const RECEIVER_MASK: u8 = 0b111 << RECEIVER_SHIFT;
+    /// A call-result receiver whose hint names a literally loaded module.
+    pub const LOADED_MODULE: u8 = 6 << RECEIVER_SHIFT;
 }
 
 #[inline]
@@ -308,7 +311,7 @@ pub fn receiver(v: u8) -> Receiver {
         2 => Receiver::SelfAttr,
         3 => Receiver::ClsAttr,
         4 => Receiver::Super,
-        5 => Receiver::Unknown,
+        5 | 6 => Receiver::Unknown,
         _ => Receiver::None,
     }
 }
@@ -368,6 +371,8 @@ pub enum ValueKind {
     /// A list/tuple/set display of plain strings (contents only kept for `__all__`).
     Strings = 3,
     Other = 4,
+    /// Result of a literal module loader. The single value is the full dotted name.
+    LoadedModule = 5,
 }
 
 impl ValueKind {
@@ -378,6 +383,7 @@ impl ValueKind {
             1 => ValueKind::Call,
             2 => ValueKind::Name,
             3 => ValueKind::Strings,
+            5 => ValueKind::LoadedModule,
             _ => ValueKind::Other,
         }
     }
@@ -463,6 +469,10 @@ pub const DECL_ATTRIBUTE: u8 = 4;
 pub const DECL_RECEIVER: u8 = 5;
 /// Dotted callee of the receiver of the next attribute read (`C().member`).
 pub const DECL_RESULT_RECEIVER: u8 = 6;
+/// A simple name returned by a module's PEP 562 `__getattr__`.
+pub const DECL_LAZY_RETURN: u8 = 11;
+/// Requested attribute tested by a guard on the following getter return.
+pub const DECL_LAZY_GUARD: u8 = 20;
 
 // ---------------------------------------------------------------------------------------------
 // Tables
@@ -646,8 +656,33 @@ soa! {
         /// `line` minus the line of the module token (saturating at 255; nonzero for the
         /// names of a multi-line `from` statement): see [`FileView::import_module_pos`].
         module_dline: u8,
-        /// 0-based column of the module token (of the `from` keyword for `from . import x`).
+        /// 0-based column of the module token. A literal load has no module
+        /// token and uses `u32::MAX` (impossible for a nonempty token). In that
+        /// case the otherwise unused line delta distinguishes generated code.
         module_col: u32,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Load {
+    Literal,
+    Generated,
+}
+
+impl Load {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Load::Literal => "literal-load",
+            Load::Generated => "generated-import",
+        }
+    }
+}
+
+impl Imports {
+    /// Non-syntactic loads have no implicit binding or static import token.
+    #[inline]
+    pub fn load(&self, row: usize) -> Option<Load> {
+        (self.module_col[row] == u32::MAX).then_some(if self.module_dline[row] == 0 { Load::Literal } else { Load::Generated })
     }
 }
 
@@ -1218,7 +1253,11 @@ impl<'a> FileView<'a> {
     #[inline]
     pub fn import_module_pos(&self, row: usize) -> (u32, u32) {
         let st = &self.store.imports;
-        (st.line[row] - st.module_dline[row] as u32, st.module_col[row])
+        if st.load(row).is_some() {
+            (st.line[row], st.col[row])
+        } else {
+            (st.line[row] - st.module_dline[row] as u32, st.module_col[row])
+        }
     }
 
     /// Target chain of binding `row`.

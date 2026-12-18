@@ -360,6 +360,13 @@ pub enum StringRole {
     Export,
 }
 
+/// How a module was loaded outside ordinary import syntax.
+#[derive(Clone, Copy, Debug)]
+pub enum LoadSource {
+    Literal { head: Token, result: Option<Token> },
+    Generated { continuation: bool },
+}
+
 /// Receiver of parser events. All methods default to no-ops.
 #[allow(unused_variables)]
 pub trait Visitor {
@@ -429,6 +436,17 @@ pub trait Visitor {
 
     #[inline(always)]
     fn import(&mut self, import: &Import<'_>) {}
+
+    /// Module load outside ordinary import syntax. It is not a lexical binding.
+    #[inline(always)]
+    fn literal_import(&mut self, module: &[Token], name: Option<Token>, level: u8, pos: Pos, source: LoadSource) {}
+    #[inline(always)]
+    fn generated_code(&mut self, head: Token, start: u32, len: u32, fragment: bool, pos: Pos) {}
+    /// A simple name returned by a top-level function.
+    #[inline(always)]
+    fn returned_name(&mut self, name: Token) {}
+    #[inline(always)]
+    fn name_guard(&mut self, name: Token, literal: Token) {}
 
     #[inline(always)]
     fn assign(&mut self, assign: &Assign<'_>) {}
