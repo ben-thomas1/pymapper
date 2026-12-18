@@ -401,7 +401,11 @@ class C(B):
         f().g()
         x[0].y()
         ''.join(z)
+    @classmethod
+    def make(cls):
+        cls.k()
 ";
+    // Only make binds cls. A same-spelled global in m is an ordinary receiver.
     // Positions are those of the first stored name (after `super()` / the unknown receiver).
     check_lines(
         src,
@@ -409,7 +413,7 @@ class C(B):
         "call 2:m L3:8 f()
          call 2:m L4:8 a.b.g() dotted
          call 2:m L5:8 self.x.h() self
-         call 2:m L6:8 cls.k() cls
+         call 2:m L6:8 cls.k() dotted
          call 2:m L7:8 super()
          call 2:m L7:16 m() super
          call 2:m L8:8 super()
@@ -417,7 +421,8 @@ class C(B):
          call 2:m L9:8 f()
          call 2:m L9:12 g() unknown
          call 2:m L10:13 y() unknown
-         call 2:m L11:11 join() unknown",
+         call 2:m L11:11 join() unknown
+         call 3:make L14:8 cls.k() cls",
     );
 }
 
