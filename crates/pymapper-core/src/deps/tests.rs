@@ -462,7 +462,7 @@ fn concise_report_lists_used_distributions_sorted() {
     assert_eq!(r.used(), 2);
     let text = render(&r, ReportOptions { score: false, all: false, json: false });
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].starts_with("distribution  version  importers  api used  loc reached"), "{text}");
+    assert!(lines[0].starts_with("distribution  version  importers  calls  names used  loc reached"), "{text}");
     assert!(lines[1].starts_with("fastlib") && lines[1].ends_with("- (code not loaded)"), "{text}");
     assert!(lines[2].starts_with("requests") && lines[2].ends_with("14  1203/5301 (23%)"), "{text}");
     assert_eq!(lines[3], "");
@@ -476,15 +476,27 @@ fn concise_report_with_scores_and_all() {
     let text = render(&sample_report(), ReportOptions { score: true, all: true, json: false });
     let lines: Vec<&str> = text.lines().collect();
     let header: Vec<&str> = lines[0].split_whitespace().collect();
-    assert_eq!(header.len(), 14, "{text}");
+    assert_eq!(header.len(), 17, "{text}");
     assert!(lines[0].starts_with("distribution  version  grade  score   loc  hot/kloc    mi   cc  deps  importers"), "{text}");
     let req: Vec<&str> = lines[2].split_whitespace().collect();
-    assert_eq!(req, ["requests", "2.32.3", "B", "78.2", "5301", "1.2", "62.1", "3.1", "4", "3", "14/152", "1203/5301", "(23%)"], "{text}");
+    assert_eq!(req, ["requests", "2.32.3", "B", "78.2", "5301", "1.2", "62.1", "3.1", "4", "3", "20", "14", "152", "1203/5301", "(23%)"], "{text}");
     let zeta: Vec<&str> = lines[3].split_whitespace().collect();
-    assert_eq!(zeta, ["zeta", "1.0", "-", "-", "5301", "-", "-", "-", "4", "0", "0/152", "0/10", "(0%)"], "{text}");
+    assert_eq!(zeta, ["zeta", "1.0", "-", "-", "5301", "-", "-", "-", "4", "0", "0", "0", "152", "0/10", "(0%)"], "{text}");
     let fast: Vec<&str> = lines[1].split_whitespace().collect();
     assert_eq!(fast[..10], ["fastlib", "-", "-", "-", "-", "-", "-", "-", "-", "1"], "{text}");
     assert_eq!(lines[5], "2 of 3 distributions used by first-party code (128 first-party files).");
+}
+
+#[test]
+fn calls_without_imports_are_visible_and_count_as_usage() {
+    let mut rows = sample_report().rows().to_vec();
+    rows.retain(|r| r.name == b"requests" || r.name == b"zeta");
+    let used = &mut rows.iter_mut().find(|r| r.name == b"requests").unwrap().usage;
+    *used = DistUsage { call_sites: 3, api_used: 1, ..DistUsage::default() };
+    let report = DepsReport::new(rows, 1, None);
+    assert_eq!(report.used(), 1);
+    let text = render(&report, ReportOptions::default());
+    assert_eq!(text.lines().nth(1).unwrap().split_whitespace().take(5).collect::<Vec<_>>(), ["requests", "2.32.3", "0", "3", "1"]);
 }
 
 #[test]

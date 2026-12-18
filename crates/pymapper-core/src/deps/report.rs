@@ -5,16 +5,15 @@
 //! A table, rows sorted by normalized name then version, then a footer:
 //!
 //! ```text
-//! distribution  version  grade  score  loc     hot/kloc  mi    cc   deps  importers  api used  loc reached
-//! requests      2.32.3   B      78.2   5301    1.2       62.1  3.1  4     3          14/152    1203/5301 (23%)
+//! distribution  version  grade  score  loc   hot/kloc  mi    cc   deps  importers  calls  names used  public API  loc reached
+//! requests      2.32.3   B      78.2   5301       1.2  62.1  3.1     4          3     20          14         152  1203/5301 (23%)
 //!
 //! 1 of 31 distributions used by first-party code (128 first-party files); --all lists every one.
 //! Scorecards: 3 computed, 28 cached.
 //! ```
 //!
-//! Without `--score` only the usage columns (`importers`, `api used`, `loc reached`) follow
-//! the version, and `api used` has no denominator. A distribution imported but without loaded
-//! code shows `-` for what needs its code.
+//! Names used include private symbols. The separate public API count requires `--score`.
+//! A distribution without loaded code shows `-` for what needs its code.
 //!
 //! # JSON (`version` 2, the conventions of `check`'s JSON)
 //!
@@ -209,11 +208,13 @@ impl Table {
     }
 }
 
-const SCORE_HEADER: [&str; 12] =
-    ["distribution", "version", "grade", "score", "loc", "hot/kloc", "mi", "cc", "deps", "importers", "api used", "loc reached"];
-const SCORE_RIGHT: [bool; 12] = [false, false, false, true, true, true, true, true, true, true, true, false];
-const USAGE_HEADER: [&str; 5] = ["distribution", "version", "importers", "api used", "loc reached"];
-const USAGE_RIGHT: [bool; 5] = [false, false, true, true, false];
+const SCORE_HEADER: [&str; 14] = [
+    "distribution", "version", "grade", "score", "loc", "hot/kloc", "mi", "cc", "deps",
+    "importers", "calls", "names used", "public API", "loc reached",
+];
+const SCORE_RIGHT: [bool; 14] = [false, false, false, true, true, true, true, true, true, true, true, true, true, false];
+const USAGE_HEADER: [&str; 6] = ["distribution", "version", "importers", "calls", "names used", "loc reached"];
+const USAGE_RIGHT: [bool; 6] = [false, false, true, true, true, false];
 
 impl DepsReport<'_> {
     fn write_concise(&self, opts: &ReportOptions, out: &mut Out<'_>) {
@@ -235,14 +236,23 @@ impl DepsReport<'_> {
             }
             let u = &r.usage;
             t.fmt(format_args!("{}", u.importers));
-            match (r.score.filter(|_| opts.score), r.loaded) {
-                (Some(sc), true) => t.fmt(format_args!("{}/{}", u.api_used, sc.public_api)),
-                (None, true) => t.fmt(format_args!("{}", u.api_used)),
-                (_, false) => t.text(b"-"),
-            }
             if r.loaded {
+                t.fmt(format_args!("{}", u.call_sites));
+                t.fmt(format_args!("{}", u.api_used));
+                if opts.score {
+                    if let Some(sc) = &r.score {
+                        t.fmt(format_args!("{}", sc.public_api));
+                    } else {
+                        t.text(b"-");
+                    }
+                }
                 t.fmt(format_args!("{}/{} ({}%)", u.loc_reached, u.loc, percent(u.loc_reached, u.loc)));
             } else {
+                t.text(b"-");
+                t.text(b"-");
+                if opts.score {
+                    t.text(b"-");
+                }
                 t.text(b"- (code not loaded)");
             }
         }

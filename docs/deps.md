@@ -40,8 +40,9 @@ Computed on every run (never cached), from the first-party files in `PATHS`:
 |---------------------|---------|
 | `importers` | first-party files importing the distribution (`import_rows`: their import rows) |
 | `modules_used` (JSON) | distinct packages / modules of it imported directly |
-| `api used` / `api_used` | distinct classes and functions imported or called from first-party code, including private names. With `--score`, the denominator counts public names only, so this ratio can exceed 1 |
-| `call_sites` (JSON) | call edges from first-party code into it (one per call site and target) |
+| `names used` / `api_used` | distinct classes and functions imported or called directly, including private names |
+| `public API` / `scorecard.public_api` | separate count of public names available with `--score` |
+| `calls` / `call_sites` | call edges from first-party code into it (one per call site and target) |
 | `loc reached` / `loc_reached`, `loc` | lines of its code reachable from first-party code, out of all its loaded lines (stubs included) |
 
 Reachability is a breadth-first search from every node (module and definition) of the

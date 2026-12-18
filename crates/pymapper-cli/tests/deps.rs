@@ -134,10 +134,10 @@ fn lists_used_distributions_with_usage() {
     let p = project("usage");
     let r = p.run(&["--no-cache"]);
     r.expect_code(0);
-    assert!(r.stdout.starts_with("distribution  version  importers  api used  loc reached\n"), "{}", r.stdout);
+    assert!(r.stdout.starts_with("distribution  version  importers  calls  names used  loc reached\n"), "{}", r.stdout);
     // foo: one importer, `bar` used; reached: bar, _helper and the module lines outside defs.
-    assert_eq!(r.row("foo").expect("foo row"), ["foo", "1.0", "1", "1", "8/12", "(67%)"], "{}", r.stdout);
-    assert_eq!(r.row("fastlib").expect("fastlib row"), ["fastlib", "3.0", "1", "-", "-", "(code", "not", "loaded)"]);
+    assert_eq!(r.row("foo").expect("foo row"), ["foo", "1.0", "1", "1", "1", "8/12", "(67%)"], "{}", r.stdout);
+    assert_eq!(r.row("fastlib").expect("fastlib row"), ["fastlib", "3.0", "1", "-", "-", "-", "(code", "not", "loaded)"]);
     assert!(r.row("idle").is_none(), "{}", r.stdout);
     assert!(
         r.stdout.ends_with("2 of 3 distributions used by first-party code (3 first-party files); --all lists every one.\n"),
@@ -147,7 +147,7 @@ fn lists_used_distributions_with_usage() {
     assert!(r.stderr.is_empty(), "{}", r.stderr);
     let all = p.run(&["--no-cache", "--all"]);
     all.expect_code(0);
-    assert_eq!(all.row("idle").expect("idle row"), ["idle", "2.0", "0", "0", "0/2", "(0%)"]);
+    assert_eq!(all.row("idle").expect("idle row"), ["idle", "2.0", "0", "0", "0", "0/2", "(0%)"]);
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn scorecards_are_cached_and_never_change_the_exit_code() {
     // no external dependencies, then the usage columns with the public API (bar, baz).
     assert_eq!(foo[4], "12", "{}", cold.stdout);
     assert_eq!(foo[5], "83.3", "{}", cold.stdout);
-    assert_eq!(&foo[8..], ["0", "1", "1/2", "8/12", "(67%)"], "{}", cold.stdout);
+    assert_eq!(&foo[8..], ["0", "1", "1", "1", "2", "8/12", "(67%)"], "{}", cold.stdout);
     assert!(cold.stdout.contains("Scorecards: 2 computed, 0 cached."), "{}", cold.stdout);
     assert_eq!(stat(&cold.stderr, "scorecards_computed"), 2);
     assert!(p.dir.join(".pymapper_cache/scores.pmc").is_file());
@@ -197,7 +197,7 @@ fn positional_paths_restrict_the_first_party_code_counted() {
     let p = project("scope");
     let r = p.run(&["--no-cache", "--all", "app/other.py"]);
     r.expect_code(0);
-    assert_eq!(r.row("foo").expect("foo row"), ["foo", "1.0", "0", "0", "0/12", "(0%)"], "{}", r.stdout);
+    assert_eq!(r.row("foo").expect("foo row"), ["foo", "1.0", "0", "0", "0", "0/12", "(0%)"], "{}", r.stdout);
     assert!(r.stdout.contains("0 of 2 distributions used by first-party code (1 first-party file)."), "{}", r.stdout);
     // `.` at the project root filters nothing.
     let all = p.run(&["--no-cache", "."]);
