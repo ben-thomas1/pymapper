@@ -71,7 +71,7 @@ pub(super) const THRESHOLD_KEYS: &[&str] = &[
 ];
 pub(super) const ENTRYPOINT_KEYS: &[&str] = &["decorators", "bases", "names", "members", "project-scripts", "plugin-dirs"];
 pub(super) const ANALYSIS_KEYS: &[&str] =
-    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "runtime-dependencies", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "production-only", "coverage"];
+    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "runtime-dependencies", "native-files", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "production-only", "coverage"];
 pub(super) const CONTRACT_COMMON_KEYS: &[&str] = &["name", "kind", "allow-type-checking", "transitive", "ignore-imports"];
 pub(super) const LAYERS_KEYS: &[&str] = &["layers", "containers", "independent-siblings"];
 pub(super) const FORBIDDEN_KEYS: &[&str] = &["source", "forbidden"];
@@ -617,6 +617,7 @@ fn apply_analysis(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "name-fallback" => set(&mut an.name_fallback, cx.bool(&path, v)),
             "config-evidence" => set(&mut an.config_evidence, cx.bool(&path, v)),
             "config-evidence-globs" => set(&mut an.config_evidence_globs, cx.string_list(&path, v)),
+            "native-files" => set(&mut an.native_files, cx.path_list(&path, v)),
             "runtime-dependencies" => {
                 let names = cx.list(&path, v, "an array of distribution names", |cx, p, item| {
                     let name = cx.nonempty_str(p, item)?;

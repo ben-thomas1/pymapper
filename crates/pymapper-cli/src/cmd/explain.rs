@@ -387,6 +387,9 @@ fn explain_symbol(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, target: &str) {
         hits.len() - gated
     ));
     connectivity(cx, doc, v);
+    if !hits.iter().any(|&i| matches!(family(cx.items[i]), Family::DeadCode)) {
+        dead::native_reference(cx, doc, v);
+    }
     if let Some(dc) = cx.dead && (dc.config_paths(ix, v).next().is_some()
         || dc.why(v) == pymapper_core::analysis::deadcode::Why::ConfigRef
         || dc.module_why(v) == Some(pymapper_core::analysis::deadcode::Why::ConfigRef))

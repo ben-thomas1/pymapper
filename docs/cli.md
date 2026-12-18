@@ -174,6 +174,27 @@ with their class. Pydantic models likewise retain known overrides such as
 local re-exports, with or without dependency source. Ordinary helpers remain
 eligible for findings. An additional unknown base can still lower their score.
 
+### Native callers
+
+Native extensions can call into Python without a Python call site. PM4
+recognises the CPython `sqlite3.Connection.iterdump()` callback when the
+standard wrapper imports `_sqlite3`. The callback and helpers reached only
+through it score at most 50 before coverage adjustments. Other modules and
+unrelated private functions keep their ordinary scores.
+
+Supply known files with repeated `--native-file FILE` or the TOML list
+`analysis.native-files`. Only PM4 reads these inputs. For example, use
+`pymapper check --select PM4 --native-file native/bridge.c`. Pymapper reads
+up to 64 regular files (16 MiB each, 64 MiB total) and never loads a shared
+library. It recognises simple C API import and attribute lookups on the same
+handle, absolute Python imports in Cython sources and stubs, and adjacent
+NUL-terminated module and attribute names in compiled extensions.
+
+These matches supply possible use without adding call edges. An isolated symbol
+string cannot activate every definition of that name. Use `explain` to see
+the source of a match. For other runtime registrations, declare a specific
+entry point or provide coverage.
+
 ### Plugin discovery
 
 When Python code iterates over a known directory or a package's `__path__` and

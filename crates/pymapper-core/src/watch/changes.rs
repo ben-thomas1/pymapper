@@ -80,6 +80,7 @@ pub struct ProjectWatch {
     trees: Vec<PathBuf>,
     settings: Option<PathBuf>,
     coverage: Option<PathBuf>,
+    native: Vec<PathBuf>,
     baseline: Option<PathBuf>,
     commands: bool,
     globs: Vec<String>,
@@ -102,11 +103,15 @@ impl ProjectWatch {
             trees,
             settings: None,
             coverage: None,
+            native: Vec::new(),
             baseline: None,
             commands: crate::roots::runtime::needed(&engine),
             globs: if dead && a.config_evidence && a.name_fallback { a.config_evidence_globs.clone() } else { Vec::new() },
         };
         watch.settings = project.config_file.as_ref().map(|(p, _)| watch.event_path(p));
+        if dead {
+            watch.native = a.native_files.iter().map(|p| watch.event_path(p)).collect();
+        }
         watch.coverage = a.coverage.as_deref().filter(|_| dead).map(|p| watch.event_path(p));
         watch.baseline = config.baseline.as_deref().map(|p| watch.event_path(p));
         watch
@@ -130,7 +135,7 @@ impl ProjectWatch {
 
     pub fn start(&self) -> Result<super::Watcher, super::WatchError> {
         let mut dirs = self.trees.clone();
-        for file in [&self.settings, &self.coverage, &self.baseline].into_iter().flatten() {
+        for file in [&self.settings, &self.coverage, &self.baseline].into_iter().flatten().chain(&self.native) {
             if let Some(dir) = file.parent()
                 && !self.trees.iter().any(|r| dir.strip_prefix(r).is_ok_and(|rest| !hidden(rest.as_os_str().as_bytes())))
                 && !dirs.iter().any(|p| p == dir)
@@ -181,7 +186,7 @@ fn classify_inner<'b>(
             continue;
         }
         if let Some((w, _)) = project {
-            if w.settings.as_deref() == Some(path) {
+            if w.settings.as_deref() == Some(path) || w.native.iter().any(|p| p == path) {
                 out.reload = true;
                 continue;
             }

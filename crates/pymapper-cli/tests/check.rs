@@ -156,6 +156,40 @@ fn add_tangled(p: &Project, text: &str) {
 }
 
 #[test]
+fn cpython_callback_reaches_helpers_without_exempting_a_package() {
+    let p = Project::new("stdlib-callback");
+    p.file("sqlite3/__init__.py", "")
+        .file("sqlite3/dump.py", "def _iterdump(connection): return _quote(connection)\ndef _quote(x): return x\ndef _old(): pass\n");
+    let check = || p.check(&["--select", "PM401", "--confidence", "0", "--mode", "library"]).stdout;
+    assert!(!check().contains("native-callback"));
+    p.file("sqlite3/dbapi2.py", "from _sqlite3 import *\n");
+    let out = check();
+    assert_eq!(out.matches("native-callback").count(), 2, "{out}");
+    let out = p.check(&["--select", "PM401", "--mode", "library"]).stdout;
+    assert!(out.contains("_old") && !out.contains("_iterdump") && !out.contains("_quote"), "{out}");
+    p.file("_sqlite3.py", "");
+    assert!(!check().contains("native-callback"));
+}
+
+#[test]
+fn native_evidence_requires_an_owner_and_is_opt_in() {
+    let p = Project::new("native-evidence");
+    p.file("app.py", "if __name__=='__main__': pass\n")
+        .file("left.py", "def hook(): pass\ndef idle(): pass\n")
+        .file("right.py", "def hook(): pass\n")
+        .file("bridge.c", "PyObject *m = PyImport_ImportModule(\"left\");\nPyObject *cb = PyObject_GetAttrString(m, \"hook\");\n")
+        .file("sample.so", "left\0hook\0unrelated\0idle\0")
+        .file("bridge.pyx", "from left import hook\n");
+    assert_eq!(p.check(&["--select", "PM401"]).findings().len(), 3);
+    for path in ["bridge.c", "sample.so", "bridge.pyx"] {
+        let out = p.check(&["--select", "PM401", "--native-file", path]).stdout;
+        assert!(!out.contains("left:hook") && out.contains("right:hook") && out.contains("left:idle"), "{path}: {out}");
+    }
+    p.check(&["--select", "PM401", "--native-file", "missing.c"]).expect_code(2);
+    p.check(&["--select", "PM105", "--native-file", "missing.c"]).expect_code(0);
+}
+
+#[test]
 fn plugin_scans_require_a_loader_using_the_loop_variable_and_stay_in_the_directory() {
     let p = Project::new("plugin-scan");
     p.file("pymapper.toml", "mode='application'\n")

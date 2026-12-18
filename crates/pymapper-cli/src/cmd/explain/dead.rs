@@ -75,6 +75,7 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
             doc.line(&if text.is_empty() { name.to_owned() } else { format!("{name}: {text}") });
         }
     }
+    native_reference(cx, doc, v);
     if f.reasons & reason::CONFIG_REFERENCE != 0 {
         config_reference(cx, doc, owner);
     }
@@ -123,6 +124,20 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
         doc.line(&format!("grep -rnF --exclude-dir=.venv -- {} {root}", shell_word(&ix.qid_string(v))));
     } else {
         doc.line(&format!("{} analyze callers {}", super::command(cx, doc), qid_arg(ix, v)));
+    }
+}
+
+pub(super) fn native_reference(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
+    let ix = cx.ix;
+    if let Some(site) = cx.dead.and_then(|dc| dc.native_site(ix, v)) {
+        match site.source {
+            None => doc.line("native callback: CPython's sqlite3.Connection.iterdump imports sqlite3.dump and calls _iterdump"),
+            Some((file, line)) => {
+                let path = doc.rel(&cx.config.analysis.native_files[file]);
+                let at = if line == 0 { path } else { format!("{path}:{line}") };
+                doc.line(&format!("possible native reference to {} in {at}", ix.qid_string(site.target)));
+            }
+        }
     }
 }
 

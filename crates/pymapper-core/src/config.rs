@@ -574,6 +574,8 @@ pub struct AnalysisConfig {
     pub config_evidence_globs: Vec<String>,
     /// PM602: explicitly used command-line tools, plugins and runtime-only distributions.
     pub runtime_dependencies: Vec<String>,
+    /// Optional native/Cython files with evidence of callbacks into Python.
+    pub native_files: Vec<PathBuf>,
     /// Call resolution: link a call on an unknown receiver to the only method with that name
     /// (confidence `possible`) (O(calls)).
     pub unique_method_fallback: bool,
@@ -597,6 +599,7 @@ impl Default for AnalysisConfig {
             config_evidence: true,
             config_evidence_globs: DEFAULT_CONFIG_EVIDENCE_GLOBS.iter().map(|g| (*g).to_owned()).collect(),
             runtime_dependencies: Vec::new(),
+            native_files: Vec::new(),
             unique_method_fallback: true,
             type_checking_cycles: false,
             include_tests_in_metrics: false,
@@ -1101,6 +1104,8 @@ pub struct Overrides {
     pub production_only: bool,
     /// Replaces `threads` (0-4096; larger values are rejected by [`load`]).
     pub threads: Option<u32>,
+    /// Additional native evidence files.
+    pub native_files: Vec<PathBuf>,
     /// Replaces `analysis.coverage`.
     pub coverage: Option<PathBuf>,
     /// Clears `analysis.coverage` (after `coverage`: wins over it).
@@ -1337,6 +1342,7 @@ fn apply_typed(config: &mut Config, root: &Path, cwd: &Path, o: &Overrides) {
     if let Some(v) = o.threads {
         config.threads = v;
     }
+    config.analysis.native_files.extend(o.native_files.iter().map(|path| normalize(&cwd.join(path))));
     if let Some(v) = &o.coverage {
         config.analysis.coverage = Some(normalize(&cwd.join(v)));
     }

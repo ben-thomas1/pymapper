@@ -896,6 +896,12 @@ fn analyse(
         let mut opts = DeadCodeOptions::from_config(config, &matcher, Some(p.units), &scripts)
             .with_config_evidence(p.config_evidence)
             .with_coverage(coverage);
+        let native = if config.analysis.native_files.is_empty() {
+            Vec::new()
+        } else {
+            timing::time("native", || deadcode::native::read(ix, imp, &config.analysis.native_files))?
+        };
+        opts.native = &native;
         opts.explicit = scope;
         let dc = timing::time("deadcode", || deadcode::analyse(ix, imp, calls, &opts, engine, &mut out));
         warn_no_entry_points(&dc, p.units, scope, config.analysis.production_only);

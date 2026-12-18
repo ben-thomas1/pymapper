@@ -378,6 +378,11 @@
 # Use this for plugins or kernel providers loaded outside the project.
 # runtime-dependencies = []
 #   runtime-dependencies = ["ipykernel", "my-provider"]
+#
+# Explicit files to inspect for native references to Python symbols, PM4 only.
+# Paths are relative to the project root. Native code is never loaded or executed.
+# native-files = []
+#   native-files = ["native/bridge.c", "native/forms.pyx"]
 
 # Call resolution: link a call on an unknown receiver (`obj.method()`) to the only method with
 # that name in the program, with confidence "possible".

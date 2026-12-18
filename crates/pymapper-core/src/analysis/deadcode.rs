@@ -212,6 +212,7 @@ mod evidence;
 mod frameworks;
 mod imports;
 mod modules;
+pub mod native;
 mod prop;
 mod seeds;
 
@@ -360,10 +361,12 @@ pub enum Why {
     DynamicSuffix = 33,
     /// A public module still allows explicit imports outside `__all__`.
     Importable = 34,
+    /// External code can import the module or call this name.
+    Native = 35,
 }
 
 impl Why {
-    const ALL: [Why; 35] = [
+    const ALL: [Why; 36] = [
         Why::Dead,
         Why::Root,
         Why::Call,
@@ -399,6 +402,7 @@ impl Why {
         Why::Value,
         Why::DynamicSuffix,
         Why::Importable,
+        Why::Native,
     ];
 
     #[inline]
@@ -440,6 +444,7 @@ impl Why {
             Why::Exported => "exported",
             Why::LibraryPublic => "library-public",
             Why::Importable => "importable-public",
+            Why::Native => "native-callback",
             Why::Linked => "linked",
             Why::Evidence => "evidence",
             Why::Import => "import",
@@ -473,6 +478,8 @@ pub struct DeadCodeOptions<'a> {
     pub unit_modes: &'a [(PathBuf, Mode)],
     /// Paths explicitly loaded by an external plugin manager.
     pub plugin_dirs: &'a [PathBuf],
+    /// External native evidence, resolved against this index.
+    pub native: &'a [native::Site],
     /// Ignore test roots, uses and findings, keeping the shared project index intact.
     pub production_only: bool,
     /// Explicit CLI paths for checking text fixtures on request.
@@ -496,7 +503,7 @@ pub struct DeadCodeOptions<'a> {
 impl Default for DeadCodeOptions<'_> {
     fn default() -> Self {
         DeadCodeOptions {
-            mode: Mode::Auto, unit_modes: &[], plugin_dirs: &[], production_only: false, explicit: &[], units: None,
+            mode: Mode::Auto, unit_modes: &[], plugin_dirs: &[], native: &[], production_only: false, explicit: &[], units: None,
             name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None,
         }
     }
@@ -535,6 +542,7 @@ impl<'a> DeadCodeOptions<'a> {
             mode: config.mode,
             unit_modes: &config.unit_modes,
             plugin_dirs: &config.entrypoints.plugin_dirs,
+            native: &[],
             production_only: config.analysis.production_only,
             explicit: &[],
             units,
@@ -599,6 +607,7 @@ pub struct DeadCode {
     unit_flags: Vec<u8>,
     stats: DeadCodeStats,
     config_refs: Vec<evidence::ConfigRef>,
+    native: Vec<native::Site>,
 }
 
 /// What a unit contains ([`DeadCode::unit_flags`]).
@@ -674,6 +683,14 @@ impl DeadCode {
         (0..self.modes.units()).filter(|&u| !self.modes.unit_is_library(u) && self.unit_flags(u) == unit_flags::FILES)
     }
 
+    /// First known native consumer, including for a callee of a callback.
+    pub fn native_site(&self, ix: &Index, v: NodeId) -> Option<native::Site> {
+        let owner = self.origin_node(v);
+        self.native.iter().copied().find(|r| {
+            r.target == owner || r.target == v || r.owner == v || ix.file(r.target).is_some_and(|f| ix.file_node(f) == v)
+        })
+    }
+
     /// Config paths selecting a re-export of this definition or module.
     pub fn config_paths<'a>(&'a self, ix: &'a Index, v: NodeId) -> impl Iterator<Item = u32> + 'a {
         self.config_refs.iter().filter(move |r| {
@@ -694,6 +711,7 @@ impl DeadCode {
             + self.roots.heap_bytes()
             + self.modes.heap_bytes()
             + self.unit_flags.capacity()
+            + self.native.capacity() * std::mem::size_of::<native::Site>()
             + self.config_refs.capacity() * std::mem::size_of::<evidence::ConfigRef>()
     }
 }
@@ -795,6 +813,10 @@ pub(crate) fn run(
         });
         (g, info)
     });
+    let included = |v| ix.file(v).is_some_and(|f| info.included[f as usize]);
+    let native: Vec<_> = opts.native.iter().copied().chain(native::sqlite(ix, imp))
+        .filter(|s| included(s.owner) && included(s.target)).collect();
+    info.referenced_imports.extend(native.iter().filter_map(|s| s.via));
     let config = opts.config.filter(|_| opts.name_fallback);
     let config_refs = config.map(|cfg| evidence::config_exports(ix, imp, cfg, &mut info)).unwrap_or_default();
     let cov = opts.coverage.filter(|c| c.node_count() == ix.node_count());
@@ -818,6 +840,9 @@ pub(crate) fn run(
                 }
             }
         }
+        for r in &native {
+            lv.raise(r.target, level::POSSIBLE, Why::Native);
+        }
         for r in &config_refs {
             lv.raise(r.target, level::REFERENCED, Why::ConfigRef);
         }
@@ -825,6 +850,12 @@ pub(crate) fn run(
         let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included, &excluded);
         if let Some(units) = opts.units {
             mp.plugin_scans(ix, imp, units, &modes, &info.included, &lv.level);
+        }
+        for r in &native {
+            mp.raise(r.owner, level::POSSIBLE, Why::Native);
+            if let Some(f) = ix.file(r.target) {
+                mp.raise(ix.file_node(f), level::POSSIBLE, Why::Native);
+            }
         }
         for r in &config_refs {
             mp.raise(r.owner, level::REFERENCED, Why::ConfigRef);
@@ -935,7 +966,7 @@ pub(crate) fn run(
     drop(g);
     stats.expansions = lv.expansions + mexp;
     stats.live = lv.live_count();
-    let mut dc = DeadCode { level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats, config_refs };
+    let mut dc = DeadCode { level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats, config_refs, native };
     timing::time("deadcode.findings", || {
         findings(ix, &info, &referenced, cov, &mut dc, emit, out);
         if emit.import {
@@ -1111,6 +1142,7 @@ fn origin_reason(o: Why) -> (u32, u32) {
         Why::Decorated => (r::UNKNOWN_DECORATOR, USE_DECORATED),
         Why::ExternalBase => (r::EXTERNAL_BASE, USE_EXTERNAL_BASE),
         Why::Dynamic => (r::MODULE_DYNAMIC_ACCESS, USE_DYNAMIC),
+        Why::Native => (r::NATIVE_CALLBACK, USE_NATIVE),
         Why::DynamicBase => (r::DYNAMIC_BASE, USE_DYNAMIC),
         Why::DynamicPrefix => (r::GETATTR_PREFIX, USE_DYNAMIC_PREFIX),
         Why::DynamicSuffix => (r::GETATTR_SUFFIX, USE_DYNAMIC_PREFIX),
@@ -1148,8 +1180,8 @@ fn def_phrase(dc: &DeadCode, v: NodeId, referenced: bool) -> (u32, u32) {
     let origin = dc.origin(v);
     let (bit, phrase) = origin_reason(origin);
     let inherited = dc.origin_node(v) != v;
-    if origin == Why::Value {
-        return (if inherited { USE_INHERITED } else { USE_VALUE }, bit);
+    if matches!(origin, Why::Value | Why::Native) {
+        return (if inherited { USE_INHERITED } else { phrase }, bit);
     }
     let phrase = match (referenced, inherited) {
         (true, true) => USE_MAYBE_UNUSED,
@@ -1185,6 +1217,7 @@ fn module_phrase(dc: &DeadCode, m: NodeId) -> (u32, u32) {
         Why::ScriptLike => (r::SCRIPT_LIKE, IMP_SCRIPT_LIKE),
         Why::ConfigName => (r::CONFIG_REFERENCE, IMP_CONFIG_NAME),
         Why::Dynamic => (r::MODULE_DYNAMIC_ACCESS, IMP_MAYBE_UNUSED),
+        Why::Native => (r::NATIVE_CALLBACK, IMP_NATIVE),
         Why::StringRef => (r::STRING_REFERENCE, IMP_MAYBE_UNUSED),
         Why::ConfigRef => (r::CONFIG_REFERENCE, IMP_MAYBE_UNUSED),
         Why::TestEvidence => (r::USED_ONLY_IN_TESTS, IMP_TESTS),

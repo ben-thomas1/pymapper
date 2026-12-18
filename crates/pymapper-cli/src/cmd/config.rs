@@ -109,6 +109,9 @@ pub struct AnalysisArgs {
     /// Enable framework conventions (flask, fastapi, django, click, pytest, pydantic).
     #[arg(long, value_delimiter = ',', value_name = "PRESET", hide_short_help = true, help_heading = "Analysis")]
     preset: Vec<Preset>,
+    /// Inspect one native extension, C/C++ source, Cython file or stub for Python callbacks. Repeatable.
+    #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = "Analysis")]
+    native_file: Vec<PathBuf>,
     /// Use coverage.py JSON as dead-code evidence.
     #[arg(long, value_name = "FILE", overrides_with = "no_coverage", hide_short_help = true, help_heading = "Analysis")]
     coverage: Option<PathBuf>,
@@ -172,6 +175,7 @@ impl AnalysisArgs {
             min_confidence: self.min_confidence,
             mode: self.mode,
             production_only: self.production_only,
+            native_files: self.native_file,
             coverage: self.coverage,
             no_coverage: self.no_coverage,
             ..self.project.overrides(paths)
@@ -252,6 +256,9 @@ pub(super) fn explain_args(cwd: &Path, o: &Overrides) -> Option<String> {
     }
     if let Some(venv) = &o.venv {
         add("--venv", venv.to_str()?);
+    }
+    for path in &o.native_files {
+        add("--native-file", path.to_str()?);
     }
     if let Some(path) = &o.coverage {
         add("--coverage", path.to_str()?);

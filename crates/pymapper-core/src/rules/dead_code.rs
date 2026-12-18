@@ -75,6 +75,7 @@ const USE: &[&str] = &[
     "is referenced as a value in reachable code",
     "inherits evidence of use from another symbol",
     "may be unused in production (resolved test caller excluded)",
+    "may be reachable through a native callback",
 ];
 /// Wordings of PM404, indexed by the `IMP_*` phrase constants.
 const IMPORTED: &[&str] = &[
@@ -87,6 +88,7 @@ const IMPORTED: &[&str] = &[
     "is not imported (name appears in a config file)",
     "is not imported (name appears only in tests)",
     "may be unused in production (test importer excluded)",
+    "may be imported by native code",
 ];
 
 /// Phrase argument: nothing refers to the definition (no call, decorator, import or subclass;
@@ -114,6 +116,7 @@ pub const USE_TESTS: u32 = 16;
 pub const USE_VALUE: u32 = 17;
 pub const USE_INHERITED: u32 = 18;
 pub const USE_TEST_CALLER: u32 = 19;
+pub const USE_NATIVE: u32 = 20;
 
 /// PM404 phrases (see [`IMPORTED`]).
 pub const IMP_NEVER: u32 = 0;
@@ -125,6 +128,7 @@ pub const IMP_SCRIPT_LIKE: u32 = 5;
 pub const IMP_CONFIG_NAME: u32 = 6;
 pub const IMP_TESTS: u32 = 7;
 pub const IMP_TEST_IMPORTER: u32 = 8;
+pub const IMP_NATIVE: u32 = 9;
 
 /// Confidence reasons of PM401-PM405 findings ([`super::Finding::reasons`] bits).
 pub mod reason {
@@ -190,6 +194,8 @@ pub mod reason {
     pub const TEST_CALLER: u32 = 1 << 29;
     /// Production-only review set aside an import from a test.
     pub const TEST_IMPORTER: u32 = 1 << 30;
+    /// A known Python/native boundary or a matching native module and attribute.
+    pub const NATIVE_CALLBACK: u32 = 1 << 31;
 
     /// What a confidence reason means (the names `check` prints).
     pub fn description(name: &str) -> &'static str {
@@ -224,6 +230,7 @@ pub mod reason {
             "value-reference" => "reachable code also reads the name as a value (for example a callback)",
             "dynamic-exports" => "the module computes __all__ and may export this import",
             "test-caller" => "a test calls it through a certain or likely edge excluded from production review",
+            "native-callback" => "native code may reach the module or symbol without a Python call site",
             "test-importer" => "a test imports this module, excluded from production review",
             _ => "",
         }
@@ -262,6 +269,7 @@ pub mod reason {
         "getattr-suffix",
         "test-caller",
         "test-importer",
+        "native-callback",
     ];
 }
 
