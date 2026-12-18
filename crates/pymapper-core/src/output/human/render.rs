@@ -81,6 +81,8 @@ impl<'r, 'a> Writer<'r, 'a> {
                     self.pair_line(it);
                     self.end(it, out);
                 }
+            } else if section == Section::Dependencies {
+                self.dependencies(group, out);
             } else {
                 let cols = self.cols(group, matches!(section, Section::Complexity | Section::Coupling | Section::DeadCode));
                 let mut file = None;
@@ -95,6 +97,37 @@ impl<'r, 'a> Writer<'r, 'a> {
                 }
             }
             i = j;
+        }
+    }
+
+    /// A missing dependency is one decision per manifest. Keep every site and ID visible.
+    fn dependencies(&mut self, group: &[Item], out: &mut Out<'_>) {
+        let mut sites: Vec<_> = group.iter().map(|it| (self.r.dependency_key(self.first(it)), it)).collect();
+        sites.sort_unstable_by_key(|&(key, it)| (key, it.pos));
+        for rows in sites.chunk_by(|a, b| a.0.is_some() && a.0 == b.0) {
+            let f = self.first(rows[0].1);
+            self.line.clear();
+            self.line.extend_from_slice(b"  ");
+            self.plain(f);
+            self.suffix(f);
+            if let Some(crate::rules::Arg::File(owner)) = self.r.findings().extra(f).first()
+                && *owner != FileId::NONE && *owner != f.loc.file
+            {
+                self.line.extend_from_slice(b"  ");
+                self.r.ctx().write_path(*owner, &mut self.line);
+            }
+            self.flush_line(out);
+            for &(_, site) in rows {
+                let g = self.first(site);
+                self.line.clear();
+                self.line.extend_from_slice(b"    ");
+                self.line.extend_from_slice(self.r.path(g));
+                self.line.push(b':');
+                push_u32(&mut self.line, g.loc.line);
+                self.line.push(b':');
+                push_u32(&mut self.line, g.loc.col);
+                self.end(site, out);
+            }
         }
     }
 

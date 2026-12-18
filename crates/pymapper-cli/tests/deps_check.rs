@@ -158,6 +158,29 @@ fn project(name: &str) -> Project {
 }
 
 #[test]
+fn dependency_finding_ids_round_trip_to_explanations() {
+    let p = project("explain");
+    p.file("pymapper.toml", "output-format = \"json\"\n");
+    let report = p.run(&["--select", "dependencies", "--format", "json"]);
+    for code in ["PM601", "PM602", "PM603", "PM604"] {
+        let prefix = format!("\"id\":\"{code}-");
+        let row = report.stdout.lines().find(|s| s.contains(&prefix)).expect("finding");
+        let id = row.split_once("\"id\":\"").unwrap().1.split('"').next().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_pymapper")).current_dir(&p.dir)
+            .env_remove("VIRTUAL_ENV").args(["explain", id, "-n"]).output().unwrap();
+        assert!(result.status.success(), "{id}: {}", String::from_utf8_lossy(&result.stderr));
+        let out = String::from_utf8(result.stdout).unwrap();
+        assert!(out.contains(id) && out.contains("pyproject.toml") && out.contains("installed metadata"), "{out}");
+        if code == "PM604" {
+            assert!(out.contains("requests -> urllib3"), "{out}");
+        }
+        if code == "PM602" {
+            assert!(out.contains("end of pyproject.toml:"), "{out}");
+        }
+    }
+}
+
+#[test]
 fn reports_undeclared_unused_and_private() {
     let p = project("basic");
     let r = p.run(&[]);
@@ -334,6 +357,25 @@ fn units_without_declarations_and_dynamic_dependencies() {
     let r = p.run(&["--select", "PM601,PM602"]);
     r.expect_code(0);
     assert!(r.stderr.contains("`dependencies` is dynamic"), "{}", r.stderr);
+}
+
+#[test]
+fn repeated_dependency_reports_group_by_manifest() {
+    let p = Project::new("units");
+    p.file("pyproject.toml", "[project]\nname='shop'\ndependencies=[]\n")
+        .file("app.py", "import yaml\n")
+        .file("extra.py", "from yaml import dump\n")
+        .file("job/pyproject.toml", "[project]\nname='job'\ndependencies=[]\n")
+        .file("job/main.py", "import yaml\n");
+    for format in ["human", "llm"] {
+        let r = p.run(&["--format", format, "--select", "PM601"]);
+        r.expect_code(1);
+        assert_eq!(r.stdout.matches("is provided by PyYAML").count(), 2, "{}", r.stdout);
+        for loc in ["app.py:1", "extra.py:1", "job/main.py:1"] {
+            assert!(r.stdout.contains(loc), "{}", r.stdout);
+        }
+    }
+    assert_eq!(p.run(&["--select", "PM601"]).findings().len(), 3);
 }
 
 #[test]

@@ -15,12 +15,12 @@
 //! ```
 //!
 //! Ids include the whole report before display filters, just as in `check`.
-//! Source lines are re-read from disk. Exit codes: 0 explained, 2 usage error, unknown or ambiguous
-//! target. Dependency findings (PM6xx) come from `check --select dependencies` and are not covered.
+//! Source lines are re-read from disk. Exit codes: 0 explained, 2 usage error, unknown or ambiguous target.
 
 mod arch;
 mod complexity;
 mod dead;
+mod deps;
 mod doc;
 mod fix;
 
@@ -33,14 +33,14 @@ use pymapper_core::analysis::deadcode::DeadCode;
 use pymapper_core::analysis::dupes::DupesParams;
 use pymapper_core::config::{Config, OutputFormat};
 use pymapper_core::index::{Index, NodeId, NodeKind};
-use pymapper_core::output::{self, FindError, FindingIds, IndexContext, Report};
+use pymapper_core::output::{self, FindError, FindingIds, Report};
 use pymapper_core::query::{LookupOptions, Query, Resolved};
 use pymapper_core::resolve::{Confidence, Imports, resolve_calls};
 use pymapper_core::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE};
 use pymapper_core::rules::{Arg, Category, Finding, Findings, SymbolId, reason_names};
 
 use self::doc::{Doc, Sources};
-use super::check::{Input, Keep, Setup};
+use super::check::{Hygiene, Input, Keep, Setup};
 use super::config::{AnalysisArgs, load_overrides};
 use super::query::{Mode, Writer, finish};
 use crate::pipeline;
@@ -52,7 +52,8 @@ pub struct Args {
     target: String,
     /// Project to analyse (default: the working directory); config and project-root discovery
     /// start here.
-    path: Option<PathBuf>,
+    #[arg(value_name = "PATH")]
+    paths: Vec<PathBuf>,
     #[command(flatten)]
     config: AnalysisArgs,
     /// Compact output for coding agents.
@@ -72,7 +73,8 @@ pub(crate) struct Cx<'a> {
     pub configs: &'a pymapper_core::walk::PathList,
     pub root: &'a Path,
     pub findings: &'a Findings,
-    pub ctx: &'a IndexContext<'a>,
+    pub ctx: &'a dyn output::Context,
+    pub hygiene: Option<&'a Hygiene>,
     /// Every finding (gated or not) in output order, and its id.
     pub items: Vec<&'a Finding>,
     pub ids: FindingIds,
@@ -103,10 +105,8 @@ impl Cx<'_> {
 
     /// `path:line:col` of a finding, relative to the working directory.
     pub fn at(&self, doc: &Doc, f: &Finding) -> String {
-        if f.loc.file.0 >= self.ix.file_count() {
-            return String::from("(no file)");
-        }
-        let path = doc.rel(self.ix.file_path(f.loc.file.0));
+        let Some(path) = self.ctx.source_path(f.loc.file) else { return String::from("(no file)") };
+        let path = doc.rel(path);
         match (f.loc.line, f.loc.col) {
             (0, _) => path,
             (l, 0) => format!("{path}:{l}"),
@@ -141,14 +141,13 @@ pub(crate) fn shell_word(s: &str) -> String {
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
-    let mut overrides = args.config.overrides(args.path.into_iter().collect());
+    let mut overrides = args.config.overrides(args.paths);
+    let target = args.target.trim();
+    let rule = target.split_once('-').and_then(|(code, _)| pymapper_core::rules::lookup_code(&code.to_ascii_uppercase()));
     overrides.output_format = if args.llm { Some(OutputFormat::Llm) } else { args.output_format };
     // An explicit lookup should work even for a finding from a preview or opt-in pass.
     if overrides.select.is_none() && overrides.extend_select.is_empty() {
-        if let Some((code, _)) = args.target.split_once('-')
-            && let Some(rule) = pymapper_core::rules::lookup_code(&code.to_ascii_uppercase())
-            && rule.code < 600
-        {
+        if let Some(rule) = rule {
             overrides.extend_select.push(rule.rule().to_string().parse()?);
         } else if overrides.preview.is_none() {
             overrides.preview = Some(true);
@@ -158,6 +157,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let llm = match loaded.config.output_format {
         OutputFormat::Human | OutputFormat::Concise => false,
         OutputFormat::Llm => true,
+        _ if args.output_format.is_none() => false,
         other => anyhow::bail!("`pymapper explain` writes the human and llm formats, not `{}`", other.as_str()),
     };
     let mut setup = Setup::new(loaded, &cwd, false, None, false)?;
@@ -168,7 +168,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let fps = project.fingerprints.take();
     let calls = resolve_calls(&project.index, &project.imports);
     let input = Input {
-        roots: None,
+        roots: rule.is_some_and(|r| r.code >= 600).then_some(&project.roots),
         ix: &project.index,
         imp: &project.imports,
         calls: Some(&calls),
@@ -180,8 +180,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let config = setup.config();
     let root = setup.root();
     let ix = &project.index;
-    let ctx = IndexContext::new(ix, root, &config.contracts).relative_to(&cwd);
-    let all = Report::new(&analysed.findings, &ctx);
+    let ctx = setup.context(ix, analysed.hygiene.as_ref(), true);
+    let all = Report::new(&analysed.findings, &*ctx);
     let min = config.min_confidence;
     let items = all.iter().collect();
     let ids = all.ids();
@@ -194,21 +194,18 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         configs: &project.configs,
         root,
         findings: &analysed.findings,
-        ctx: &ctx,
+        ctx: &*ctx,
+        hygiene: analysed.hygiene.as_ref(),
         items,
         ids,
         min_confidence: min,
         dead: analysed.dead_code.as_ref(),
         modes: &analysed.modes,
     };
-    let target = args.target.trim();
     let selected = match cx.ids.find(target) {
         Ok(pos) => Selection::Finding(pos),
         Err(e @ (FindError::NotFound | FindError::Ambiguous)) => {
             let hint = match e {
-                FindError::NotFound if target.to_ascii_uppercase().starts_with("PM6") => {
-                    " (dependency findings come from `pymapper check --select dependencies`; explain does not cover them yet)"
-                }
                 FindError::NotFound => {
                     " (the code changed since, or other options hide it: run `pymapper check` with the same options for current ids)"
                 }
@@ -280,6 +277,7 @@ enum Family {
     Duplication,
     DeadCode,
     UnusedImport,
+    Dependency,
     Other,
 }
 
@@ -291,6 +289,7 @@ fn family(f: &Finding) -> Family {
         _ if f.rule == DUPLICATE_CODE => Family::Duplication,
         401..=404 => Family::DeadCode,
         405 => Family::UnusedImport,
+        601..=604 => Family::Dependency,
         _ => Family::Other,
     }
 }
@@ -463,6 +462,7 @@ fn render(cx: &Cx<'_>, doc: &mut Doc, group: &[usize]) {
         Family::Duplication => arch::duplication(cx, doc, &mut sources, f),
         Family::DeadCode => dead::explain(cx, doc, &mut sources, pos),
         Family::UnusedImport => dead::unused_import(cx, doc, &mut sources, f),
+        Family::Dependency => deps::explain(cx, doc, &mut sources, f),
         Family::Other => generic(cx, doc, &mut sources, f),
     }
     if let Some(hint) = fix::hint(cx, f) {
@@ -479,11 +479,12 @@ fn generic(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) {
         doc.section("Measure");
         doc.line(&format!("value {v}, threshold {t}"));
     }
-    if f.loc.file.0 < cx.ix.file_count() && f.loc.line > 0 {
-        let path = cx.ix.file_path(f.loc.file.0);
+    if let Some(path) = cx.ctx.source_path(f.loc.file) && f.loc.line > 0 {
         doc.section(&format!("Source {}:{}", doc.rel(path), f.loc.line));
         if let Some(src) = sources.get(path) {
             doc.quote(src, f.loc.line, f.loc.line + 4, &[f.loc.line]);
+        } else {
+            doc.line("(source not available)");
         }
     }
 }
@@ -492,8 +493,8 @@ fn generic(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) {
 fn suppression(cx: &Cx<'_>, doc: &mut Doc, f: &Finding) {
     doc.section("Suppress");
     let code = f.rule.code();
-    if f.loc.file.0 < cx.ix.file_count() && f.loc.line > 0 {
-        doc.line(&format!("add `# pymapper: ignore[PM{code:03}]` at the end of {}:{}", doc.rel(cx.ix.file_path(f.loc.file.0)), f.loc.line));
+    if let Some(path) = cx.ctx.source_path(f.loc.file) && f.loc.line > 0 {
+        doc.line(&format!("add `# pymapper: ignore[PM{code:03}]` at the end of {}:{}", doc.rel(path), f.loc.line));
     } else {
         doc.line(&format!("`--ignore PM{code:03}` or `rules.ignore` in the config"));
     }

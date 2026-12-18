@@ -9,7 +9,7 @@ or `pymapper help analyze callers` for help with a nested command. The
 | `pymapper check [PATH]...` | Diagnostics from selected rules |
 | `pymapper rule PM401`, `pymapper rule unused-function` | What a rule checks and its limitations |
 | `pymapper rule --all` | All rules with their names, groups and stability |
-| `pymapper explain TARGET [PATH]` | Evidence for a specific finding or symbol |
+| `pymapper explain TARGET [PATH]...` | Evidence for a specific finding or symbol |
 | `pymapper analyze [PATH]...` | Project summary |
 | `pymapper analyze COMMAND` | [Queries](#query-subcommands) about calls, imports or dependencies |
 | `pymapper config [OPTION]` | Available settings, or help for a key such as `thresholds.max-mccabe` |
@@ -244,8 +244,10 @@ that supply new evidence such as a YAML callback registry.
 PM401-e3b2` reanalyses the project, finds the corresponding ID and shows
 source, evidence and related code. A symbol such as `app:main` is also valid.
 Use `--llm` to request agent output. Supply the same project, configuration,
-coverage and mode used for the report. For PM6xx currently use `rule` and
-`check --select dependencies` to inspect the evidence.
+coverage and mode used for the report. PM6 explanations include the distribution,
+mapping evidence, owning manifest and relevant import sites. PM604 also shows
+the dependency chain. An inherited machine format falls back to human output
+for `explain`. An explicit unsupported `--output-format` remains an error.
 
 ## Query subcommands
 

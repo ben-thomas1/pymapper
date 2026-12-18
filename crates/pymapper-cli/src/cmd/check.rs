@@ -47,7 +47,7 @@ use pymapper_core::rules::{self, BadCodeKind, FileId, FilterStats, Findings, Pas
 use pymapper_core::timing;
 use pymapper_core::walk::{Gitignore, Match};
 
-use self::hygiene::Hygiene;
+pub(crate) use self::hygiene::Hygiene;
 use self::plan::{CodeList, Footnote, RulePlan, check_selectors};
 use super::config::ConfigArgs;
 use crate::pipeline::{self, warn};
@@ -187,7 +187,7 @@ pub(crate) struct Input<'a> {
     /// Call resolution done by the caller (`None`: resolved here when a rule needs it).
     pub calls: Option<&'a ResolvedCalls>,
     pub units: &'a ProjectUnits,
-    /// Distribution metadata for dependency checks. `explain` currently covers PM1xx-PM5xx.
+    /// Distribution metadata for dependency checks and PM6 explanations.
     pub roots: Option<&'a Roots>,
     pub config_evidence: Option<&'a ConfigEvidence>,
 }
@@ -229,7 +229,7 @@ pub(crate) struct Analysed {
     pub dead_code: Option<DeadCode>,
     pub coverage: Option<CoverageStats>,
     pub modes: Vec<String>,
-    hygiene: Option<Hygiene>,
+    pub hygiene: Option<Hygiene>,
 }
 
 /// Load counters for `--stats` that the [`Input`] does not carry.
@@ -371,10 +371,21 @@ impl Setup {
         })
     }
 
+    /// Use the same project and manifest names when rendering checks and explaining their IDs.
+    pub fn context<'a>(&'a self, ix: &'a Index, hygiene: Option<&'a Hygiene>, text: bool) -> Box<dyn output::Context + 'a> {
+        let base = IndexContext::new(ix, self.root(), &self.config().contracts);
+        if let Some(h) = hygiene {
+            let mixed = HygieneContext::new(base, &h.names, &h.decls, self.root());
+            Box::new(if text { mixed.relative_to(&self.cwd) } else { mixed })
+        } else {
+            Box::new(if text { base.relative_to(&self.cwd) } else { base })
+        }
+    }
+
     /// Analyses `input`, filters and reports the findings (or saves them to the baseline
     /// `save`), and returns the outcome.
     fn check(&self, input: &Input<'_>, fps: Option<Fingerprints>, save: Option<&Path>, args: &OutputArgs) -> anyhow::Result<Done> {
-        let (config, root) = (self.config(), self.root());
+        let config = self.config();
         let scope = &self.scope[..];
         let ix = input.ix;
         if args.statistics && matches!(config.output_format, OutputFormat::Github | OutputFormat::Sarif) {
@@ -388,21 +399,8 @@ impl Setup {
         // project root.
         let text = !matches!(config.output_format, OutputFormat::Json | OutputFormat::Sarif);
         let llm = config.output_format == OutputFormat::Llm;
-        let mut base = IndexContext::new(ix, root, &config.contracts);
-        let mut mixed;
-        let ctx: &dyn output::Context = if let Some(h) = &hygiene {
-            mixed = HygieneContext::new(base, &h.names, &h.decls, root);
-            if text {
-                mixed = mixed.relative_to(&self.cwd);
-            }
-            &mixed
-        } else {
-            if text {
-                base = base.relative_to(&self.cwd);
-            }
-            &base
-        };
-        let mut report = timing::time("report", || Report::new(&findings, ctx));
+        let ctx = self.context(ix, hygiene.as_ref(), text);
+        let mut report = timing::time("report", || Report::new(&findings, &*ctx));
         if ids && (in_scope.is_some() || filter.below_confidence > 0) {
             report.retain(|f| f.confidence >= config.min_confidence
                 && in_scope.as_ref().is_none_or(|sc| sc.get(f.loc.file.0 as usize).copied().unwrap_or(false)));

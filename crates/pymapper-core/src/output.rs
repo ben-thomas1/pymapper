@@ -335,6 +335,20 @@ impl<'a> Report<'a> {
         self.order.iter().map(move |&i| &items[i as usize])
     }
 
+    /// Only reports of the same distribution in the same project share a remediation.
+    fn dependency_key(&self, f: &Finding) -> Option<(u32, u32, u32)> {
+        use crate::rules::codes::{TRANSITIVE_DEPENDENCY, UNDECLARED_DEPENDENCY};
+        if !matches!(f.rule, UNDECLARED_DEPENDENCY | TRANSITIVE_DEPENDENCY) {
+            return None;
+        }
+        let Arg::Name(dist) = *self.findings.args(f).get(1)? else { return None };
+        let unit = match self.findings.extra(f).first() {
+            Some(Arg::File(file)) => *file,
+            _ => FileId::NONE,
+        };
+        Some((unit.0, dist, (u32::from(f.rule.code()) << 8) | u32::from(f.confidence)))
+    }
+
     /// The display path of a finding's file, as shown in the output (empty without a file).
     pub fn path(&self, f: &Finding) -> &[u8] {
         self.paths.path(f.loc.file)

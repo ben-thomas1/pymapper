@@ -134,6 +134,14 @@ impl<'r, 'a> Writer<'r, 'a> {
         }
         self.r.message_plain(f, &mut self.msg, &mut self.scratch);
         out.str(&self.msg);
+        if self.r.dependency_key(f).is_some()
+            && let Some(Arg::File(owner)) = self.r.findings().extra(f).first()
+            && *owner != FileId::NONE
+        {
+            out.str(" (");
+            self.r.ctx().write_path(*owner, out.buf());
+            out.byte(b')');
+        }
         if kind == Kind::Sites {
             out.str("; also imported at ");
             for (i, &pos) in members[1..].iter().enumerate() {

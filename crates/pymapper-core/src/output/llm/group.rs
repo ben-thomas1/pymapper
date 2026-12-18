@@ -16,7 +16,7 @@ use std::cmp::Reverse;
 
 use super::super::Report;
 use crate::intern::{FxHashMap, FxHashSet};
-use crate::rules::codes::{DUPLICATE_CODE, TRANSITIVE_DEPENDENCY, UNDECLARED_DEPENDENCY, UNUSED_IMPORT, UNUSED_MODULE};
+use crate::rules::codes::{DUPLICATE_CODE, UNUSED_IMPORT, UNUSED_MODULE};
 use crate::rules::{Arg, Finding, Severity, SymbolId, ThresholdKey};
 
 /// Sections, in output order (ISSUES O1 rule 1).
@@ -137,13 +137,10 @@ pub(super) fn build(r: &Report<'_>, fs: &[&Finding]) -> Groups {
                 [u32::from(sec), K_DEAD, file, (phrase << 8) | u32::from(f.confidence), f.reasons]
             }
             IMPORTS => [u32::from(sec), K_IMPORTS, file, u32::from(f.confidence), f.reasons],
-            DEPS if f.rule == UNDECLARED_DEPENDENCY || f.rule == TRANSITIVE_DEPENDENCY => {
-                let dist = match r.findings().args(f).get(1) {
-                    Some(&Arg::Name(d)) => d,
-                    _ => p,
-                };
-                [u32::from(sec), K_SITES, u32::from(f.rule.code()), dist, u32::from(f.confidence)]
-            }
+            DEPS => match r.dependency_key(f) {
+                Some((unit, dist, kind)) => [u32::from(sec), K_SITES, unit, dist, kind],
+                None => [u32::from(sec), K_UNIQUE, p, 0, 0],
+            },
             _ => [u32::from(sec), K_UNIQUE, p, 0, 0],
         };
         let order = if key[1] == K_CHAIN && roots[pos] == p { 0 } else { p + 1 };

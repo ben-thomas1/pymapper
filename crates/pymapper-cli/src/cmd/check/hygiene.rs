@@ -12,7 +12,7 @@ use pymapper_core::timing;
 
 use super::{Input, Setup, display_rel, warn};
 
-pub(super) struct Hygiene {
+pub(crate) struct Hygiene {
     pub decls: Declarations,
     pub names: Interner,
     pub stats: HygieneStats,
