@@ -20,6 +20,9 @@ const B_MAIN: u8 = 1 << 2;
 const B_TRY_IE: u8 = 1 << 3;
 const B_EXPECT_EXCEPTION: u8 = 1 << 4;
 
+/// Retain one extra row to distinguish an oversized method list.
+const MAX_OWN_METHODS: usize = 128;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Handler {
     Other,
@@ -527,7 +530,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     /// and every occurrence is owned by one of them in a single caller.
     fn own_methods(&mut self, start: usize) {
         let sc = &mut self.sc;
-        if sc.shadowed_receiver || !(2..=128).contains(&sc.methods.len()) || self.st.bases.len() != self.base.bases {
+        if sc.shadowed_receiver || !(2..=MAX_OWN_METHODS).contains(&sc.methods.len()) || self.st.bases.len() != self.base.bases {
             return;
         }
         let defs = &self.st.defs;
@@ -821,7 +824,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         }
         let nparams = (self.st.params.len() - self.base.params - pstart).min(u16::MAX as u32);
         let name = self.sym(def.name);
-        if FULL && kind == DefKind::Function && flags & (METHOD | DUNDER | OVERLOAD | TYPE_CHECKING) == METHOD {
+        if FULL && self.sc.methods.len() <= MAX_OWN_METHODS && kind == DefKind::Function
+            && flags & (METHOD | DUNDER | OVERLOAD | TYPE_CHECKING) == METHOD
+        {
             self.sc.methods.push((identifier_hash(self.text(def.name)), scope));
         }
         if FULL && flags & NESTED != 0 {

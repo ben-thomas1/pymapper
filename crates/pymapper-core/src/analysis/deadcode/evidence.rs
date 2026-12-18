@@ -285,7 +285,7 @@ fn intersect(
 
 /// A local self/cls spelling can still reach another class if the caller
 /// escapes, e.g. A.route(B()). Only inspect direct consumers of rare hints.
-fn other_receiver(ix: &Index, calls: &ResolvedCalls, modules: &crate::graph::ModuleGraph, f: FileId, d: NodeId) -> bool {
+fn other_receiver(ix: &Index, calls: &ResolvedCalls, modules: &crate::graph::ModuleGraph, sources: &[u8], f: FileId, d: NodeId) -> bool {
     use crate::extract::facts::DECL_OWN_METHOD;
     let decl = &ix.facts().decls;
     let mut hints = ix.file_facts(f).decls.range().rev().take_while(|&r| decl.kind[r] == DECL_OWN_METHOD);
@@ -295,19 +295,21 @@ fn other_receiver(ix: &Index, calls: &ResolvedCalls, modules: &crate::graph::Mod
         return false;
     }
     let Some(m) = modules.local(ix.file_node(f)) else { return false };
-    let consumers = modules.graph().pred(m);
-    if consumers.len() > 8 {
-        return false;
-    }
+    let eligible = |src| ix.file(modules.node(src)).is_some_and(|file| sources[file as usize] >= source::CODE);
+    let consumers = modules.graph().pred(m).iter().copied().filter(|&src| src != m && eligible(src));
     let name = ix.name_sym(caller);
     let classmethod = ix.def_row(caller).is_some_and(|r| ix.facts().defs.flags[r] & def_flags::CLASSMETHOD != 0);
-    for &src in std::iter::once(&m).chain(consumers) {
+    for (count, src) in std::iter::once(m).chain(consumers).enumerate() {
         // Keep conservative evidence through facades, mixins and reflection.
-        if src != m && !modules.graph().pred(src).is_empty() {
+        if count > 8 || (src != m && modules.graph().pred(src).iter().copied().any(eligible)) {
             return false;
         }
         let Some(file) = ix.file(modules.node(src)) else { return false };
         let view = ix.file_view(file);
+        // One importer can refer to many modules with ambiguous methods.
+        if view.ff.decls.len.saturating_add(view.ff.calls.len) > 4096 {
+            return false;
+        }
         if view.ff.bases.len != 0 || view.has_evidence(b"__func__") || view.has_evidence(b"__class__") || view.has_evidence(b"__dict__") {
             return false;
         }
@@ -382,7 +384,7 @@ pub(super) fn scan(
         let Some(fd) = ix.file(d) else { continue };
         if sources[fd as usize] >= source::CODE && has(fd, name_hash(d)) && !explained.contains(i as u32, fd) {
             let flags = ix.def_row(d).map_or(0, |row| ix.facts().defs.flags[row]);
-            if flags & def_flags::METHOD != 0 && other_receiver(ix, calls, modules, fd, d) {
+            if flags & def_flags::METHOD != 0 && other_receiver(ix, calls, modules, sources, fd, d) {
                 continue;
             }
             if flags & def_flags::NESTED != 0 {

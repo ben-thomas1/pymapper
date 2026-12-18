@@ -836,6 +836,22 @@ fn unbound_calls_and_mixins_can_change_the_receiver_across_files() {
 }
 
 #[test]
+fn production_only_disregards_direct_and_indirect_test_consumers() {
+    let tests: Vec<_> = (0..9).map(|i| format!("tests/test_{i}.py")).collect();
+    let mut files = vec![
+        ("handlers.py", "class A:\n    def route(self): self.done()\n    def done(self): pass\nclass B:\n    def done(self): pass\n"),
+        ("app.py", "from handlers import A, B\nA().route(); B()\n"),
+        ("tests/test_dispatch.py", "import app\nfrom handlers import A, B\nA.route(B())\n"),
+    ];
+    files.extend(tests.iter().map(|p| (p.as_str(), "import handlers\n")));
+    let f = fx(&files);
+    let method = f.node("handlers:B.done");
+    assert!(f.app().0.level(method) > 0);
+    let opts = DeadCodeOptions { mode: Mode::Application, production_only: true, ..DeadCodeOptions::default() };
+    assert_eq!(f.run_with(&opts).0.level(method), 0);
+}
+
+#[test]
 fn resolved_method_does_not_explain_another_class() {
     // Explanations are per def: `threading`-like code where `self._restore()` resolves to the
     // class's own method must not hide the attribute reference to another class's method.
