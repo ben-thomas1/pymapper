@@ -67,6 +67,8 @@ pub(super) struct Scratch {
     decs: Vec<u16>,
     blocks: Vec<Frame>,
     evidence: EvidenceFilter,
+    /// Two-token chains indexed by spelling, with their file-relative names offset.
+    pairs: Vec<Option<([Token; 2], u32)>>,
     /// Name hash, scope and source offset. A following call event removes the callee.
     reads: Vec<(u32, Scope, u32)>,
     attributes: Vec<(u32, Scope, Option<Token>, u8)>,
@@ -110,26 +112,26 @@ enum Binding {
 
 /// Slots of the evidence dedup filter (power of two).
 const EV_SLOTS: usize = 1024;
+const PAIR_SLOTS: usize = 256;
 
 /// Direct-mapped "recently seen" filter in front of the evidence column: most
 /// name occurrences repeat (`self`, locals), so this drops nearly all
 /// duplicates with one compare; the few that slip through are removed by the
 /// sort + dedup at the end of the file. Slots are tagged with a per-file
 /// generation, so nothing is cleared between files.
-#[derive(Debug)]
+#[derive(Default, Debug)]
 struct EvidenceFilter {
     slots: Box<[u64]>,
     generation: u32,
 }
 
-impl Default for EvidenceFilter {
-    fn default() -> Self {
-        EvidenceFilter { slots: vec![0; EV_SLOTS].into_boxed_slice(), generation: 0 }
-    }
-}
-
 impl EvidenceFilter {
     fn begin_file(&mut self) {
+        // Scratch moves into and out of the builder each file. Its temporary
+        // default must be allocation-free, including for import-only loads.
+        if self.slots.is_empty() {
+            self.slots = vec![0; EV_SLOTS].into_boxed_slice();
+        }
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             // Generation wrapped: stale tags could match again.
@@ -261,7 +263,11 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     sc.typed.clear();
     sc.decs.clear();
     sc.blocks.clear();
-    sc.evidence.begin_file();
+    if FULL {
+        sc.evidence.begin_file();
+        sc.pairs.clear();
+        sc.pairs.resize(PAIR_SLOTS, None);
+    }
     sc.reads.clear();
     sc.attributes.clear();
     sc.member_hashes.clear();
@@ -352,7 +358,6 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         t.text(self.src)
     }
 
-    /// Records a name chain in `names` (reusing the run of an identical recent chain).
     /// Records a name chain ([`ChainCol`] encoding). Chains longer than
     /// [`MAX_CHAIN`] keep their first `MAX_CHAIN` names.
     fn chain(&mut self, toks: &[Token]) -> ChainCol {
@@ -366,6 +371,22 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         }
         let col = if len == 1 {
             ChainCol { c: self.sym(*first), len: 1 }
+        } else if FULL && let &[a, b] = toks {
+            // Repeated calls such as self.check() share their two names. Compare
+            // source bytes before interning so span and normalised sinks agree.
+            let (lhs, rhs) = (self.text(a), self.text(b));
+            let key = ((lhs.len() << 4) ^ rhs.len() ^ usize::from(rhs.first().copied().unwrap_or(0))) & (PAIR_SLOTS - 1);
+            let start = match self.sc.pairs[key] {
+                Some(([prev, attr], start)) if self.text(prev) == lhs && self.text(attr) == rhs => start,
+                _ => {
+                    let start = len32(self.st.names.len()) - self.base.names;
+                    let pair = [self.sym(a), self.sym(b)];
+                    self.st.names.extend_from_slice(&pair);
+                    self.sc.pairs[key] = Some(([a, b], start));
+                    start
+                }
+            };
+            ChainCol { c: Sym::from_index(start), len: 2 }
         } else {
             let start = len32(self.st.names.len()) - self.base.names;
             for &t in toks {
@@ -1195,7 +1216,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                 }
             } else {
                 self.bind(h, Binding::Assigned(a.op.start + a.op.len));
-                if FULL && let Value::Name([v]) = a.value {
+                // An unpacked element has a separate binding from its container.
+                if FULL && !a.unpacked && let Value::Name([v]) = a.value {
                     self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
                 }
             }

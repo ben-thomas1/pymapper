@@ -501,6 +501,51 @@ fn long_call_chain_keeps_the_callee() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn repeated_pairs_preserve_spelling_sites_and_sink_parity() {
+    // All three ASCII pairs share a slot. The final two normalise to the same names.
+    let src = "obj.foo()\nobj.foo()\nold.foo()\nobj.far()\nK.foK()\nＫ.foＫ()\n".as_bytes();
+    let mut store = FactStore::new();
+    let mut spans = SpanStrs::new();
+    let ff = extract(src, &mut store, &mut spans);
+    assert_eq!(ff.names.len, 10);
+    assert_eq!(store.calls.line, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(store.calls.chain[0], store.calls.chain[1]);
+    let view = store.file(&ff);
+    for (i, line) in src.split(|&b| b == b'\n').take(6).enumerate() {
+        let chain = view.call_chain(i);
+        let [left, right] = chain else { panic!("bad chain {chain:?}") };
+        assert_eq!([spans.text(src, *left), b".", spans.text(src, *right), b"()"].concat(), line);
+    }
+    let expected = render(view, |s| spans.key(src, s));
+    assert_eq!(expected, "\
+file lines=6 evidence=6
+module 0:<module> L1-6 b0-64
+call 0:<module> L1:0 obj.foo() dotted
+call 0:<module> L2:0 obj.foo() dotted
+call 0:<module> L3:0 old.foo() dotted
+call 0:<module> L4:0 obj.far() dotted
+call 0:<module> L5:0 K.foK() dotted
+call 0:<module> L6:0 K.foK() dotted
+");
+    store.clear();
+    let mut pool = Interner::new();
+    pool.intern(b"unrelated");
+    let again = extract(src, &mut store, &mut pool);
+    assert_eq!(ff, again);
+    assert_eq!(render(store.file(&again), |s| pool.resolve(s)), expected);
+}
+
+#[test]
+fn unpacking_does_not_alias_the_container_as_a_callable() {
+    for target in ["callback, other", "callback, *rest", "*rest, callback", "callback,"] {
+        let src = format!("import unrelated\nfrom pkg import callbacks\n{target} = callbacks\ncallback()\n");
+        let declarations = lines(&src, "decl");
+        assert!(declarations.lines().all(|d| d.ends_with(" value callback")), "{target}: {declarations}");
+    }
+    check_lines("from pkg import callback\nalias = callback\nalias()\n", "decl", "decl 0:<module> value callback");
+}
+
+#[test]
 fn binding_kinds_and_values() {
     let src = "\
 x = Foo(1)

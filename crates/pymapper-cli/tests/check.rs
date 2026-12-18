@@ -634,6 +634,11 @@ fn stats_go_to_stderr() {
         assert!(r.stderr.contains(key), "missing {key}:\n{}", r.stderr);
     }
     assert!(!r.stderr.contains("cache_hits"), "{}", r.stderr);
+    let lean = p.check(&["--no-cache", "--stats", "--select", "PM1"]);
+    assert!(stat(&lean.stderr, "facts_bytes") > 0);
+    assert!(stat(&lean.stderr, "facts_bytes") < stat(&r.stderr, "facts_bytes"));
+    assert_eq!(stat(&lean.stderr, "metrics_bytes"), stat(&r.stderr, "metrics_bytes"));
+    assert!(stat(&lean.stderr, "metrics_bytes") > 0);
 }
 
 #[test]
@@ -646,6 +651,9 @@ fn cache_is_written_reused_and_optional() {
     assert!(cold.stderr.contains("cache_misses"), "{}", cold.stderr);
     let warm = p.check(&["--stats"]);
     assert_eq!(warm.stdout, cold.stdout);
+    for key in ["facts_bytes", "metrics_bytes"] {
+        assert_eq!(stat(&cold.stderr, key), stat(&warm.stderr, key));
+    }
     let hits = |s: &str| -> u64 {
         let line = s.lines().find(|l| l.trim_start().starts_with("cache_hits")).expect("cache_hits");
         line.split_whitespace().nth(1).expect("value").parse().expect("number")

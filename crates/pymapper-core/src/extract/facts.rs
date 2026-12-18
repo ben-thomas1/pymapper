@@ -64,7 +64,8 @@
 //!
 //! Chains are also deduplicated by token position: `from m.n import a, b` stores
 //! `m.n` once, and `x = Foo()` / `@app.route(...)` reuse the chain of the call
-//! event just before them.
+//! event just before them. Full extraction can also reuse a recent two-name
+//! chain with the same source spelling. Call positions stay on the call rows.
 //!
 //! Measured (rows plus 112 B headers): 12.9 B/LOC on the stdlib (437k LOC), 13.7 B/LOC
 //! on the venv (17M LOC: calls 3.7, bindings 2.7, defs 2.5, imports 1.4, names 1.2,

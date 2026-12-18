@@ -658,6 +658,8 @@ pub(crate) fn print_stats(t0: Instant, setup: &Setup, input: &Input<'_>, done: &
         ("files_checked", u64::from(done.files_checked)),
         ("loc", s.lines),
         ("bytes", s.bytes),
+        ("facts_bytes", ix.facts().row_bytes() as u64),
+        ("metrics_bytes", (ix.metrics().len() * pymapper_core::extract::MetricsTable::ROW_BYTES) as u64),
         ("nodes", u64::from(ix.node_count())),
         ("rules_run", u64::from(setup.plan.ran)),
         ("rules_skipped", setup.plan.skipped.len() as u64),

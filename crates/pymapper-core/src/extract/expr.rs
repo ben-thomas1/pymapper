@@ -36,6 +36,8 @@ pub(super) const S_TYPE: Stop = 128;
 /// Standalone literal.
 const S_LITERAL: Stop = 256;
 const S_EXPORT: Stop = 512;
+/// A potential assignment target needs the target records, never a value shape.
+const S_SKIP_SHAPE: Stop = 1024;
 
 /// Shape of a scanned expression (see [`Parser::expr`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -255,7 +257,7 @@ impl<V: Visitor> Parser<'_, V> {
             post: Post::Operand,
             chain_base: ChainBase::Plain,
             prev: K::Newline,
-            sh: Sh::Empty,
+            sh: if stop & S_SKIP_SHAPE == 0 { Sh::Empty } else { Sh::Other },
             seg: Seg::Fresh,
             impure: 0,
             fstrings: 0,
@@ -801,7 +803,7 @@ impl<V: Visitor> Parser<'_, V> {
         self.tgt.clear();
         self.tgt_recs.clear();
         let standalone = if matches!(first.kind, K::String | K::LPar) { S_LITERAL } else { 0 };
-        self.scan_group(S_ASSIGN | S_COLON | standalone);
+        self.scan_group(S_ASSIGN | S_COLON | S_SKIP_SHAPE | standalone);
         let export = if self.def_depth == 0 && first.text(self.src) == b"__all__" { S_EXPORT } else { 0 };
         let k = self.kind(0);
         if k == K::Colon {

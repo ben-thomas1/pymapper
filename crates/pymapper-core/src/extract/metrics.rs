@@ -831,7 +831,7 @@ impl MetricsVisitor<'_> {
 }
 
 impl Visitor for MetricsVisitor<'_> {
-    #[inline]
+    #[inline(always)]
     fn token(&mut self, tok: Token) {
         let k = tok.kind;
         {
