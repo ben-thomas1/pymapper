@@ -1,5 +1,5 @@
 //! Cross-module dead code analysis (design: Checks / CLI, Dead code (a)-(i); rules
-//! PM401-PM405).
+//! PM401-PM406).
 //!
 //! ```text
 //!   Index + Imports + ResolvedCalls + options (mode, entrypoints, presets, scripts, coverage)
@@ -208,6 +208,7 @@
 //! costs.
 
 pub mod coverage;
+pub mod constants;
 mod evidence;
 mod frameworks;
 mod imports;
@@ -236,7 +237,7 @@ use crate::intern::{FxHashMap, FxHashSet};
 use crate::reach::{FileModes, RootOptions, RootSet, is_library, root_kind, roots};
 use crate::roots::{FileStatus, Origin, ProjectUnits};
 use crate::resolve::{Imports, ResolvedCalls};
-use crate::rules::codes::{UNUSED_CLASS, UNUSED_FUNCTION, UNUSED_IMPORT, UNUSED_METHOD, UNUSED_MODULE};
+use crate::rules::codes::{UNUSED_CLASS, UNUSED_CONSTANT, UNUSED_FUNCTION, UNUSED_IMPORT, UNUSED_METHOD, UNUSED_MODULE};
 use crate::rules::{self, Arg, Findings, Location, Pass, RuleEngine, SymbolId};
 use crate::timing;
 use coverage::Coverage;
@@ -586,8 +587,8 @@ pub struct DeadCodeStats {
     pub probes: u64,
     /// Node expansions of the propagation (defs and modules).
     pub expansions: u64,
-    /// Findings per rule PM401..PM405 (before filtering).
-    pub findings: [u64; 5],
+    /// Findings per rule PM401..PM406 (before filtering).
+    pub findings: [u64; 6],
     /// Heap bytes of the def graph (call and override graphs, seeds) at its peak.
     pub graph_bytes: u64,
     /// Coverage: defs and modules seeded as executed, and nodes whose level the report
@@ -611,6 +612,7 @@ pub struct DeadCode {
     stats: DeadCodeStats,
     config_refs: Vec<evidence::ConfigRef>,
     native: Vec<native::Site>,
+    constants: constants::Table,
 }
 
 /// What a unit contains ([`DeadCode::unit_flags`]).
@@ -623,6 +625,11 @@ pub mod unit_flags {
 }
 
 impl DeadCode {
+    /// Review of a module constant, including protected and unsupported bindings.
+    pub fn constant(&self, file: FileId, name: crate::intern::Sym) -> Option<&constants::Constant> {
+        self.constants.get(&(file, name))
+    }
+
     /// Liveness level of node `v` (0..=100, see the module docs).
     #[inline]
     pub fn level(&self, v: NodeId) -> u8 {
@@ -757,6 +764,7 @@ pub fn analyse(
         method: engine.is_enabled(UNUSED_METHOD),
         module: engine.is_enabled(UNUSED_MODULE),
         import: engine.is_enabled(UNUSED_IMPORT),
+        constant: engine.is_enabled(UNUSED_CONSTANT),
     };
     run(ix, imp, calls, opts, emit, out)
 }
@@ -769,11 +777,12 @@ pub(crate) struct Emit {
     pub method: bool,
     pub module: bool,
     pub import: bool,
+    pub constant: bool,
 }
 
 impl Emit {
     #[cfg(test)]
-    pub(crate) const ALL: Emit = Emit { function: true, class: true, method: true, module: true, import: true };
+    pub(crate) const ALL: Emit = Emit { function: true, class: true, method: true, module: true, import: true, constant: true };
 }
 
 /// [`analyse`] with an explicit rule mask.
@@ -979,11 +988,17 @@ pub(crate) fn run(
     drop(g);
     stats.expansions = lv.expansions + mexp;
     stats.live = lv.live_count();
-    let mut dc = DeadCode { level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats, config_refs, native };
+    let mut dc = DeadCode {
+        level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats, config_refs, native,
+        constants: constants::Table::default(),
+    };
     timing::time("deadcode.findings", || {
         findings(ix, &info, &referenced, cov, &mut dc, emit, out);
         if emit.import {
             import_findings(ix, &icands, &ihits, &mut dc, emit.module, out);
+        }
+        if emit.constant {
+            constants::analyse(ix, imp, &info, opts, &mut dc, emit.module, out);
         }
     });
     dc

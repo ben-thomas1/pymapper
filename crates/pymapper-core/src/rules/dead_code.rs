@@ -18,6 +18,8 @@ pub mod codes {
     pub const UNUSED_MODULE: Rule = Rule(404);
     /// PM405 `unused-import`.
     pub const UNUSED_IMPORT: Rule = Rule(405);
+    /// PM406 `unused-constant`.
+    pub const UNUSED_CONSTANT: Rule = Rule(406);
 }
 
 /// Shared confidence documentation for the reachability-based rules (scoring table:
@@ -130,7 +132,7 @@ pub const IMP_TESTS: u32 = 7;
 pub const IMP_TEST_IMPORTER: u32 = 8;
 pub const IMP_NATIVE: u32 = 9;
 
-/// Confidence reasons of PM401-PM405 findings ([`super::Finding::reasons`] bits).
+/// Confidence reasons of PM401-PM406 findings ([`super::Finding::reasons`] bits).
 pub mod reason {
     /// Nothing refers to it at all.
     pub const NO_REFERENCES: u32 = 1 << 0;
@@ -275,6 +277,17 @@ pub mod reason {
 
 const SYMBOL_USE: &[ArgKind] = &[ArgKind::Symbol, ArgKind::Phrase(USE)];
 
+const CONSTANT_USE: &[&str] = &[
+    "has no detected use",
+    "may be part of a public library API",
+    "is omitted from __all__ but may be imported directly",
+    "may be accessed dynamically",
+    "may be used through a wildcard import",
+    "is named in configuration",
+    "is referenced only by tests",
+    "has no detected production use (test reference excluded)",
+];
+
 pub(super) const RULES: &[RuleDef] = &[
     RuleDef {
         code: codes::UNUSED_FUNCTION.0,
@@ -386,5 +399,30 @@ computed `__all__` is uncertain (`dynamic-exports`), 40 when another module star
 (string references such as `mock.patch(\"pkg.mod.name\")`), 30 for an application-mode \
 `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for \
 its side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import."),
+    },
+    RuleDef {
+        code: codes::UNUSED_CONSTANT.0,
+        name: "unused-constant",
+        summary: "Module constant with no detected use",
+        message: "constant `{0}` {1}",
+        args: &[ArgKind::Name, ArgKind::Phrase(CONSTANT_USE)],
+        explanation: "Select PM406 to check uppercase module names assigned one scalar literal. \
+Simple annotations with an initializer are supported. Rebindings, conditional assignments, \
+unpacking, calls, computed initializers and annotations without a value are skipped. \
+Explicit exports, lexical reads, direct imports and resolved module attributes count as uses. \
+External callers, dynamic lookups and configuration can still escape detection.\n\n\
+Fix: check external and dynamic consumers before changing the declaration.",
+        fix: "check external and dynamic uses of `{0}` before changing the declaration",
+        severity: Severity::Warning,
+        default_enabled: false,
+        cost: CostClass::Graph,
+        gate: Gate::None,
+        pass: Pass::DeadCode,
+        thresholds: &[],
+        confidence: ConfidenceModel::Scored(
+            "100 without a detected use in application mode. Public library names score 30, \
+or 70 when omitted from a static __all__. Possible dynamic access, wildcard imports, bare \
+configuration references and test-only references cap confidence at 50.",
+        ),
     },
 ];

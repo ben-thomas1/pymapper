@@ -29,7 +29,7 @@
 //!   the finding's facts (the same text as the `--llm` output, with qualified symbols).
 //! - `path` is relative to the project root (`null` for project-level findings); `line` and
 //!   `col` are 1-based (`null` when unknown; `col` counts bytes); `symbol` is the stable
-//!   qualified id (`null` when the finding is not about a symbol); for PM405 it is
+//!   qualified id (`null` when the finding is not about a symbol); for PM405 and PM406 it is
 //!   `pkg.mod:<bound name>`.
 //! - `end_line`: last line of the reported span (the definition for function / class
 //!   findings, the whole file for module metrics, the copy for PM501, else `line`).

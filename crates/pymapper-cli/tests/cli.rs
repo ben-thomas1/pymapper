@@ -82,7 +82,7 @@ fn selector_sets_and_preview_are_independent() {
     assert!(all.contains("PM501") && all.contains("\"preview\":true"));
     let subset = check(&["--select", "cycles", "--select", "deadcode"]);
     assert_eq!(subset, check(&["--select", "cycles,deadcode"]));
-    assert_eq!(subset, check(&["--select", "PM301,PM401,PM402,PM403,PM404"]));
+    assert_eq!(subset, check(&["--select", "PM301,PM401,PM402,PM403,PM404,PM406"]));
     assert!(subset.contains("PM301") && subset.contains("PM401") && !subset.contains("PM405"));
     assert_eq!(check(&["--select", "unused-function"]), check(&["--select", "PM401"]));
     assert_eq!(check(&["--extend-select", "duplicates", "--ignore", "complexity,contracts"]), check(&["--select", "PM501"]));

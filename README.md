@@ -191,7 +191,7 @@ evidence about the code it imports or calls.
 | PM1xx | complexity and size | McCabe (exactly ruff C901), cognitive complexity, nesting, function / module length, parameters, maintainability index |
 | PM2xx | coupling | fan-out, distance from the main sequence, god modules, god classes |
 | PM3xx | import cycles and layering | import cycles, layer / forbidden / independence contracts |
-| PM4xx | dead code | unused functions, classes, methods, modules, imports (whole-program reachability with a confidence score) |
+| PM4xx | dead code | unused functions, classes, methods, modules, imports and opt-in module constants (PM406) |
 | PM5xx | duplication | similar code blocks within and across files |
 | PM6xx | dependencies | undeclared / unused / private / transitive dependencies |
 

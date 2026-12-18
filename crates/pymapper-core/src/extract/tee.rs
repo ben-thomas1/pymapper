@@ -167,6 +167,15 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.attribute_of(tok, base);
     }
     #[inline(always)]
+    fn module_member(&mut self, receiver: &[Token], name: Token) {
+        self.0.module_member(receiver, name);
+        self.1.module_member(receiver, name);
+    }
+    #[inline(always)]
+    fn track_scalars(&self) -> bool {
+        self.0.track_scalars() || self.1.track_scalars()
+    }
+    #[inline(always)]
     fn result_attribute(&mut self, tok: Token, callee: Token) {
         self.0.result_attribute(tok, callee);
         self.1.result_attribute(tok, callee);

@@ -138,6 +138,7 @@ impl Writer<'_, '_> {
             402 => "class",
             403 => "method",
             404 => "module",
+            406 => "constant",
             _ => return self.plain(f),
         };
         self.line.extend_from_slice(kind.as_bytes());

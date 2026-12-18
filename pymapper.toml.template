@@ -207,7 +207,8 @@
 # Selectors accept "ALL", "PM", a code or prefix ("PM1", "PM10", "PM101"), a rule name
 # ("unused-function") or a group ("complexity", "coupling", "cycles", "contracts",
 # "deadcode", "imports", "duplicates", "dependencies"). See docs/rules.md.
-# "deadcode" covers PM401–404. "imports" covers PM405. "PM4" covers both groups.
+# "deadcode" covers PM401–404 and PM406. "imports" covers PM405. "PM4" covers both.
+# Select "PM406" to review uppercase module constants assigned scalar literals.
 # The most specific selector wins. Named groups count as one-digit prefixes,
 # and ignore wins a tie.
 [rules]

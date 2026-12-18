@@ -90,7 +90,7 @@ pub use ids::{FindError, FindingId, FindingIds};
 use crate::analysis::cycles::Details;
 use crate::analysis::dupes::Details as Duplicate;
 use crate::intern::FxHashMap;
-use crate::rules::codes::{IMPORT_CYCLE, UNUSED_IMPORT};
+use crate::rules::codes::{IMPORT_CYCLE, UNUSED_CONSTANT, UNUSED_IMPORT};
 use crate::rules::{Arg, FileId, FilterStats, Finding, Findings, SymbolId};
 
 /// Version of the JSON output schema (bumped on incompatible changes; see [`json`] for the
@@ -573,14 +573,14 @@ impl<'a> Report<'a> {
     }
 
     /// Stable id of a finding's symbol rendered into `buf` (cleared first; empty without one).
-    /// An unused import (PM405) is shown as `pkg.mod:<bound name>`: its symbol is the importing
+    /// A PM405 import or PM406 constant is shown as `pkg.mod:<bound name>`: its symbol is the
     /// module and the bound name its first argument. (Baseline keys are unchanged: module id
     /// plus the name as detail.)
     pub(crate) fn symbol_id(&self, f: &Finding, buf: &mut Vec<u8>) {
         buf.clear();
         if f.symbol != SymbolId::NONE {
             self.ctx.write_symbol_id(f.symbol, buf);
-            if f.rule == UNUSED_IMPORT
+            if matches!(f.rule, UNUSED_IMPORT | UNUSED_CONSTANT)
                 && let Some(&Arg::Name(n)) = self.findings.args(f).first()
             {
                 buf.push(b':');

@@ -283,7 +283,7 @@ impl RuleGroup {
             201..=299 => Some(Self::Coupling),
             301 => Some(Self::Cycles),
             302..=304 => Some(Self::Contracts),
-            401..=404 => Some(Self::DeadCode),
+            401..=404 | 406 => Some(Self::DeadCode),
             405 => Some(Self::Imports),
             501..=599 => Some(Self::Duplicates),
             601..=699 => Some(Self::Dependencies),

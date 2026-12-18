@@ -594,6 +594,7 @@ fn preview_and_explicit_opt_ins() {
     c.preview = true;
     let e = RuleEngine::new(&c);
     assert!(e.should_run(Pass::DeadCode) && e.should_run(Pass::Cycles));
+    assert!(!e.is_enabled(codes::UNUSED_CONSTANT));
     assert!(!e.should_run(Pass::Dupes) && !e.is_enabled(codes::TRANSITIVE_DEPENDENCY));
     for s in ["ALL", "PM"] {
         c.rules.select = Some(vec![sel(s)]);
@@ -602,10 +603,10 @@ fn preview_and_explicit_opt_ins() {
 
     c.preview = false;
     c.rules.select = Some(vec![sel("deadcode"), sel("cycles")]);
-    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 402, 403, 404]);
+    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 402, 403, 404, 406]);
     c.rules.extend_select = vec![sel("imports"), sel("duplicates")];
     c.rules.ignore = vec![sel("unused-class")];
-    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 403, 404, 405, 501]);
+    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 403, 404, 405, 406, 501]);
 
     c.rules.extend_select.clear();
     for s in ["PM5", "PM501", "duplicates", "duplicate-code"] {

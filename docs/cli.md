@@ -135,7 +135,7 @@ thresholds and limitations of every rule.
 
 | Group | Codes | Group | Codes |
 |---|---|---|---|
-| `complexity` | PM101–107 | `deadcode` | PM401–404 |
+| `complexity` | PM101–107 | `deadcode` | PM401–404, PM406 |
 | `coupling` | PM201–204 | `imports` | PM405 |
 | `cycles` | PM301 | `duplicates` | PM501 |
 | `contracts` | PM302–304 | `dependencies` | PM601–604 |
@@ -301,7 +301,7 @@ Normally a certain or likely call from a reachable test keeps the target and
 its callees live. A name seen only in tests is weaker evidence. Those findings
 carry `used-only-in-tests` and typically appear at `--confidence 10` or `50`.
 
-`--production-only` (`analysis.production-only = true`) changes PM401–PM405.
+`--production-only` (`analysis.production-only = true`) changes PM401–PM406.
 It omits findings in test files and ignores their roots, calls, imports,
 exports and name references. It also skips test configuration files with
 [test directory or file names](rules.md#test-code), `pytest.ini` and commands
@@ -359,6 +359,23 @@ walk also recognises an existing local source directory from setuptools
 The Python forms require imports from setuptools. The scanner reads at most
 128 KiB per metadata file and never runs build code. Use `src` for dynamic
 or renamed package layouts.
+
+### Reviewing module constants
+
+Run `pymapper check --select PM406` to review uppercase ASCII names assigned
+a numeric, string, bytes, boolean or `None` literal. The rule is opt-in,
+including in preview mode. Selecting `deadcode`, `PM4` or `--all --preview`
+includes it. A direct annotation with a value such as `STALE_PRICE: int = 2`
+is supported. Calls, computed values, conditional assignments, unpacking,
+rebindings and annotations without a value are skipped.
+
+Explicit exports and detected reads are protected. Without another reference,
+a public library constant scores 30, or 70 if a static `__all__` omits it.
+Wildcard imports, possible dynamic access, bare configuration references and
+test-only references cap confidence at 50. Use `--confidence 0` to include
+these cases or `--production-only` to set test evidence aside. Try
+`pymapper explain app:STALE_PRICE` for the binding and mode decision, even
+when there is no finding. Verify external and dynamic consumers before editing.
 
 ## Output formats
 

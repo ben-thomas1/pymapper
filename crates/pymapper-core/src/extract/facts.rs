@@ -376,6 +376,10 @@ pub enum ValueKind {
     Other = 4,
     /// Result of a literal module loader. The single value is the full dotted name.
     LoadedModule = 5,
+    /// A direct scalar assignment to a module constant.
+    Constant = 6,
+    /// The same assignment, read lexically in its own file.
+    ReadConstant = 7,
 }
 
 impl ValueKind {
@@ -387,6 +391,8 @@ impl ValueKind {
             2 => ValueKind::Name,
             3 => ValueKind::Strings,
             5 => ValueKind::LoadedModule,
+            6 => ValueKind::Constant,
+            7 => ValueKind::ReadConstant,
             _ => ValueKind::Other,
         }
     }
@@ -512,6 +518,16 @@ pub const DECL_PLUGIN_DIR: u8 = 19;
 pub const DECL_PLUGIN_TREE: u8 = 20;
 pub const DECL_PLUGIN_PACKAGE: u8 = 21;
 pub const DECL_PLUGIN_SUBPACKAGES: u8 = 22;
+/// Uppercase member after one or more DECL_CONSTANT_RECEIVER components.
+pub const DECL_CONSTANT_ATTRIBUTE: u8 = 23;
+pub const DECL_CONSTANT_RECEIVER: u8 = 24;
+
+/// Plain ASCII upper case with at least one letter, excluding dunder names.
+pub fn constant_name(name: &[u8]) -> bool {
+    matches!(name.first(), Some(b'A'..=b'Z' | b'_')) && !name.ends_with(b"__")
+        && name.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+        && name.iter().any(u8::is_ascii_uppercase)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Tables
@@ -762,6 +778,8 @@ soa! {
         /// [`Bindings::value_kind`]).
         flags: u8,
         /// The value chain for `ValueKind::Call` / `ValueKind::Name` ([`ChainCol`] encoding).
+        /// A scalar constant has length zero, so the unused offset stores
+        /// the target's zero-based byte column. It is never remapped as a name.
         value_chain: Sym,
         value_len: u8,
         line: u32,
@@ -769,6 +787,16 @@ soa! {
 }
 
 impl Bindings {
+    pub fn constant_col(&self, i: usize) -> u32 {
+        debug_assert!(matches!(self.value_kind(i), ValueKind::Constant | ValueKind::ReadConstant));
+        self.value_chain[i].index() as u32
+    }
+
+    fn read_constant(&mut self, row: u32) {
+        let flags = &mut self.flags[row as usize];
+        *flags = (*flags & !binding_flags::VALUE_MASK) | ((ValueKind::ReadConstant as u8) << binding_flags::VALUE_SHIFT);
+    }
+
     /// Whether a branch leaves an earlier binding possible.
     pub fn retains_prior(&self, i: usize) -> bool {
         self.flags[i] & (binding_flags::CONDITIONAL | binding_flags::REPLACES_PRIOR) == binding_flags::CONDITIONAL
