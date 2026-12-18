@@ -1,0 +1,32 @@
+{
+  "scores": [
+    {"rule":"PM403", "file":"app.py", "line":9, "symbol":"app:Memory.read_row", "confidence":50, "reasons":["possible-call-only"], "why":"A structural match is evidence of use with uncertain dispatch."}
+  ],
+  "queries": [
+    {
+      "query":"callers", "target":"app:Memory.read_row",
+      "results":[{"symbol":"app:display", "edge":"call", "confidence":"possible", "file":"app.py", "line":14, "col":11, "sites":1}],
+      "why":"The annotated reader can be a Memory instance."
+    },
+    {
+      "query":"callees", "target":"app:display",
+      "results":[{"symbol":"app:Memory.read_row", "edge":"call", "confidence":"possible", "file":"app.py", "line":14, "col":11, "sites":1}],
+      "why":"The implementation appears in the forward direction too."
+    },
+    {
+      "query":"path", "from":"app:display", "to":"app:Memory.read_row",
+      "results":[{"symbol":"app:Memory.read_row", "edge":"call", "confidence":"possible", "file":"app.py", "line":14, "col":11}],
+      "why":"The shortest path must reach the concrete method."
+    },
+    {
+      "query":"path", "from":"app:display", "to":"app:Memory.read_row", "threshold":"likely",
+      "results":[],
+      "why":"A structural match alone cannot satisfy the likely threshold."
+    },
+    {
+      "query":"explain", "target":"app:Memory.read_row", "rule":"PM403",
+      "evidence":["app:display [possible] at app.py:14: live"],
+      "why":"The explanation locates the speculative call in its live caller."
+    }
+  ]
+}

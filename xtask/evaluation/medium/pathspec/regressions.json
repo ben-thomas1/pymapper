@@ -1,0 +1,12 @@
+{
+  "queries": [
+    {
+      "query":"callees", "target":"pathspec._backends.simple.pathspec:SimplePsBackend.match_file",
+      "results":[
+        {"symbol":"pathspec.util:check_match_file", "edge":"call", "confidence":"certain", "file":"pathspec/_backends/simple/pathspec.py", "line":79, "col":10, "sites":1},
+        {"symbol":"pathspec._backends.simple.gitignore:SimpleGiBackend.match_file", "edge":"dispatch", "confidence":"likely", "file":"pathspec/_backends/simple/gitignore.py", "line":55, "col":6, "sites":1}
+      ],
+      "why":"The imported matcher is called directly, while the Git ignore backend supplies an override."
+    }
+  ]
+}

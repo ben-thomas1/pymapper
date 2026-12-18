@@ -1,0 +1,5 @@
+{
+  "scores": [
+    {"rule":"PM402", "file":"app.py", "line":11, "symbol":"app:XmlWriter", "confidence":100, "reasons":["no-references"], "why":"An unrelated write method gives no evidence that the factory selects XmlWriter."}
+  ]
+}

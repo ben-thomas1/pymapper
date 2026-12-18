@@ -1,0 +1,12 @@
+{
+  "queries": [
+    {
+      "query":"callers", "target":"pluggy._tracing:_escape_surrogates",
+      "results":[
+        {"symbol":"pluggy._tracing:_safe_str", "edge":"call", "confidence":"certain", "file":"pluggy/_tracing.py", "line":54, "col":12, "sites":1},
+        {"symbol":"pluggy._tracing:_safe_repr", "edge":"call", "confidence":"certain", "file":"pluggy/_tracing.py", "line":90, "col":12, "sites":1}
+      ],
+      "why":"Both string and repr formatting call the escaping helper."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "findings": [
+    {"rule":"PM403", "file":"pandas/core/resample.py", "line":2710, "symbol":"pandas.core.resample:TimeGrouper._get_time_period_bins", "expected":"reported", "why":"The resampler calls _get_time_bins. No selector or call in this snapshot names _get_time_period_bins."},
+    {"rule":"PM403", "file":"pandas/core/indexes/multi.py", "line":3034, "symbol":"pandas.core.indexes.multi:MultiIndex._recode_for_new_levels", "expected":"reported", "why":"No MultiIndex path refers to this helper. Dynamic lookups on other bases should leave it visible."},
+    {"rule":"PM403", "file":"pandas/core/resample.py", "line":2568, "symbol":"pandas.core.resample:TimeGrouper._get_time_bins", "expected":"clean", "why":"DatetimeIndexResampler requests the bins at resample.py:2077."},
+    {"rule":"PM403", "file":"pandas/core/indexes/multi.py", "line":3047, "symbol":"pandas.core.indexes.multi:MultiIndex._get_codes_for_sorting", "expected":"clean", "why":"Sorting calls this helper at multi.py:2694."},
+    {"rule":"PM403", "file":"pandas/core/arrays/arrow/array.py", "line":3004, "symbol":"pandas.core.arrays.arrow.array:ArrowExtensionArray._dt_year", "expected":"clean", "why":"The datetime accessor reads _dt_ attributes by name at indexes/accessors.py:180."},
+    {"rule":"PM403", "file":"pandas/io/excel/_openpyxl.py", "line":184, "symbol":"pandas.io.excel._openpyxl:OpenpyxlWriter._convert_to_font", "expected":"clean", "why":"Style conversion looks up _convert_to_ plus each key at _openpyxl.py:147."}
+  ],
+  "scores": [
+    {"rule":"PM403", "file":"pandas/core/resample.py", "line":2710, "symbol":"pandas.core.resample:TimeGrouper._get_time_period_bins", "confidence":100, "reasons":["no-references"], "why":"Unrelated namespace inspection should give no penalty."},
+    {"rule":"PM403", "file":"pandas/core/indexes/multi.py", "line":3034, "symbol":"pandas.core.indexes.multi:MultiIndex._recode_for_new_levels", "confidence":100, "reasons":["no-references"], "why":"The method has no known dynamic receiver."},
+    {"rule":"PM403", "file":"pandas/core/arrays/arrow/array.py", "line":3004, "symbol":"pandas.core.arrays.arrow.array:ArrowExtensionArray._dt_year", "confidence":70, "reasons":["getattr-prefix"], "why":"The _dt_ prefix is evidence specific to this receiver."},
+    {"rule":"PM403", "file":"pandas/io/excel/_openpyxl.py", "line":184, "symbol":"pandas.io.excel._openpyxl:OpenpyxlWriter._convert_to_font", "confidence":70, "reasons":["getattr-prefix"], "why":"The style dispatcher uses a matching name prefix."}
+  ]
+}
