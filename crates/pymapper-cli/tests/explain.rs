@@ -131,6 +131,15 @@ fn complexity_lists_every_metric_and_where_it_comes_from() {
 }
 
 #[test]
+fn factory_explains_the_nested_contribution_once() {
+    let out = ok(&["services.auth:create_authenticator", "--config", "thresholds.max-mccabe=1"]);
+    assert!(out.contains("McCabe: 6 > 1 PM101 over"), "{out}");
+    assert!(out.contains("McCabe 6 = 1 in this function + 5 from nested definitions"), "{out}");
+    assert!(out.contains("services.auth:create_authenticator.authenticate at line 37 adds 5 to McCabe"), "{out}");
+    assert!(out.contains("cognitive complexity increases with nesting"), "{out}");
+}
+
+#[test]
 fn cycle_lists_every_edge_with_its_kind() {
     let out = ok(&[&id_of(301, &["repo.order_repo", "models.order"]), "--llm"]);
     golden("explain-cycle-llm.txt", &out);

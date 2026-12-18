@@ -57,6 +57,11 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.branch(kind, tok);
     }
     #[inline(always)]
+    fn ternary(&mut self, tok: Token, extra: u32) {
+        self.0.ternary(tok, extra);
+        self.1.ternary(tok, extra);
+    }
+    #[inline(always)]
     fn bool_op(&mut self, op: BoolOp, tok: Token) {
         self.0.bool_op(op, tok);
         self.1.bool_op(op, tok);

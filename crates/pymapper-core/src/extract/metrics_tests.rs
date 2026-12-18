@@ -176,6 +176,29 @@ fn ternary_and_comprehensions() {
 }
 
 #[test]
+fn ternaries_nest_within_operands_but_not_across_siblings() {
+    for (expr, cognitive) in [
+        ("(a if b else c) if d else e", 3),
+        ("a if (b if c else d) else e", 3),
+        ("a if b else c if d else e", 3),
+        ("a if b else c if d else e if f else g", 6),
+        ("(a if b else c) if (d if e else f) else g if h else i", 7),
+        ("f(a if b else c, d if e else f)", 2),
+        ("{(a if b else c): d if e else f}", 2),
+        ("(a if b else c) + (d if e else f)", 2),
+        ("[a if x else c for x in (d if e else f) if x]", 2),
+        ("lambda x: (a if b else c) if x else d", 5),
+        ("a if b else lambda x, y: c if x else y", 4),
+        ("lambda: lambda x, y: a if b else c", 3),
+        ("lambda x=1 if c else lambda a,b:0: 2 if x else 3", 4),
+    ] {
+        assert_eq!(ccn(&format!("def g():\n    return {expr}\n")), [(1, cognitive, 0)], "{expr}");
+    }
+    let src = "def f():\n    def g():\n        if a:\n            return 1 if b else 2 if c else 3\n    return g\n";
+    assert_eq!(ccn(src), [(3, 9, 1), (2, 6, 1)]);
+}
+
+#[test]
 fn lambda_increases_nesting() {
     let src = "def f(xs):\n    return sorted(xs, key=lambda x: x if x else 0)\n";
     // Ternary inside a lambda: +1 + nesting 1.
@@ -700,9 +723,8 @@ fn deep_lambda_nesting_is_linear_and_saturates() {
     }
     big.push('\n');
     let m = one(&big);
-    // Ternary k (0-based) sits at nesting k + 1: sum = n(n+3)/2, which the table stores
-    // saturated at u16::MAX.
-    assert!((n as u64) * (n as u64 + 3) / 2 > u64::from(u16::MAX));
+    // Ternary k (0-based) sits inside k ternaries and k + 1 lambdas.
+    assert!((n as u64) * (n as u64 + 1) > u64::from(u16::MAX));
     assert_eq!(m.cognitive, u32::from(u16::MAX));
     // Nested functions multiply nothing quadratically beyond that: a chain of
     // nested defs with one ternary each stays exact.

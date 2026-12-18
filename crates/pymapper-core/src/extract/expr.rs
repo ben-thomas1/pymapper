@@ -101,6 +101,10 @@ pub(super) struct Level {
     lambdas: u32,
     /// Lambda bodies open at this level.
     active: u32,
+    /// Ternary nesting inherited at the opening bracket.
+    outer: u32,
+    /// Number of ternaries seen before this operand started.
+    start: u32,
     /// Operator of the current boolean run (0 none, 1 and, 2 or).
     bool_last: u8,
     /// A parenthesised group (`(` that is not a call).
@@ -199,11 +203,23 @@ struct Scan {
     impure: u32,
     /// Open f/t-strings (a `!` conversion is only valid inside one).
     fstrings: u32,
+    /// Ternaries seen in this expression and those still enclosing the current operand.
+    ternaries: u32,
+    nesting: u32,
     /// Start of the primary expression the postfix state (`post`, `chain`,
     /// `chain_base`) describes: its root name, literal or opening bracket. A
     /// parenthesised group whose whole content is that expression is transparent
     /// (`(a.b).c(...)` is the chain `a.b.c`, as in the AST).
     chain_start: u32,
+}
+
+impl Level {
+    /// A sibling expression (e.g. another call argument) starts at the same depth.
+    #[inline]
+    fn sibling(&mut self, s: &mut Scan) {
+        self.start = s.ternaries;
+        s.nesting = self.outer;
+    }
 }
 
 impl<V: Visitor> Parser<'_, V> {
@@ -225,6 +241,8 @@ impl<V: Visitor> Parser<'_, V> {
             seg: Seg::Fresh,
             impure: 0,
             fstrings: 0,
+            ternaries: 0,
+            nesting: 0,
             chain_start: u32::MAX,
         };
         loop {
@@ -268,8 +286,7 @@ impl<V: Visitor> Parser<'_, V> {
         // Close everything still open (normal end: only the top level).
         while self.levels.len() > base {
             if let Some(l) = self.levels.pop() {
-                // Malformed input can leave lambdas without their `:`.
-                self.exit_lambdas(l.active + l.lambdas);
+                self.exit_level(l);
             }
         }
         if self.collect {
@@ -285,10 +302,39 @@ impl<V: Visitor> Parser<'_, V> {
     }
 
     #[inline]
+    fn exit_level(&mut self, l: Level) {
+        // Malformed input can leave lambdas without their `:`.
+        if l.lambdas > 0 {
+            self.lambda_headers.truncate(self.lambda_headers.len() - l.lambdas as usize);
+        }
+        self.exit_lambdas(l.active + l.lambdas);
+    }
+
+    #[inline]
     fn exit_lambdas(&mut self, n: u32) {
         for _ in 0..n {
             self.v.lambda_exit(self.last_end);
         }
+    }
+
+    /// Finish the previous default expression, leaving lambdas and
+    /// ternaries outside the current lambda header open.
+    #[cold]
+    fn lambda_separator(&mut self, s: &mut Scan, k: K) {
+        let (nesting, active) = self.lambda_headers[self.lambda_headers.len() - 1];
+        let l = self.top();
+        l.start = s.ternaries;
+        s.nesting = nesting;
+        let n = l.active.saturating_sub(active);
+        l.active = active;
+        if k == K::Colon {
+            l.lambdas -= 1;
+            l.active += 1;
+            self.lambda_headers.pop();
+        } else {
+            l.bool_last = 0;
+        }
+        self.exit_lambdas(n);
     }
 
     /// `name=` in a call: reports it and consumes both tokens.
@@ -397,6 +443,8 @@ impl<V: Visitor> Parser<'_, V> {
                     group: !call,
                     next_start,
                     expr_start,
+                    outer: s.nesting,
+                    start: s.ternaries,
                     ..Level::default()
                 });
             }
@@ -405,14 +453,15 @@ impl<V: Visitor> Parser<'_, V> {
                 s.impure += impure as u32;
                 let subscript = matches!(post, Post::Names | Post::Atom) && t.kind == K::LSqb;
                 let expr_start = if subscript { s.chain_start } else { t.start };
-                self.levels.push(Level { impure, expr_start, ..Level::default() });
+                self.levels.push(Level { impure, expr_start, outer: s.nesting, start: s.ternaries, ..Level::default() });
             }
             K::RPar | K::RSqb | K::RBrace => {
                 // depth > 0 here: the caller stops at an unmatched closer.
                 s.post = Post::Atom;
                 if let Some(l) = self.levels.pop() {
-                    self.exit_lambdas(l.active + l.lambdas);
+                    self.exit_level(l);
                     s.impure -= l.impure as u32;
+                    s.nesting = l.outer;
                     if l.group && t.kind == K::RPar && s.chain_start == l.next_start && matches!(post, Post::Names | Post::Atom) {
                         // `(expr)`: transparent, keeps the chain state of `expr`.
                         s.post = post;
@@ -446,41 +495,46 @@ impl<V: Visitor> Parser<'_, V> {
             // Literal text keeps the state of the enclosing f-string.
             K::FStringMiddle | K::TStringMiddle => s.post = post,
             K::Lambda => {
-                self.top().lambdas += 1;
+                let l = self.top();
+                l.lambdas += 1;
+                let active = l.active;
+                self.lambda_headers.push((s.nesting, active));
                 self.v.lambda_enter(t);
             }
-            K::Colon => {
+            K::Comma | K::Colon if self.top().lambdas > 0 => self.lambda_separator(s, t.kind),
+            K::Comma | K::Colon | K::For => {
                 let l = self.top();
-                if l.lambdas > 0 {
-                    l.lambdas -= 1;
-                    l.active += 1;
-                } else {
-                    l.bool_last = 0;
+                l.sibling(s);
+                let n = l.active;
+                l.active = 0;
+                l.bool_last = 0;
+                l.comp |= t.kind == K::For;
+                self.exit_lambdas(n);
+                if t.kind == K::For {
+                    self.v.branch(BranchKind::CompFor, t);
                 }
-            }
-            K::Comma => {
-                let l = self.top();
-                let n = l.active;
-                l.active = 0;
-                l.bool_last = 0;
-                self.exit_lambdas(n);
-            }
-            K::For => {
-                let l = self.top();
-                let n = l.active;
-                l.active = 0;
-                l.bool_last = 0;
-                l.comp = true;
-                self.exit_lambdas(n);
-                self.v.branch(BranchKind::CompFor, t);
             }
             K::If => {
                 let l = self.top();
                 l.bool_last = 0;
-                let kind = if l.comp { BranchKind::CompIf } else { BranchKind::Ternary };
-                self.v.branch(kind, t);
+                if l.comp {
+                    l.sibling(s);
+                    self.v.branch(BranchKind::CompIf, t);
+                } else {
+                    // The true operand precedes its `if`. Its ternaries gain
+                    // one level now. The test and false operand inherit it.
+                    let extra = s.nesting + (s.ternaries - l.start);
+                    s.ternaries += 1;
+                    s.nesting += 1;
+                    l.start = s.ternaries;
+                    self.v.ternary(t, extra);
+                }
             }
-            K::Else => self.top().bool_last = 0,
+            K::Else => {
+                let l = self.top();
+                l.bool_last = 0;
+                l.start = s.ternaries;
+            }
             K::And | K::Or => {
                 let (op, code) = if t.kind == K::And { (BoolOp::And, 1) } else { (BoolOp::Or, 2) };
                 let l = self.top();

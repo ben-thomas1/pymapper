@@ -110,6 +110,34 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, group: &[usize
     let ix = cx.ix;
     let (Some(fl), Some(r)) = (ix.file(v), ix.def_row(v)) else { return };
     let d = &ix.facts().defs;
+    // Direct child scores already include their descendants. Count them only once.
+    if let Some(row) = ix.metrics_row(v) {
+        let mx = ix.metrics();
+        let mut nested = 0u64;
+        let mut count = 0;
+        for child in ix.children(v) {
+            let (Some(m), Some(g)) = (ix.metrics_row(child), ix.def_row(child)) else { continue };
+            if count == 0 {
+                doc.section("Nested definitions included in the scores");
+            }
+            let points = mx.cyclomatic[m];
+            if count < MAX_BRANCHES {
+                doc.line(&format!("{} at line {} adds {points} to McCabe", ix.qid_string(child), d.name_line[g]));
+            }
+            nested += u64::from(points);
+            count += 1;
+        }
+        if count > 0 {
+            if count > MAX_BRANCHES {
+                doc.line(&format!("... {} more nested definitions", count - MAX_BRANCHES));
+            }
+            let total = mx.cyclomatic[row];
+            if total < u16::MAX && let Some(own) = u64::from(total).checked_sub(nested) {
+                doc.line(&format!("McCabe {total} = {own} in this function + {nested} from nested definitions (Ruff C901)"));
+            }
+            doc.line("Nested functions also contribute to their parent's cognitive score. Their cognitive complexity increases with nesting.");
+        }
+    }
     let (first, def_line, last) = (d.start_line[r], d.name_line[r], d.end_line[r]);
     let path = ix.file_path(fl).to_path_buf();
     let rel = doc.rel(&path);
@@ -119,19 +147,6 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, group: &[usize
     };
     let branches = scan(src, def_line, last);
     doc.section(&format!("Where the complexity comes from ({rel}:{first}-{last}, approximate, from the source text)"));
-    let nested_defs = (def_line + 1..=last.min(src.len()))
-        .filter(|&n| {
-            let s = src.line(n).trim_start();
-            s.starts_with("def ") || s.starts_with("async def ") || s.starts_with("class ")
-        })
-        .count();
-    if nested_defs > 0 {
-        doc.line(&format!(
-            "contains {nested_defs} nested function{}/class{}: McCabe and cognitive include them (ruff C901 semantics)",
-            if nested_defs == 1 { "" } else { "s" },
-            if nested_defs == 1 { "" } else { "es" }
-        ));
-    }
     let mut ranked: Vec<&Branch> = branches.iter().filter(|b| b.cost > 0).collect();
     ranked.sort_by(|a, b| b.cost.cmp(&a.cost).then(a.line.cmp(&b.line)));
     if ranked.is_empty() {

@@ -55,6 +55,8 @@ pub struct Parser<'src, V: Visitor> {
     pub(super) strings: Vec<Token>,
     /// Bracket/context stack of the expression scanner.
     pub(super) levels: Vec<Level>,
+    /// Ternary nesting and open lambda bodies at each pending lambda header.
+    pub(super) lambda_headers: Vec<(u32, u32)>,
     /// Record assignment targets while scanning (see `expr.rs`).
     pub(super) collect: bool,
     pub(super) tgt: Vec<Token>,
@@ -92,6 +94,7 @@ impl<'src, V: Visitor> Parser<'src, V> {
             shape: Vec::new(),
             strings: Vec::new(),
             levels: Vec::new(),
+            lambda_headers: Vec::new(),
             collect: false,
             tgt: Vec::new(),
             tgt_recs: Vec::new(),

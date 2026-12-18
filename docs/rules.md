@@ -136,7 +136,7 @@ Function with a McCabe cyclomatic complexity above `max-mccabe`.
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `extract branches of <symbol> into helpers, use a dispatch table or return early, to bring McCabe from <int> to <int> or less`
 
-McCabe complexity counts the independent paths through a function, exactly as ruff's C901 / PyCQA mccabe: 1, plus one per `if`, `elif`, `for`, `while`, `except` handler, `try`-`else`, nested function and `match` case (minus one when the last case is an irrefutable, unguarded pattern). Boolean operators, conditional expressions, comprehensions, `with` and `assert` are not counted. High values mean many paths to test and reason about.
+McCabe complexity counts the independent paths through a function, exactly as ruff's C901 / PyCQA mccabe: 1, plus one per `if`, `elif`, `for`, `while`, `except` handler, `try`-`else`, nested function and `match` case (minus one when the last case is an irrefutable, unguarded pattern). The parent's total includes the full score of each nested function, including methods of nested classes. Use `pymapper explain` to see the breakdown. Boolean operators, conditional expressions, comprehensions, `with` and `assert` are excluded.
 
 Fix: extract branches into well-named helpers, replace `if`/`elif` chains with a dispatch table, or return early.
 
@@ -154,7 +154,7 @@ Function with a cognitive complexity above `max-cognitive`.
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `flatten <symbol> with guard clauses and extract nested blocks, to bring cognitive complexity from <int> to <int> or less`
 
-Cognitive complexity (SonarSource) weights control flow by how deeply it is nested: `if`, conditional expressions, `match`, `for`, `while` and `except` cost one plus the current nesting level; `elif` and `else` cost one; each run of like boolean operators costs one; direct recursion costs one. Nested functions and lambdas count toward their parent.
+Cognitive complexity (SonarSource) weights control flow by how deeply it is nested: `if`, conditional expressions, `match`, `for`, `while` and `except` cost one plus the current nesting level; `elif` and `else` cost one; each run of like boolean operators costs one; direct recursion costs one. Each operand of a conditional expression adds a nesting level. Nested functions and lambdas count toward their parent at the enclosing depth plus one.
 
 Fix: flatten nesting with guard clauses, extract nested blocks into functions, and simplify boolean conditions.
 
@@ -182,7 +182,7 @@ Suppress on a line with `# pymapper: ignore[PM103]`.
 
 Function longer than `max-function-loc` lines, docstrings excluded.
 
-- Message: `<symbol> is <int> lines long without docstrings (> <int>)`
+- Message: `<symbol> is <int> lines excluding docstrings (> <int>)`
 - Severity: warning
 - Default: on
 - Cost: O(n)
@@ -190,7 +190,7 @@ Function longer than `max-function-loc` lines, docstrings excluded.
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `split <symbol> along its steps into functions of at most <int> lines (now <int>)`
 
-Lines of the function's inclusive span, from its first decorator or `def` to its last line, minus the lines of its docstring and of the docstrings of functions and classes nested in it (a long numpydoc docstring is documentation, not code). Blank lines and comments count. A docstring is the first statement of a body when it is a plain string literal (not an f-string or bytes) on its own line(s). Long functions tend to do several things.
+Lines of the function's inclusive span, from its first decorator or `def` to its last line, minus the lines of its docstring and of the docstrings of functions and classes nested in it. Blank lines and comments count. A docstring is the first statement in a body when it consists of one or more adjacent plain string literals on their own lines, including any grouping parentheses. Bytes, f-strings and other expressions count as code.
 
 Fix: split the function along its steps.
 
@@ -236,7 +236,7 @@ Suppress on a line with `# pymapper: ignore[PM106]`.
 
 Module longer than `max-module-loc` lines, docstrings excluded.
 
-- Message: `module <symbol> is <int> lines long without docstrings (> <int>)`
+- Message: `module <symbol> is <int> lines excluding docstrings (> <int>)`
 - Severity: info
 - Default: on
 - Cost: O(n)
