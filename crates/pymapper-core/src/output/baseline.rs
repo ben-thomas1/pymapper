@@ -40,12 +40,12 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use super::{Report, lossy_tail};
+use super::{Context, Report, lossy_tail};
 use super::buf::{Out, push_u32};
 use super::json::push_str;
 use super::jsonread::{Reader, SyntaxError};
 use crate::intern::{FxHashMap, hash_bytes};
-use crate::rules::{Arg, FileId, Finding, SymbolId};
+use crate::rules::{Arg, FileId, Finding, Findings, SymbolId};
 
 /// Version of the baseline file format.
 pub const BASELINE_VERSION: u32 = 1;
@@ -256,6 +256,26 @@ impl Baseline {
             b.add(kb.build(r, f), 1);
         }
         b
+    }
+
+    /// Apply the baseline in the same order as check, keeping lower-scored
+    /// findings available for an interactive confidence slider.
+    pub fn filter_findings(&self, findings: &mut Findings, ctx: &dyn Context, min_confidence: u8) {
+        if self.is_empty() {
+            return;
+        }
+        let mut report = Report::new(findings, ctx);
+        let items = findings.as_slice();
+        report.order.retain(|&i| items[i as usize].confidence >= min_confidence);
+        if self.filter(&mut report) == 0 {
+            return;
+        }
+        let mut keep = vec![false; items.len()];
+        for i in report.order {
+            keep[i as usize] = true;
+        }
+        let mut keep = keep.into_iter();
+        findings.retain(|f, _| keep.next().expect("one flag per finding") || f.confidence < min_confidence);
     }
 
     /// Drops baselined findings from `r` (see [`Report::apply_baseline`]).

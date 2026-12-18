@@ -15,6 +15,8 @@
 //! import) suppresses PM405 on its line ([`noqa_f401`]); other ruff codes suppress nothing.
 
 use crate::config::RuleSelector;
+use crate::extract::facts::sup_kind;
+use crate::index::Index;
 
 use super::{FileId, Rule};
 
@@ -107,6 +109,44 @@ struct FileSpan {
     file: FileId,
     start: u32,
     len: u32,
+}
+
+/// Inline `# pymapper: ignore[...]` and F401 `# noqa` suppressions of every file, from the facts.
+/// Malformed codes suppress nothing; they, unknown codes and empty lists (`ignore[]`) are passed
+/// to `bad(file, line, code, kind)` (`code` is empty for an empty list), in file and line order.
+/// The caller may append pyproject suppressions above the index file ids before build.
+pub fn suppressions_builder(ix: &Index, mut bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
+    let mut b = SuppressionsBuilder::new();
+    let st = &ix.facts().suppressions;
+    let mut entries = Vec::new();
+    for f in 0..ix.file_count() {
+        let range = ix.file_facts(f).suppressions.range();
+        if range.is_empty() {
+            continue;
+        }
+        entries.clear();
+        let view = ix.file_view(f);
+        for r in range {
+            let line = st.line[r];
+            if st.kind[r] == sup_kind::NOQA_F401 {
+                entries.push(noqa_f401(line));
+                continue;
+            }
+            if st.kind[r] == sup_kind::ALL {
+                parse_codes(line, None, &mut entries, |_| {});
+            }
+            let codes = view.chain(st.codes[r]);
+            if st.kind[r] == sup_kind::CODES && codes.is_empty() {
+                bad(f, line, b"", BadCodeKind::Malformed);
+            }
+            for &s in codes {
+                let code = ix.str(s);
+                parse_codes(line, Some(code), &mut entries, |e| bad(f, line, code, e.kind));
+            }
+        }
+        b.push_file(FileId(f), &entries);
+    }
+    b
 }
 
 /// Collects per-file suppressions into a [`Suppressions`] table.

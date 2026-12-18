@@ -51,7 +51,7 @@ mod backend;
 #[cfg(test)]
 mod tests;
 
-pub use changes::{Changes, classify, inputs_of, update};
+pub use changes::{Changes, ProjectWatch, classify, inputs_of, update};
 pub use queue::{Batch, FLAG_DIR, Wait};
 
 use std::path::{Path, PathBuf};
@@ -118,10 +118,16 @@ impl Watcher {
     /// are fine, their events are reported once per path after deduplication).
     pub fn new<P: AsRef<Path>>(roots: &[P], opts: WatchOptions) -> Result<Watcher, WatchError> {
         let roots: Vec<PathBuf> = roots.iter().map(|r| r.as_ref().to_path_buf()).collect();
+        Self::start(&roots, roots.len(), opts)
+    }
+
+    /// The first `recursive` roots are project trees. The rest are parent
+    /// directories of individual inputs, which need no inotify subtree watches.
+    fn start(roots: &[PathBuf], recursive: usize, opts: WatchOptions) -> Result<Watcher, WatchError> {
         let queue = Arc::new(Queue::new(opts));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            let backend = backend::Backend::start(&roots, Arc::clone(&queue), &opts)?;
+            let backend = backend::Backend::start(roots, recursive, Arc::clone(&queue), &opts)?;
             Ok(Watcher { queue, backend })
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]

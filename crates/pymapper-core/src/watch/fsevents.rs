@@ -123,7 +123,7 @@ unsafe impl Send for Backend {}
 
 impl Backend {
     /// Starts watching `roots` (directories that exist), reporting into `queue`.
-    pub fn start(roots: &[PathBuf], queue: Arc<Queue>, _opts: &WatchOptions) -> Result<Backend, WatchError> {
+    pub fn start(roots: &[PathBuf], _recursive: usize, queue: Arc<Queue>, _opts: &WatchOptions) -> Result<Backend, WatchError> {
         let mut prefixes = Vec::with_capacity(roots.len());
         for r in roots {
             let canon = std::fs::canonicalize(r).map_err(|e| WatchError::Root(r.clone(), e))?;

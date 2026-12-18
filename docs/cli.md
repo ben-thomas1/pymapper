@@ -253,12 +253,19 @@ any extra digits needed to tell similar IDs apart. SARIF keeps the original
 `check -w` or `check --watch` checks once and then monitors the project root
 using FSEvents on macOS or inotify on Linux. Saved edits update the index and
 resolution incrementally. Rules run again on the updated program. Changes to
-project configuration cause a reload. Stop with Ctrl-C.
+project configuration, including a custom `--config FILE`, cause a reload.
+After a failed reload, correct the file to retry. Stop with Ctrl-C.
+
+With dead-code checks enabled, adding, replacing or deleting a file matching
+`analysis.config-evidence-globs` refreshes the evidence. The same ignore and
+exclusion rules apply as in a fresh check. The report written with `-o` is
+excluded to avoid feedback. Configured baselines and active coverage reports
+are watched even outside the project. Keep their parent directories in place.
 
 Watch mode skips PM501 and rejects duplication as the sole check. Third-party
 sources and the standard library are outside the watch scope. Restart after
-changing worker count, installing dependencies or adding configuration files
-that supply new evidence such as a YAML callback registry.
+changing worker count, installing dependencies or moving an external report
+directory. Unconfigured files outside the input trees are ignored.
 
 ## Explaining findings
 

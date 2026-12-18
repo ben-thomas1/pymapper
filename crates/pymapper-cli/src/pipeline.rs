@@ -20,11 +20,10 @@ use pymapper_core::analysis::dupes::{DupesParams, Fingerprints};
 use pymapper_core::cache::{self, Cache, CacheStats};
 use pymapper_core::config::{Config, Loaded};
 use pymapper_core::extract::config::ConfigEvidence;
-use pymapper_core::extract::facts::sup_kind;
 use pymapper_core::index::{self, Index, Inputs, LoadOptions};
 use pymapper_core::resolve::{Attribution, Imports, resolve_imports};
 use pymapper_core::roots::{self, ProjectUnits, RootOptions, Roots, Source};
-use pymapper_core::rules::{self, BadCodeKind, SuppressionsBuilder};
+pub use pymapper_core::rules::suppressions_builder;
 use pymapper_core::timing;
 use pymapper_core::walk::{self, PathList, WalkOptions};
 
@@ -132,7 +131,7 @@ pub fn load_unresolved(loaded: &Loaded, dupes: Option<DupesParams>) -> Unresolve
     let mut roots = discover(config, &loaded.project.root);
     let (files, pyprojects, mut configs, walk_errors) = timing::time("walk", || collect_files(&roots, loaded));
     if let Some(report) = &config.analysis.coverage {
-        exclude_file(&mut configs, report);
+        configs.exclude_file(report);
     }
     let (units, diags) = ProjectUnits::discover(&roots.project_root, roots.pyproject.as_ref(), &pyprojects);
     drop(pyprojects);
@@ -182,26 +181,9 @@ pub fn load_config_evidence(config: &Config, configs: &PathList) -> Option<Confi
 pub fn rewalk(roots: &Roots, loaded: &Loaded) -> (Inputs, PathList, usize) {
     let (files, _, mut configs, errors) = timing::time("walk", || collect_files(roots, loaded));
     if let Some(report) = &loaded.config.analysis.coverage {
-        exclude_file(&mut configs, report);
+        configs.exclude_file(report);
     }
     (Inputs::from_roots(roots, &files), configs, errors)
-}
-
-/// Removes `file` from `paths`: the same path, or another path to the same file (symlinks,
-/// hard links, `..`), compared by device and inode among the paths with the same file name.
-/// Used to keep the coverage report (`analysis.coverage`) out of the config-evidence files,
-/// whatever its contents: it names every function, executed or not.
-fn exclude_file(paths: &mut PathList, file: &Path) {
-    use std::os::unix::fs::MetadataExt;
-    let id = std::fs::metadata(file).ok().map(|m| (m.dev(), m.ino()));
-    let name = file.file_name();
-    paths.remove_if(|p| {
-        if p == file {
-            return true;
-        }
-        let Some(id) = id else { return false };
-        p.file_name() == name && std::fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == id)
-    });
 }
 
 /// Every file to load, in a deterministic order: walks of the sources (consecutive walks with
@@ -289,42 +271,4 @@ fn flush_walk(
         }
     }
     pending.clear();
-}
-
-/// Inline `# pymapper: ignore[...]` and F401 `# noqa` suppressions of every file, from the facts.
-/// Malformed codes suppress nothing; they, unknown codes and empty lists (`ignore[]`) are passed
-/// to `bad(file, line, code, kind)` (`code` is empty for an empty list), in file and line order.
-/// The caller may append pyproject suppressions above the index file ids before build.
-pub fn suppressions_builder(ix: &Index, mut bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
-    let mut b = SuppressionsBuilder::new();
-    let st = &ix.facts().suppressions;
-    let mut entries = Vec::new();
-    for f in 0..ix.file_count() {
-        let range = ix.file_facts(f).suppressions.range();
-        if range.is_empty() {
-            continue;
-        }
-        entries.clear();
-        let view = ix.file_view(f);
-        for r in range {
-            let line = st.line[r];
-            if st.kind[r] == sup_kind::NOQA_F401 {
-                entries.push(rules::noqa_f401(line));
-                continue;
-            }
-            if st.kind[r] == sup_kind::ALL {
-                rules::parse_codes(line, None, &mut entries, |_| {});
-            }
-            let codes = view.chain(st.codes[r]);
-            if st.kind[r] == sup_kind::CODES && codes.is_empty() {
-                bad(f, line, b"", BadCodeKind::Malformed);
-            }
-            for &s in codes {
-                let code = ix.str(s);
-                rules::parse_codes(line, Some(code), &mut entries, |e| bad(f, line, code, e.kind));
-            }
-        }
-        b.push_file(rules::FileId(f), &entries);
-    }
-    b
 }
