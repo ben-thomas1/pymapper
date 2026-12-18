@@ -670,25 +670,27 @@ fn standalone_wins_over_pyproject_with_warning() {
 }
 
 #[test]
-fn dotfile_precedence_and_legacy_detection() {
+fn discovery_ignores_hidden_config() {
     let t = TempDir::new();
     t.write("pymapper.toml", "threads = 1\n");
-    t.write(DOT_FILE, "threads = 2\n");
-    let l = load_in(&t.0, &Overrides::default());
-    assert_eq!(l.config.threads, 2);
-    assert_eq!(l.project.config_file.unwrap().0, t.0.join(DOT_FILE));
-    assert!(l.warnings[0].contains("takes precedence"));
-
-    let old = "[report]\nsort = \"cc\"\n[dead_code]\n[graph]\n";
-    t.write(DOT_FILE, old);
-    let l = load_in(&t.0, &Overrides::default());
+    t.write(".pymapper.toml", "threads = 2\n");
+    t.write("sub/.pymapper.toml", "[invalid");
+    let l = load_in(&t.0.join("sub"), &Overrides::default());
+    assert_eq!(l.project.config_file.unwrap().0, t.0.join("pymapper.toml"));
     assert_eq!(l.config.threads, 1);
-    assert!(l.warnings[0].contains("obsolete"));
-    assert!(load(&t.0, &Overrides { config_file: Some(DOT_FILE.into()), ..Overrides::default() }).is_err());
-    for invalid in [format!("preview = true\n{old}"), "[report]".to_owned(), "[report".to_owned()] {
-        t.write(DOT_FILE, &invalid);
-        assert!(load(&t.0, &Overrides::default()).is_err());
-    }
+    assert!(l.warnings.is_empty());
+
+    let explicit = Overrides { config_file: Some(".pymapper.toml".into()), ..Overrides::default() };
+    assert_eq!(load_in(&t.0, &explicit).config.threads, 2);
+}
+
+#[test]
+fn obsolete_hidden_config_is_silent() {
+    let t = TempDir::new();
+    t.write(".pymapper.toml", "[report]\n[dead_code]\n[graph]\n");
+    let l = load_in(&t.0, &Overrides::default());
+    assert!(l.project.config_file.is_none());
+    assert!(l.warnings.is_empty());
 }
 
 #[test]

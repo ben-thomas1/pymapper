@@ -56,10 +56,8 @@ to the resulting working directory. JSON and SARIF paths are project-relative.
 
 Discovery starts at the first path's directory or the working directory.
 Pymapper walks upwards and uses the nearest configuration. Within one directory
-the order is `.pymapper.toml`, `pymapper.toml`, then `[tool.pymapper]` in
-`pyproject.toml`. A discovered dotfile containing only the old `[report]`,
-`[dead_code]` and `[graph]` tables produces a migration warning and is skipped.
-Explicit files and all other discovered settings undergo strict validation.
+`pymapper.toml` takes precedence over `[tool.pymapper]` in `pyproject.toml`.
+Use `--config FILE` for a different filename.
 
 A configuration file's directory becomes the root, including when using
 `--config FILE`. Otherwise Pymapper prefers the outermost uv workspace, the

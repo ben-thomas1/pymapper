@@ -38,8 +38,6 @@ pub const TEMPLATE: &str = include_str!("../../../pymapper.toml.template");
 
 /// Standalone config file name (top-level keys, no `[tool.pymapper]` prefix).
 pub const STANDALONE_FILE: &str = "pymapper.toml";
-/// Dot-prefixed standalone config, also valid with the same syntax.
-pub const DOT_FILE: &str = ".pymapper.toml";
 /// Project file name; options live under `[tool.pymapper]`.
 pub const PYPROJECT_FILE: &str = "pyproject.toml";
 /// Default cache directory, relative to the project root.
@@ -1354,19 +1352,9 @@ type Found = (PathBuf, ConfigFileKind, String);
 fn discover(start: &Path, warnings: &mut Vec<String>) -> Result<Option<Found>, ConfigError> {
     for dir in start.ancestors() {
         let pyproject = dir.join(PYPROJECT_FILE);
-        for name in [DOT_FILE, STANDALONE_FILE] {
-            let standalone = dir.join(name);
-            if !standalone.is_file() {
-                continue;
-            }
+        let standalone = dir.join(STANDALONE_FILE);
+        if standalone.is_file() {
             let text = read(&standalone)?;
-            if name == DOT_FILE && parse::legacy_dotfile(&text) {
-                warnings.push(format!("ignoring obsolete {} (see `pymapper config --template`)", standalone.display()));
-                continue;
-            }
-            if name == DOT_FILE && dir.join(STANDALONE_FILE).is_file() {
-                warnings.push(format!("{} takes precedence over {STANDALONE_FILE}", standalone.display()));
-            }
             if pyproject.is_file() && pyproject_has_section(&read(&pyproject)?) {
                 warnings.push(format!(
                     "{} takes precedence; ignoring [tool.pymapper] in {}",

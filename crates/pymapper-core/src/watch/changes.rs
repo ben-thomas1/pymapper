@@ -30,6 +30,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use super::queue::{Batch, FLAG_DIR};
+use crate::config::{PYPROJECT_FILE, STANDALONE_FILE};
 use crate::incremental::{IndexDiff, Program, UpdateStats};
 use crate::index::{Index, Inputs};
 use crate::intern::FxHashSet;
@@ -59,7 +60,7 @@ impl Changes<'_> {
 }
 
 /// Files named like this change the configuration.
-const CONFIG_NAMES: [&[u8]; 3] = [b"pyproject.toml", b"pymapper.toml", b".pymapper.toml"];
+const CONFIG_NAMES: [&[u8]; 2] = [PYPROJECT_FILE.as_bytes(), STANDALONE_FILE.as_bytes()];
 /// Files named like this change what the walker lists.
 const IGNORE_NAMES: [&[u8]; 2] = [b".gitignore", b".ignore"];
 

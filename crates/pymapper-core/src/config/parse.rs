@@ -132,16 +132,6 @@ pub(super) fn pyproject_has_section(text: &str) -> Option<bool> {
     Some(tool_pymapper(doc.get_ref()).is_some())
 }
 
-/// The first CLI used a dotfile with these three tables and no other options.
-/// Mixed or malformed documents still go through normal validation.
-pub(super) fn legacy_dotfile(text: &str) -> bool {
-    let Ok(doc) = DeTable::parse(text) else { return false };
-    let t = doc.get_ref();
-    t.iter().count() == 3 && ["report", "dead_code", "graph"].iter().all(|key| {
-        get(t, key).is_some_and(|v| matches!(v.get_ref(), DeValue::Table(_)))
-    })
-}
-
 fn tool_pymapper<'a, 'i>(doc: &'a DeTable<'i>) -> Option<&'a Value<'i>> {
     let tool = get(doc, "tool")?;
     match tool.get_ref() {

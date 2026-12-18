@@ -88,10 +88,11 @@ evidence before deleting code. See [open correctness issues](ISSUES.md).
 
 ## Configuration
 
-`[tool.pymapper]` in `pyproject.toml`, or a standalone `.pymapper.toml` or `pymapper.toml` (top-level keys, no
-`[tool.pymapper]` header). Discovery walks up from the first path (else the working directory);
-the nearest config file applies. Precedence: defaults < config file < `--config 'KEY = VALUE'` <
-typed flags. Validation is strict (unknown keys are errors with file:line:col).
+Put settings directly in `pymapper.toml` or under `[tool.pymapper]` in `pyproject.toml`.
+Pymapper walks up from the first path or the working directory and uses the nearest
+configuration. In the same directory, `pymapper.toml` wins. Inline `--config 'KEY = VALUE'`
+overrides file settings, and typed flags take priority over both. Unknown keys produce
+an error with the file, line and column.
 
 A configuration file sets the project root to its own directory. Otherwise,
 Pymapper searches for a uv workspace, Git root or Python project. Nested

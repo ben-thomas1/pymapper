@@ -1,13 +1,13 @@
 # pymapper configuration template
 # ================================
 #
-# Copy this file to `pymapper.toml` or `.pymapper.toml` at your project root, or put the same options in
+# Copy this file to `pymapper.toml` at your project root, or put the same options in
 # `pyproject.toml` under `[tool.pymapper]` (sections become `[tool.pymapper.rules]`,
 # `[tool.pymapper.thresholds]`, `[[tool.pymapper.contracts]]`, ...). A standalone
 # `pymapper.toml` uses top-level keys only: do not add a `[tool.pymapper]` header to it.
 #
 # Discovery: pymapper walks up from the first path given on the command line (or the working
-# directory). In each directory it tries `.pymapper.toml`, `pymapper.toml`, then a
+# directory). In each directory it tries `pymapper.toml`, then a
 # `pyproject.toml` containing a `[tool.pymapper]` table. The directory holding the
 # config file is the project root. `--config FILE` picks a file explicitly, `--isolated` ignores
 # config files entirely.
