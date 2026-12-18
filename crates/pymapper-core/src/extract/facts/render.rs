@@ -210,6 +210,13 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_GLOBAL_READ => "global_read",
             _ if d.kind[i] == super::DECL_CONSTANT_ATTRIBUTE => "constant_attribute",
             _ if d.kind[i] == super::DECL_CONSTANT_RECEIVER => "constant_receiver",
+            _ if d.kind[i] == super::DECL_PASS_RECEIVER => "pass_receiver",
+            _ if d.kind[i] == super::DECL_LOOKUP_KEY => "lookup_key",
+            _ if d.kind[i] == super::DECL_LOOKUP_STEM => "lookup_stem",
+            _ if d.kind[i] == super::DECL_PASS_BOTH => "pass_receiver_key",
+            _ if (super::DECL_PASS_KEY..super::DECL_PASS_KEY_END).contains(&d.kind[i]) => {
+                ["key0", "key1", "key2", "key3", "key4", "key5", "key6", "key7"][(d.kind[i] - super::DECL_PASS_KEY) as usize]
+            }
             _ if d.kind[i] == super::DECL_DICTIONARY => "dictionary",
             _ if d.kind[i] == super::DECL_SCAN_BASE => "scan_base",
             _ if d.kind[i] == super::DECL_GLOBAL_LOOKUP => "global_lookup",

@@ -96,14 +96,50 @@ struct Lookup<'a> {
     suffix: &'a [u8],
     called: bool,
     test: bool,
+    /// The caller supplied the part before an underscore.
+    stem: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Forward<'a> {
+    /// The first parameter is the receiver. The key has fixed affixes.
+    Receiver(Lookup<'a>),
+    /// The second parameter supplies the first part of the key.
+    Stem,
+    /// A method reads the key from a positional parameter.
+    Argument(u8),
+}
+
+fn lookup(ix: &Index, f: FileId, row: usize) -> (Lookup<'_>, usize) {
+    use crate::extract::facts::{DECL_GETATTR_SUFFIX, DECL_LOOKUP_CALL};
+    let d = &ix.facts().decls;
+    let end = ix.file_facts(f).decls.range().end;
+    let mut i = row + 1;
+    let mut part = |kind| {
+        if i < end && d.kind[i] == kind {
+            i += 1;
+            ix.str(d.name[i - 1])
+        } else {
+            &[][..]
+        }
+    };
+    let pattern = Lookup {
+        prefix: part(DECL_GETATTR_PREFIX),
+        suffix: part(DECL_GETATTR_SUFFIX),
+        called: d.kind[row] == DECL_LOOKUP_CALL,
+        test: crate::analysis::testfiles::is_test_file(ix, f),
+        stem: false,
+    };
+    (pattern, i)
 }
 
 /// A computed attribute applies to its receiver and, for methods, its subclasses.
 /// Unknown receivers never turn a name pattern into a project-wide exemption.
 fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut FileInfo) {
-    use crate::extract::facts::{DECL_DICT_KEY, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN, DECL_GETATTR_SUFFIX, DECL_SCAN_BASE};
+    use crate::extract::facts::{DECL_DICT_KEY, DECL_LOOKUP, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN, DECL_LOOKUP_KEY, DECL_LOOKUP_STEM, DECL_PASS_BOTH, DECL_PASS_KEY, DECL_SCAN_BASE};
     use crate::resolve::Global;
     let mut lookups: FxHashMap<NodeId, Vec<Lookup<'_>>> = FxHashMap::default();
+    let mut helpers: FxHashMap<NodeId, Vec<Forward<'_>>> = FxHashMap::default();
     let d = &ix.facts().decls;
     let classes = g.resolved.classes();
     let included = &info.included;
@@ -112,7 +148,7 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
             return;
         }
         let end = ix.file_facts(f).decls.range().end;
-        let mut i = row + 1;
+        let i = row + 1;
         if i < end && d.kind[i] == DECL_DICT_KEY {
             if let Some(import) = owner.and_then(|v| ix.file(v)).and_then(|file| imp.global_import(file, d.name[i])) {
                 info.referenced_imports.push(import);
@@ -131,20 +167,7 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
             }
             return;
         }
-        let mut part = |kind| {
-            if i < end && d.kind[i] == kind {
-                i += 1;
-                ix.str(d.name[i - 1])
-            } else {
-                &[][..]
-            }
-        };
-        let pattern = Lookup {
-            prefix: part(DECL_GETATTR_PREFIX),
-            suffix: part(DECL_GETATTR_SUFFIX),
-            called: d.kind[row] == DECL_LOOKUP_CALL,
-            test: crate::analysis::testfiles::is_test_file(ix, f),
-        };
+        let (pattern, next) = lookup(ix, f, row);
         // An unconstrained test parameter can denote any attribute. It is
         // not evidence for every method in the production hierarchy.
         if pattern.test && pattern.prefix.is_empty() && pattern.suffix.is_empty() {
@@ -156,8 +179,30 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
                 list.push(pattern);
             }
         };
+        let params = || ix.file_view(f).params(d.scope[row]).map(|p| ix.facts().params.name[p]);
+        let mut helper = |kind| {
+            let list = helpers.entry(ix.def_node(f, d.scope[row])).or_default();
+            if !list.contains(&kind) {
+                list.push(kind);
+            }
+        };
         if let Some(target) = owner {
+            if next < end && d.kind[next] == DECL_LOOKUP_KEY && matches!(ix.str(d.name[row]), b"self" | b"cls")
+                && let Some(slot) = params().skip(1).take(8).position(|p| p == d.name[next])
+            {
+                helper(Forward::Argument(DECL_PASS_KEY + slot as u8));
+            }
             record(target);
+        } else if matches!(d.kind[row], DECL_LOOKUP | DECL_LOOKUP_CALL) && params().next() == Some(d.name[row]) {
+            if pattern.prefix.len().max(pattern.suffix.len()) >= 3 {
+                helper(Forward::Receiver(pattern));
+            } else if next < end && params().nth(1) == Some(d.name[next]) {
+                match d.kind[next] {
+                    DECL_LOOKUP_STEM => helper(Forward::Stem),
+                    DECL_LOOKUP_KEY => helper(Forward::Argument(DECL_PASS_BOTH)),
+                    _ => {}
+                }
+            }
         } else if d.kind[row] == DECL_LOOKUP_CHAIN && !pattern.test
             && pattern.prefix.len().max(pattern.suffix.len()) >= 3
         {
@@ -174,6 +219,9 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
             }
         }
     });
+    if !helpers.is_empty() {
+        forward(ix, g, included, &helpers, &mut lookups);
+    }
     if lookups.is_empty() {
         return;
     }
@@ -205,6 +253,67 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
     }
 }
 
+/// Join only direct positional arguments with a matching lookup in the
+/// resolved callee. A spelling alone must not protect unrelated classes.
+fn forward<'a>(
+    ix: &'a Index,
+    g: &DefGraph<'_>,
+    included: &[bool],
+    helpers: &FxHashMap<NodeId, Vec<Forward<'a>>>,
+    lookups: &mut FxHashMap<NodeId, Vec<Lookup<'a>>>,
+) {
+    use crate::extract::facts::{DECL_PASS_BOTH, DECL_PASS_KEY, DECL_PASS_RECEIVER};
+    use crate::resolve::{Confidence, Reason};
+    let mut passed = FxHashMap::default();
+    let d = &ix.facts().decls;
+    for f in 0..ix.file_count() {
+        if !included[f as usize] {
+            continue;
+        }
+        passed.clear();
+        for i in ix.file_facts(f).decls.range() {
+            if d.kind[i] == DECL_PASS_RECEIVER || (DECL_PASS_KEY..=DECL_PASS_BOTH).contains(&d.kind[i]) {
+                let key = (ix.def_node(f, d.scope[i]), d.name[i]);
+                let args = passed.entry(key).or_insert_with(Vec::new);
+                if args.len() < 32 {
+                    args.push(i);
+                }
+            }
+        }
+        if passed.is_empty() {
+            continue;
+        }
+        let view = ix.file_view(f);
+        for e in g.resolved.file_edges(f) {
+            if e.conf > Confidence::Likely || matches!(e.reason, Reason::Override | Reason::Decorator) {
+                continue;
+            }
+            let Some(patterns) = helpers.get(&e.dst) else { continue };
+            let chain = view.call_chain(e.site as usize);
+            let Some(&name) = chain.last() else { continue };
+            let Some(args) = passed.get(&(e.src, name)) else { continue };
+            let Some(class) = ix.parent(e.src).filter(|&v| ix.kind(v) == crate::index::NodeKind::Class) else { continue };
+            for &i in args {
+                let (arg, _) = lookup(ix, f, i);
+                for &spec in patterns {
+                    let p = match spec {
+                        Forward::Receiver(p) if chain.len() == 1 && d.kind[i] == DECL_PASS_RECEIVER =>
+                            Lookup { test: p.test || arg.test, ..p },
+                        Forward::Stem if chain.len() == 1 && d.kind[i] == DECL_PASS_RECEIVER && !arg.prefix.is_empty() =>
+                            Lookup { stem: true, ..arg },
+                        Forward::Argument(kind) if d.kind[i] == kind => arg,
+                        _ => continue,
+                    };
+                    let list = lookups.entry(class).or_default();
+                    if !list.contains(&p) {
+                        list.push(p);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn seed_matches(ix: &Index, seeds: &mut [u8], owner: NodeId, list: &[Lookup<'_>], inherited: bool) {
     let class = ix.kind(owner) == crate::index::NodeKind::Class;
     for v in ix.children(owner) {
@@ -213,7 +322,9 @@ fn seed_matches(ix: &Index, seeds: &mut [u8], owner: NodeId, list: &[Lookup<'_>]
         }
         let name = ix.name(v);
         for p in list {
-            if !name.starts_with(p.prefix) || !name.ends_with(p.suffix) || name.len() < p.prefix.len() + p.suffix.len() {
+            if !name.starts_with(p.prefix) || !name.ends_with(p.suffix) || name.len() < p.prefix.len() + p.suffix.len()
+                || p.stem && name.get(p.prefix.len()) != Some(&b'_')
+            {
                 continue;
             }
             let why = if !p.prefix.is_empty() {

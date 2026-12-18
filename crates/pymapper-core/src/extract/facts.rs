@@ -522,6 +522,17 @@ pub const DECL_PLUGIN_SUBPACKAGES: u8 = 22;
 /// Uppercase member after one or more DECL_CONSTANT_RECEIVER components.
 pub const DECL_CONSTANT_ATTRIBUTE: u8 = 23;
 pub const DECL_CONSTANT_RECEIVER: u8 = 24;
+/// A method passes its receiver as the first argument to this helper.
+pub const DECL_PASS_RECEIVER: u8 = 25;
+/// A parameter is the attribute key, or its first component before an underscore.
+pub const DECL_LOOKUP_KEY: u8 = 26;
+pub const DECL_LOOKUP_STEM: u8 = 27;
+/// Forwarded name template in one of the first eight positional arguments.
+/// The row names the callee and is followed by the known affixes.
+pub const DECL_PASS_KEY: u8 = 29;
+pub const DECL_PASS_KEY_END: u8 = DECL_PASS_KEY + 8;
+/// Both the receiver and a computed key are forwarded explicitly.
+pub const DECL_PASS_BOTH: u8 = DECL_PASS_KEY_END;
 
 /// Plain ASCII upper case with at least one letter, excluding dunder names.
 pub fn constant_name(name: &[u8]) -> bool {

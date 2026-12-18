@@ -175,6 +175,80 @@ fn computed_attributes_apply_only_to_the_receiver() {
 }
 
 #[test]
+fn dynamic_registration_follows_only_the_forwarded_receiver() {
+    let f = fx(&[
+        ("hooks.py", "def prepare(cls, key): return getattr(cls, '_eval_%s' % key, None)\n"),
+        ("app.py", r#"
+from hooks import prepare as install
+
+class Base:
+    def __init_subclass__(cls):
+        install(cls, 'size')
+
+class Child(Base):
+    def _eval_size(self): pass
+    def _other(self): pass
+
+class Unrelated:
+    def route(self, x): install(x, 'size')
+    def _eval_size(self): pass
+
+Child()
+Unrelated().route(None)
+"#),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("app:Child._eval_size")), level::DYNAMIC);
+    assert_eq!(dc.level(f.node("app:Child._other")), level::DEAD);
+    assert_eq!(dc.level(f.node("app:Unrelated._eval_size")), level::DEAD);
+}
+
+#[test]
+fn delegated_lookups_match_the_key_position_and_receiver() {
+    let f = fx(&[("app.py", r#"
+def via_prefix(obj, prefix, name):
+    key = '%s_%s' % (prefix, name)
+    return getattr(obj, key, None)
+
+class Base:
+    @staticmethod
+    def lookup(obj, key):
+        return getattr(obj, key, None)
+    def fetch(self, unused, key):
+        return getattr(self, key, None)
+    def run(self, name):
+        via_prefix(self, 'open', name)
+        if name:
+            key = 'read_%s' % name
+        else:
+            key = 'read_%s' % name.lower()
+        other = 'skip_' + name
+        self.fetch(other, key)
+        target = self
+        field = f'write_{name}'
+        Base.lookup(target, field)
+        target = object()
+        via_prefix(target, 'skip', name)
+
+class Child(Base):
+    def open_file(self): pass
+    def opener(self): pass
+    def read_file(self): pass
+    def write_file(self): pass
+    def skip_file(self): pass
+
+Child().run(input())
+"#)]);
+    let (dc, _) = f.app();
+    for name in ["open_file", "read_file", "write_file"] {
+        assert_eq!(dc.level(f.node(&format!("app:Child.{name}"))), level::DYNAMIC, "{name}");
+    }
+    for name in ["opener", "skip_file"] {
+        assert_eq!(dc.level(f.node(&format!("app:Child.{name}"))), level::DEAD, "{name}");
+    }
+}
+
+#[test]
 fn percent_dispatch_keeps_both_affixes_through_a_saved_lookup() {
     let f = fx(&[("app.py", r#"
 class Handler:
