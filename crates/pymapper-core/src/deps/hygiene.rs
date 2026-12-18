@@ -758,6 +758,17 @@ impl Context for HygieneContext<'_> {
         self.inner.write_root_dir(out);
     }
 
+    fn source_path(&self, file: FileId) -> Option<&Path> {
+        match self.decls.unit_of_file(file) {
+            Some(u) => Some(&self.decls.unit(u).path),
+            None => self.inner.source_path(file),
+        }
+    }
+
+    fn symbol_file(&self, sym: SymbolId) -> Option<FileId> {
+        self.inner.symbol_file(sym)
+    }
+
     fn write_symbol_id(&self, sym: SymbolId, out: &mut Vec<u8>) {
         self.inner.write_symbol_id(sym, out);
     }

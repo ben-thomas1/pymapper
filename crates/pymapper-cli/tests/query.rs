@@ -206,8 +206,8 @@ fn json_follows_the_check_conventions() {
     assert_eq!(
         lines[0],
         format!(
-            "{{\"version\":2,\"tool\":{{\"name\":\"pymapper\",\"version\":\"{}\"}},\"query\":\"callers\",\"target\":{{\"symbol\":\"app.util:helper\",\"kind\":\"function\",\"path\":\"app/util.py\",\"line\":1,\"col\":5}},\"depth\":1,\"results\":[",
-            env!("CARGO_PKG_VERSION")
+            "{{\"version\":2,\"tool\":{{\"name\":\"pymapper\",\"version\":\"{}\"}},\"root\":\"{}\",\"query\":\"callers\",\"target\":{{\"symbol\":\"app.util:helper\",\"kind\":\"function\",\"path\":\"app/util.py\",\"line\":1,\"col\":5}},\"depth\":1,\"results\":[",
+            env!("CARGO_PKG_VERSION"), p.dir.display()
         )
     );
     assert!(lines.contains(&"  {\"symbol\":\"app.main:run\",\"kind\":\"function\",\"path\":\"app/main.py\",\"line\":5,\"col\":5,\"confidence\":\"certain\",\"path_confidence\":\"certain\",\"dispatch\":false,\"depth\":1,\"via\":\"app.util:helper\",\"site\":{\"path\":\"app/main.py\",\"line\":6,\"col\":9},\"sites\":2},"), "{}", r.stdout);
@@ -225,7 +225,7 @@ fn json_follows_the_check_conventions() {
         a.extend(["--format", "json"]);
         let r = p.run(&a);
         r.expect_code(0);
-        let head = format!("{{\"version\":2,\"tool\":{{\"name\":\"pymapper\",\"version\":\"{}\"}},\"query\":\"{}\"", env!("CARGO_PKG_VERSION"), args[0]);
+        let head = format!("{{\"version\":2,\"tool\":{{\"name\":\"pymapper\",\"version\":\"{}\"}},\"root\":\"{}\",\"query\":\"{}\"", env!("CARGO_PKG_VERSION"), p.dir.display(), args[0]);
         assert!(r.stdout.starts_with(&head), "{args:?}: {}", r.stdout);
         assert!(r.stdout.ends_with("}\n"), "{args:?}: {}", r.stdout);
         assert_eq!(r.stdout.matches('{').count(), r.stdout.matches('}').count(), "{args:?}: {}", r.stdout);

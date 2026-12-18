@@ -195,14 +195,16 @@ impl<'w> Writer<'w> {
 
     // ---- JSON ----
 
-    /// `{"version":2,"tool":{...},"query":"<name>"` (the object is left open).
+    /// `{"version":2,"tool":{...},"root":"...","query":"<name>"` (the object is left open).
     pub fn json_header(&mut self, name: &str) {
         let b = self.out.buf();
         b.extend_from_slice(b"{\"version\":");
         push_num(b, u64::from(JSON_VERSION));
         b.extend_from_slice(b",\"tool\":{\"name\":\"pymapper\",\"version\":");
         push_str(b, env!("CARGO_PKG_VERSION").as_bytes());
-        b.extend_from_slice(b"},\"query\":");
+        b.extend_from_slice(b"},\"root\":");
+        push_str(b, self.base.as_os_str().as_bytes());
+        b.extend_from_slice(b",\"query\":");
         push_str(b, name.as_bytes());
     }
 

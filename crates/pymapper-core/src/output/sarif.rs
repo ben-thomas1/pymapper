@@ -4,26 +4,122 @@
 //!
 //! - `level`: error -> `error`, warning -> `warning`, info -> `note`.
 //! - Locations: `artifactLocation.uri` is the percent-encoded relative path with `uriBaseId`
-//!   `%SRCROOT%` (left undefined: consumers resolve it to the checkout root, which the paths
-//!   are relative to); `region.startLine` / `startColumn` when known, and `endLine` when the
-//!   span (the definition of a function / class finding, a duplicated block) ends on a later
-//!   line. The run declares `columnKind`
-//!   `unicodeCodePoints`; columns are byte columns, which are equal for ASCII line prefixes
-//!   (see the module docs of `output`).
+//!   `%SRCROOT%` (the absolute project root). The region uses one-based Unicode code points.
+//!   Omit columns that cannot be verified without the source.
 //! - `logicalLocations[0].fullyQualifiedName`: the symbol's stable qualified id.
 //! - `partialFingerprints["pymapperKey/v1"]`: hash of the baseline key (rule + stable id +
 //!   stable arguments), so code-scanning services track a finding across runs and edits.
 //! - `pymapperOccurrence/v1`: stable finding hash distinguishing repeated baseline keys.
 //! - `properties.confidence`: 0-100.
 
+use std::io::Read;
+
 use super::baseline::KeyBuf;
 use super::buf::{Out, push_hex64, push_u32};
-use super::json::{key, key_u32, push_str};
+use super::json::{PROJECT_URL, key, key_u32, push_str, rule_url, write_reasons};
 use super::Report;
-use crate::rules::{CODE_SPACE, FileId, Rule, Severity, SymbolId};
+use crate::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE};
+use crate::rules::{Arg, CODE_SPACE, FileId, Finding, Location, Rule, Severity, SymbolId};
 
 const SCHEMA: &str = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json";
-const INFO_URI: &str = "https://github.com/pymapper/pymapper";
+
+/// Findings arrive in file order. Only SARIF needs the source, and only one file at a time.
+#[derive(Default)]
+struct Columns {
+    file: Option<FileId>,
+    bytes: Vec<u8>,
+    starts: Vec<u32>,
+}
+
+impl Columns {
+    fn get(&mut self, r: &Report<'_>, loc: Location) -> Option<u32> {
+        if loc.col <= 1 {
+            return (loc.col == 1).then_some(1);
+        }
+        if self.file != Some(loc.file) {
+            self.file = Some(loc.file);
+            self.bytes.clear();
+            self.starts.clear();
+            let mut file = std::fs::File::open(r.ctx().source_path(loc.file)?).ok()?;
+            if file.read_to_end(&mut self.bytes).is_err() || self.bytes.len() > crate::lex::MAX_SOURCE_LEN {
+                self.bytes.clear();
+                return None;
+            }
+            if !self.bytes.is_ascii() {
+                self.starts.push(0);
+                crate::extract::lines::line_starts(&self.bytes, &mut self.starts);
+            }
+        }
+        if self.bytes.is_empty() {
+            return None;
+        }
+        if self.starts.is_empty() {
+            return Some(loc.col);
+        }
+        let start = *self.starts.get(loc.line as usize - 1)? as usize;
+        let prefix = self.bytes.get(start..start + loc.col as usize - 1)?;
+        let text = std::str::from_utf8(prefix).ok()?;
+        let text = if start == 0 { text.strip_prefix('\u{feff}').unwrap_or(text) } else { text };
+        Some(text.chars().count() as u32 + 1)
+    }
+}
+
+fn artifact(b: &mut Vec<u8>, path: &[u8]) {
+    b.extend_from_slice(b"{\"artifactLocation\":{\"uri\":\"");
+    if path.starts_with(b"/") {
+        b.extend_from_slice(b"file://");
+        push_uri(b, path);
+        b.extend_from_slice(b"\"}");
+    } else {
+        push_uri(b, path);
+        b.extend_from_slice(b"\",\"uriBaseId\":\"%SRCROOT%\"}");
+    }
+}
+
+fn related(r: &Report<'_>, f: &Finding, b: &mut Vec<u8>, tmp: &mut Vec<u8>) {
+    let extra = r.findings().extra(f);
+    if f.rule == DUPLICATE_CODE {
+        if let [Arg::File(file), Arg::U32(line), Arg::U32(end), _] = *extra {
+            tmp.clear();
+            r.ctx().write_root_path(file, tmp);
+            b.extend_from_slice(b",\"relatedLocations\":[{\"id\":1,\"message\":{\"text\":\"Other copy\"},\"physicalLocation\":");
+            artifact(b, tmp);
+            b.extend_from_slice(b",\"region\":{\"startLine\":");
+            push_u32(b, line);
+            key_u32(b, "endLine", end.max(line));
+            b.extend_from_slice(b"}}}]");
+        }
+    } else if f.rule == IMPORT_CYCLE {
+        let mut count = 0;
+        for &member in extra {
+            let Arg::Symbol(symbol) = member else { continue };
+            let Some(file) = r.ctx().symbol_file(symbol) else { continue };
+            if file == f.loc.file {
+                continue;
+            }
+            if count == 0 {
+                b.extend_from_slice(b",\"relatedLocations\":[");
+            } else {
+                b.push(b',');
+            }
+            count += 1;
+            b.extend_from_slice(b"{\"id\":");
+            push_u32(b, count);
+            b.extend_from_slice(b",\"message\":{\"text\":");
+            tmp.clear();
+            r.ctx().write_symbol_id(symbol, tmp);
+            push_str(b, tmp);
+            b.extend_from_slice(b"},\"physicalLocation\":");
+            tmp.clear();
+            r.ctx().write_root_path(file, tmp);
+            artifact(b, tmp);
+            b.extend_from_slice(b"}}");
+        }
+        if count > 0 {
+            b.push(b']');
+        }
+    }
+}
 
 fn level(s: Severity) -> &'static str {
     match s {
@@ -56,7 +152,7 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
     key(b, "version", false);
     push_str(b, env!("CARGO_PKG_VERSION").as_bytes());
     key(b, "informationUri", false);
-    push_str(b, INFO_URI.as_bytes());
+    push_str(b, PROJECT_URL.as_bytes());
     key(b, "rules", false);
     b.push(b'[');
     for (i, rule) in rules.iter().enumerate() {
@@ -67,6 +163,8 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
         push_code(b, *rule);
         key(b, "name", false);
         push_str(b, def.name.as_bytes());
+        key(b, "helpUri", false);
+        rule_url(b, *rule);
         key(b, "shortDescription", false);
         b.extend_from_slice(b"{\"text\":");
         push_str(b, def.summary.as_bytes());
@@ -86,7 +184,18 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
     let b = out.buf();
     b.extend_from_slice(if rules.is_empty() { b"]" } else { b"\n        ]" });
     b.extend_from_slice(b"}\n      },");
+    let mut root = Vec::new();
+    r.ctx().write_root_dir(&mut root);
+    if root.starts_with(b"/") {
+        b.extend_from_slice(b"\n      \"originalUriBaseIds\":{\"%SRCROOT%\":{\"uri\":\"file://");
+        push_uri(b, &root);
+        if !root.ends_with(b"/") {
+            b.push(b'/');
+        }
+        b.extend_from_slice(b"\"}},");
+    }
     b.extend_from_slice(b"\n      \"columnKind\": \"unicodeCodePoints\",\n      \"results\": [");
+    let mut columns = Columns::default();
 
     let mut msg = String::with_capacity(super::SCRATCH);
     let mut sym = Vec::with_capacity(super::SCRATCH);
@@ -111,14 +220,13 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
         b.push(b'}');
         if f.loc.file != FileId::NONE {
             key(b, "locations", false);
-            b.extend_from_slice(b"[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"");
-            push_uri(b, r.path(f));
-            b.extend_from_slice(b"\",\"uriBaseId\":\"%SRCROOT%\"}");
+            b.extend_from_slice(b"[{\"physicalLocation\":");
+            artifact(b, r.path(f));
             if f.loc.line > 0 {
                 b.extend_from_slice(b",\"region\":{\"startLine\":");
                 push_u32(b, f.loc.line);
-                if f.loc.col > 0 {
-                    key_u32(b, "startColumn", f.loc.col);
+                if let Some(column) = columns.get(r, f.loc) {
+                    key_u32(b, "startColumn", column);
                 }
                 if end > f.loc.line {
                     key_u32(b, "endLine", end);
@@ -138,6 +246,7 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
             push_str(b, &sym);
             b.extend_from_slice(b"}]}]");
         }
+        related(r, f, b, &mut sym);
         key(b, "partialFingerprints", false);
         b.extend_from_slice(b"{\"pymapperKey/v1\":\"");
         push_hex64(b, hash);
@@ -147,6 +256,7 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
         key(b, "properties", false);
         b.extend_from_slice(b"{\"confidence\":");
         push_u32(b, u32::from(f.confidence));
+        write_reasons(b, f);
         b.extend_from_slice(b"}}");
         out.maybe_flush();
     }

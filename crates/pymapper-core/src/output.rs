@@ -21,10 +21,8 @@
 //! Paths are shown relative to the context's display base: the working directory for the
 //! human, llm, concise and github formats, the project root for json and sarif (the CLI sets
 //! it, see [`IndexContext::relative_to`]). Baseline keys and finding ids always use paths
-//! relative to the project root. Columns are 1-based and counted in bytes from the start of the line
-//! (sources are not retained, so they are not converted to characters). They differ from
-//! character columns only when non-ASCII text precedes the finding on its line, which does not
-//! happen for definitions and imports (indentation is ASCII).
+//! relative to the project root. Columns are one-based byte offsets in all formats except
+//! SARIF, which uses Unicode code points and reads the relevant source on demand.
 //!
 //! A finding without a line prints `path: CODE message`; without a file, `CODE message`.
 //! Invalid UTF-8 in paths and qualified ids is replaced with U+FFFD everywhere (all formats and

@@ -186,6 +186,13 @@ Unknown locations or symbols can be null. Additional fields depend on the rule.
 - PM401–405 can give `reasons` for the score.
 - PM501 gives the `other` copy with its path, line range and enclosing symbol.
   Each copy can have a separate finding. The human report groups pairs.
+- `summary.rules` maps each reported rule code to its `count` and documentation `url`.
+
+SARIF declares the source root in `originalUriBaseIds` and gives one-based Unicode
+code point columns. It rereads each affected source file at most once to convert
+byte offsets. If that source is unavailable, it omits columns that need conversion.
+Related locations show the other duplicate or the other members of a cycle.
+Scored dead-code results include `properties.reasons`.
 
 ## Suppressions, per-file ignores, baselines
 
@@ -277,7 +284,8 @@ does not necessarily cause an import-time failure.
 
 ### Query output
 
-Choose `human`, `concise`, `json` or `llm`. For queries returning rows,
+Choose `human`, `concise`, `json` or `llm`. Graph query JSON includes the absolute
+project `root` for resolving relative paths. For queries returning rows,
 `--limit N` caps the displayed results (200 by default, 50 with `--llm`).
 Use `--limit 0` for all rows. `imports` applies the limit per direction.
 Use `--top` for summary rankings. `deps` limits the agent report only.

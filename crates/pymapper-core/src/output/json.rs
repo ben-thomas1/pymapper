@@ -41,6 +41,7 @@
 //! - `severity` is `info`, `warning` or `error`; `confidence` is 0-100.
 //! - `reasons` (optional, dead-code rules): machine-readable reasons for the confidence, e.g.
 //!   `["name-elsewhere"]`; absent when the finding has none.
+//! - `summary.rules` maps each visible code to the count and rule documentation URL.
 //! - `gated` counts findings with `confidence >= min_confidence` (these make the exit status 1).
 //! - Strings are UTF-8; invalid bytes in paths or names are replaced with U+FFFD.
 //!
@@ -59,7 +60,7 @@ use std::io::Write as _;
 use super::buf::{Out, push_u32};
 use super::{JSON_VERSION, Options, Report, Summary};
 use crate::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE};
-use crate::rules::{Arg, FileId, Finding, SymbolId, reason_names};
+use crate::rules::{Arg, CODE_SPACE, FileId, Finding, Rule, SymbolId, reason_names};
 
 /// Appends `s` as a JSON string literal (with quotes). Invalid UTF-8 becomes `�`.
 pub fn push_str(out: &mut Vec<u8>, s: &[u8]) {
@@ -223,6 +224,33 @@ fn write_details(r: &Report<'_>, f: &Finding, b: &mut Vec<u8>, scratch: &mut Vec
     }
 }
 
+pub(super) const PROJECT_URL: &str = "https://github.com/ben-thomas1/pymapper";
+
+pub(super) fn rule_url(b: &mut Vec<u8>, rule: Rule) {
+    b.push(b'"');
+    b.extend_from_slice(PROJECT_URL.as_bytes());
+    b.extend_from_slice(b"/blob/master/docs/rules.md#pm");
+    push_u32(b, u32::from(rule.code()));
+    b.push(b'-');
+    b.extend_from_slice(rule.def().name.as_bytes());
+    b.push(b'"');
+}
+
+pub(super) fn write_reasons(b: &mut Vec<u8>, f: &Finding) {
+    if f.reasons == 0 {
+        return;
+    }
+    key(b, "reasons", false);
+    b.push(b'[');
+    for (k, name) in reason_names(f).enumerate() {
+        if k > 0 {
+            b.push(b',');
+        }
+        push_str(b, name.as_bytes());
+    }
+    b.push(b']');
+}
+
 pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mut Out<'_>) {
     let mut msg = String::with_capacity(super::SCRATCH);
     let mut sym = Vec::with_capacity(super::SCRATCH);
@@ -245,6 +273,7 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         b.extend_from_slice(b",\"findings\":[");
     }
     let ids = r.ids();
+    let mut counts = [0u32; CODE_SPACE];
     let mut fix = String::with_capacity(super::SCRATCH);
     for (i, f) in r.iter().enumerate() {
         r.message(f, &mut msg);
@@ -254,6 +283,7 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         let b = out.buf();
         b.extend_from_slice(if i == 0 { b"\n  {\"code\":\"PM" } else { b",\n  {\"code\":\"PM" });
         let code = f.rule.code();
+        counts[code as usize] += 1;
         b.extend_from_slice(&[b'0' + (code / 100 % 10) as u8, b'0' + (code / 10 % 10) as u8, b'0' + (code % 10) as u8]);
         b.push(b'"');
         key(b, "id", false);
@@ -289,17 +319,7 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         key(b, "message", false);
         push_str(b, msg.as_bytes());
         write_details(r, f, b, &mut sym);
-        if f.reasons != 0 {
-            key(b, "reasons", false);
-            b.push(b'[');
-            for (k, name) in reason_names(f).enumerate() {
-                if k > 0 {
-                    b.push(b',');
-                }
-                push_str(b, name.as_bytes());
-            }
-            b.push(b']');
-        }
+        write_reasons(b, f);
         key(b, "fix", false);
         push_str(b, fix.as_bytes());
         b.push(b'}');
@@ -318,6 +338,25 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
     key_u32(b, "baselined", r.baselined());
     key_u32(b, "file_ignored", summary.filter.file_ignored);
     key_u32(b, "below_confidence_hidden", summary.filter.below_confidence.saturating_sub(below_shown));
-    b.extend_from_slice(b"}}\n");
+    key(b, "rules", false);
+    b.push(b'{');
+    let mut first = true;
+    for (code, count) in counts.into_iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        if !first {
+            b.push(b',');
+        }
+        first = false;
+        b.push(b'"');
+        super::buf::push_code(b, code as u16);
+        b.extend_from_slice(b"\":{\"count\":");
+        push_u32(b, count);
+        key(b, "url", false);
+        rule_url(b, Rule(code as u16));
+        b.push(b'}');
+    }
+    b.extend_from_slice(b"}}}\n");
     out.maybe_flush();
 }

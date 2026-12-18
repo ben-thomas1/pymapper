@@ -468,6 +468,23 @@ fn cache_is_written_reused_and_optional() {
 }
 
 #[test]
+fn sarif_uses_characters_and_json_keeps_byte_columns() {
+    let p = Project::new("columns");
+    p.file("app.py", "π = 0; import math\r\nx = '🍊'; import json\n");
+    let sarif = p.check(&["--select", "PM405", "--output-format", "sarif"]);
+    let text = &sarif.expect_code(1).stdout;
+    assert!(text.contains("\"startLine\":1,\"startColumn\":15"), "{text}");
+    assert!(text.contains("\"startLine\":2,\"startColumn\":17"), "{text}");
+    assert!(text.contains("\"originalUriBaseIds\""));
+    assert!(text.contains("\"reasons\":[\"no-references\"]"));
+    let json = p.check(&["--select", "PM405", "--output-format", "json"]);
+    let text = &json.expect_code(1).stdout;
+    assert!(text.contains("\"line\":1,\"col\":16"), "{text}");
+    assert!(text.contains("\"line\":2,\"col\":20"), "{text}");
+    assert!(text.contains("\"PM405\":{\"count\":2,\"url\":"), "{text}");
+}
+
+#[test]
 fn ids_remain_unique_when_paths_and_confidence_hide_a_collision() {
     let p = Project::new("id-prefix");
     // Both PM405 keys start with 7be6. Filtering by path or confidence hides one.

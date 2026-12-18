@@ -35,6 +35,14 @@ pub trait Context: ArgResolver {
     }
     /// Appends the absolute project root (empty when unknown; JSON `root`, the llm header).
     fn write_root_dir(&self, _out: &mut Vec<u8>) {}
+    /// Backing source for formats that need to convert byte offsets into character columns.
+    fn source_path(&self, _file: FileId) -> Option<&Path> {
+        None
+    }
+    /// Source file of a symbol, when known (for related locations).
+    fn symbol_file(&self, _sym: SymbolId) -> Option<FileId> {
+        None
+    }
     /// The node containing `sym` (a def's class, function or module; a module's package), or
     /// [`SymbolId::NONE`] (unknown or top). Used to attribute dead-code chains (llm format).
     fn parent_symbol(&self, _sym: SymbolId) -> SymbolId {
@@ -156,6 +164,14 @@ impl Context for IndexContext<'_> {
 
     fn write_root_dir(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(self.root);
+    }
+
+    fn source_path(&self, file: FileId) -> Option<&Path> {
+        (file.0 < self.index.file_count()).then(|| self.index.file_path(file.0))
+    }
+
+    fn symbol_file(&self, sym: SymbolId) -> Option<FileId> {
+        if self.valid_node(sym) { self.index.file(sym.0).map(FileId) } else { None }
     }
 
     fn write_symbol_id(&self, sym: SymbolId, out: &mut Vec<u8>) {
