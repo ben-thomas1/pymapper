@@ -326,6 +326,16 @@ fn if_conditions() {
 }
 
 #[test]
+fn grouped_main_guards() {
+    for expr in ["(__name__ == '__main__')", "(\"__main__\") == (__name__)", "((__name__) == ('__main__'))"] {
+        assert_eq!(blocks(&format!("if {expr}: pass\n")), "If MainGuard{ }If", "{expr}");
+    }
+    for expr in ["(__name__,) == '__main__'", "__name__() == '__main__'", "(__name__ == '__main__') or force"] {
+        assert_eq!(blocks(&format!("if {expr}: pass\n")), "If{ }If", "{expr}");
+    }
+}
+
+#[test]
 fn blocks_nested_in_defs_close_before_def_exit() {
     let src = "def f():\n    if a:\n        for b in c:\n            pass\nx = 1\n";
     assert_eq!(defs(src), "def f @1:4 L1 d0\nIf @2:4 {\nFor @3:8 {\n} For L4\n} If L4\nend def L4");

@@ -1,8 +1,9 @@
 //! Definitions: decorators, `def` / `async def`, `class`, PEP 695 type parameters.
 
 use super::events::{Base, Decorator, Def, DefKind, DiagKind, Param, ParamKind, Visitor};
-use super::expr::{S_ASSIGN, S_COLON, S_COMMA, Shape};
+use super::expr::{S_ASSIGN, S_CAPTURE, S_COLON, S_COMMA, Shape};
 use super::parser::Parser;
+use super::typing::{Binding, reference};
 use crate::lex::{Token, TokenKind as K};
 
 impl<V: Visitor> Parser<'_, V> {
@@ -12,13 +13,32 @@ impl<V: Visitor> Parser<'_, V> {
         let mut count = 0u32;
         while self.at(K::At) {
             let at = self.bump();
-            let shape = self.expr(0);
+            let shape = if self.at(K::LPar) {
+                self.tgt.clear();
+                self.expr(S_CAPTURE);
+                self.shape.clear();
+                if let Some((t, attr)) = reference(&self.tgt) {
+                    self.shape.push(t);
+                    self.shape.extend(attr);
+                    Shape::Name
+                } else {
+                    Shape::Other
+                }
+            } else {
+                self.expr(0)
+            };
             let (names, called): (&[Token], bool) = match shape {
                 Shape::Name => (&self.shape, false),
                 Shape::Call => (&self.shape, true),
                 _ => (&[], false),
             };
-            self.v.decorator(&Decorator { at, names, called });
+            let binding = match names {
+                [n] => self.typing.lookup(n.text(self.src)),
+                [m, n] => self.typing.dotted(m.text(self.src), n.text(self.src)),
+                _ => Binding::Other,
+            };
+            let overload = !called && binding == Binding::Overload;
+            self.v.decorator(&Decorator { at, names, called, overload });
             count += 1;
             match self.kind(0) {
                 K::Newline => {
@@ -86,13 +106,24 @@ impl<V: Visitor> Parser<'_, V> {
             has_return_annotation,
             depth: self.def_depth,
         });
-        self.def_body(DefKind::Function);
+        self.def_body(DefKind::Function, name);
     }
 
     /// Body of a definition (after its `:`), then `def_exit`.
-    fn def_body(&mut self, kind: DefKind) {
+    fn def_body(&mut self, kind: DefKind, name: Token) {
+        self.typing.bind(name.text(self.src), Binding::Other);
+        let outer = self.typing.bindings.len();
+        let class = self.typing.class;
         self.def_depth += 1;
+        self.typing.class = if kind == DefKind::Class { self.def_depth } else { 0 };
+        if kind == DefKind::Function {
+            for p in &self.params {
+                self.typing.bind(p.name.text(self.src), Binding::Other);
+            }
+        }
         self.suite();
+        self.typing.bindings.truncate(outer);
+        self.typing.class = class;
         self.def_depth -= 1;
         let end = self.end_here();
         self.v.def_exit(kind, end);
@@ -133,7 +164,7 @@ impl<V: Visitor> Parser<'_, V> {
             has_return_annotation: false,
             depth: self.def_depth,
         });
-        self.def_body(DefKind::Class);
+        self.def_body(DefKind::Class, name);
     }
 
     /// Class bases after `(` up to and including `)`. Returns the number of `base` events.

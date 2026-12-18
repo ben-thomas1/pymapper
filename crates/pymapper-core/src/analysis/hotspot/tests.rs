@@ -226,6 +226,30 @@ fn stubs_overloads_and_third_party_are_not_reported() {
 }
 
 #[test]
+fn overloads_follow_imports_and_shadowing() {
+    let mut cfg = config();
+    cfg.thresholds.max_params = 2;
+    let src = "\
+from typing import overload as sig
+import typing_extensions as t
+@((sig))
+def h(a: int, b: int, c: int) -> int: ...
+@(t.overload)
+def h(a: str, b: str, c: str) -> str: ...
+def h(a, b, c): return a
+def overload(f): return f
+@overload
+def actual(a, b, c): return c
+sig = overload
+@sig
+def another(a, b, c): return b
+";
+    let ix = fx(&[("m.py", src)]);
+    let (_, got) = run(&ix, &cfg);
+    assert_eq!(got, ["PM105 7:5 m:h 3 2", "PM105 10:5 m:actual 3 2", "PM105 13:5 m:another 3 2"]);
+}
+
+#[test]
 fn rule_selection_controls_findings_not_aggregates() {
     let ix = fx(&[("m.py", BRANCHY)]);
     let mut cfg = config();
