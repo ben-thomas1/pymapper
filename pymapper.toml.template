@@ -322,6 +322,10 @@
 # Treat [project.scripts], [project.gui-scripts], [project.entry-points] and
 # entry_points.txt targets as roots.
 # project-scripts = true
+#
+# Modules loaded at runtime from these directories or their descendants are
+# entry points. Functions inside them still need evidence of use.
+# plugin-dirs = []
 # cost: none.
 
 # ---------------------------------------------------------------------------------------------

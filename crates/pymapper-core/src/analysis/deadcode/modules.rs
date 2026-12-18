@@ -158,6 +158,64 @@ impl<'a> ModuleProp<'a> {
         ModuleProp { g, lv }
     }
 
+    /// An inferred scan is a possible module load, not evidence that all
+    /// definitions in the directory are reachable. Never walk extra files.
+    pub fn plugin_scans(&mut self, ix: &Index, imp: &Imports, units: &crate::roots::ProjectUnits,
+                        modes: &crate::reach::FileModes, included: &[bool], live: &[u8]) {
+        use std::os::unix::ffi::OsStrExt;
+        use crate::extract::facts::{DECL_PLUGIN_DIR, DECL_PLUGIN_TREE, DECL_PLUGIN_PACKAGE, DECL_PLUGIN_SUBPACKAGES};
+        use crate::intern::FxHashSet;
+        use crate::resolve::Global;
+
+        let mut direct = FxHashSet::default();
+        let mut recursive = FxHashSet::default();
+        let d = &ix.facts().decls;
+        for f in 0..ix.file_count() {
+            if !included[f as usize] {
+                continue;
+            }
+            for row in ix.file_facts(f).decls.range() {
+                let kind = d.kind[row];
+                if !matches!(kind, DECL_PLUGIN_DIR | DECL_PLUGIN_TREE | DECL_PLUGIN_PACKAGE | DECL_PLUGIN_SUBPACKAGES) {
+                    continue;
+                }
+                let scope = d.scope[row];
+                if scope == 0 && self.level(ix.file_node(f)).unwrap_or(0) == 0
+                    || live[ix.def_node(f, scope) as usize] == 0
+                {
+                    continue;
+                }
+                let dir = if matches!(kind, DECL_PLUGIN_PACKAGE | DECL_PLUGIN_SUBPACKAGES) {
+                    let Some(Global::Module(pkg)) = imp.global(ix, f, d.name[row]) else { continue };
+                    if ix.kind(pkg) != NodeKind::Package { continue; }
+                    let Some(directory) = ix.file(pkg).and_then(|file| ix.file_path(file).parent()) else { continue };
+                    directory.to_path_buf()
+                } else {
+                    let root = units.dir(modes.unit(f));
+                    let path = std::ffi::OsStr::from_bytes(ix.str(d.name[row]));
+                    let dir = crate::config::normalize(&root.join(path));
+                    if !dir.starts_with(root) || dir == root { continue; }
+                    dir
+                };
+                if matches!(kind, DECL_PLUGIN_TREE | DECL_PLUGIN_SUBPACKAGES) {
+                    recursive.insert(dir);
+                } else {
+                    direct.insert(dir);
+                }
+            }
+        }
+        if direct.is_empty() && recursive.is_empty() {
+            return;
+        }
+        for f in 0..ix.file_count() {
+            if !included[f as usize] { continue; }
+            let Some(parent) = ix.file_path(f).parent() else { continue };
+            if direct.contains(parent) || (!recursive.is_empty() && parent.ancestors().any(|p| recursive.contains(p))) {
+                self.raise(ix.file_node(f), level::DYNAMIC, Why::Dynamic);
+            }
+        }
+    }
+
     /// Level of module node `v` (`None` if `v` is not a package/module).
     pub fn level(&self, v: NodeId) -> Option<u8> {
         self.g.imports.local(v).map(|i| self.lv.level[i as usize])

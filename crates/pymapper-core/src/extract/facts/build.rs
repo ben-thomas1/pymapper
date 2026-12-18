@@ -1,6 +1,7 @@
 //! The fact-building visitor.
 
 mod namespace;
+mod plugins;
 
 use super::*;
 use crate::extract::events::{
@@ -84,7 +85,8 @@ pub(super) struct Scratch {
     /// (lambda depth, name, active in the body). Defaults read the outer scope.
     lambda_params: Vec<(u32, Token, bool)>,
     /// Loop targets take effect after the iterable, for the body only.
-    for_names: Vec<(usize, Scope, u32)>,
+    for_names: Vec<(usize, Scope, u32, u32)>,
+    scan_apis: Vec<plugins::Api>,
     scans: Vec<namespace::Scan>,
     /// Comprehension start, target hash, visible in filters.
     comprehensions: Vec<(u32, u32, bool)>,
@@ -270,6 +272,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     sc.conditional.clear();
     sc.lambda_params.clear();
     sc.for_names.clear();
+    sc.scan_apis.clear();
     sc.scans.clear();
     sc.comprehensions.clear();
     sc.export_strings.clear();
@@ -398,7 +401,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     }
 
     fn binding(&self, hash: u32) -> Binding {
-        if self.sc.for_names.iter().rev().any(|&(at, s, h)| h == hash && s == self.scope() && self.sc.blocks.len() > at)
+        if self.sc.for_names.iter().rev().any(|&(at, s, h, _)| h == hash && s == self.scope() && self.sc.blocks.len() > at)
             || self.sc.comprehensions.iter().rev().any(|&(_, h, active)| h == hash && active)
         {
             return Binding::Local;
@@ -419,7 +422,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         if binding != Binding::Visible || self.binding(hash) != Binding::Visible {
             let frame = self.sc.scopes.last_mut().expect("module scope");
             if binding == Binding::Visible {
-                self.sc.for_names.retain(|&(_, s, h)| s != frame.def || h != hash);
+                self.sc.for_names.retain(|&(_, s, h, _)| s != frame.def || h != hash);
             }
             frame.bound |= 1u64 << (hash & 63);
             self.sc.bound.insert((frame.def, hash), binding);
@@ -605,6 +608,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         if FULL || self.scope() == 0 {
             self.bind(identifier_hash(def.name.text(self.src)), Binding::Visible);
         }
+        if FULL && !self.sc.scan_apis.is_empty() {
+            self.scan_shadow(def.name);
+        }
         self.branch_pair = None;
         let parent = self.scope();
         let mut flags = 0;
@@ -702,6 +708,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         if self.sc.scopes.len() > 1
             && let Some(s) = self.sc.scopes.pop()
         {
+            while FULL && self.sc.scan_apis.last().is_some_and(|a| a.scope == s.def) {
+                self.sc.scan_apis.pop();
+            }
             let row = (self.base.defs + s.def) as usize;
             self.st.defs.end[row] = end.end;
             self.st.defs.end_line[row] = end.line;
@@ -989,6 +998,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         {
             self.caller_lookup(c.lpar);
         }
+        if !self.sc.for_names.is_empty() && !self.sc.scan_apis.is_empty() {
+            self.plugin_load(c);
+        }
         if !self.sc.scans.is_empty() {
             self.scan_call(c);
         }
@@ -1020,6 +1032,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             let h = identifier_hash(t.text(self.src));
             self.bind(h, Binding::Visible);
             self.sc.import_names.push((self.st.imports.len() as usize, h, t));
+            if FULL {
+                self.scan_import(i, t);
+            }
         }
         let module = self.chain(i.module);
         let name = i.name.map(|t| self.sym(t));
@@ -1159,7 +1174,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             self.dunder_all(a);
         }
         if a.kind == crate::extract::events::AssignKind::ForTarget && let [t] = a.target {
-            self.sc.for_names.push((self.sc.blocks.len(), scope, identifier_hash(t.text(self.src))));
+            self.sc.for_names.push((self.sc.blocks.len(), scope, identifier_hash(t.text(self.src)), a.op.start));
         }
         if let [name] = a.target
             && matches!(a.kind, crate::extract::events::AssignKind::Plain | crate::extract::events::AssignKind::Annotated)

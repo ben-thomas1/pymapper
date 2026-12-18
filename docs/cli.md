@@ -174,6 +174,23 @@ with their class. Pydantic models likewise retain known overrides such as
 local re-exports, with or without dependency source. Ordinary helpers remain
 eligible for findings. An additional unknown base can still lower their score.
 
+### Plugin discovery
+
+When Python code iterates over a known directory or a package's `__path__` and
+uses the loop variable in a module loader, PM404 treats the scanned files as
+possible imports. For example, `pkgutil.iter_modules(p.__path__)` covers direct
+children and `pkgutil.walk_packages(p.__path__)` includes subpackages.
+Literal `os.listdir`, `glob` and `Path.glob` scans use paths relative to the
+project unit. A directory listing alone supplies no evidence.
+
+For custom loaders declare the scanned trees explicitly. Paths use the
+project root. This marks modules and leaves unused helpers eligible for PM401.
+
+```toml
+[entrypoints]
+plugin-dirs = ["src/jobs/plugins"]
+```
+
 ### Dictionary lookups and registration
 
 Literal dictionary keys supply evidence for their own namespace. For

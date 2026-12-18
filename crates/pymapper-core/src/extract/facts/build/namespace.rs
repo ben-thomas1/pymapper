@@ -103,7 +103,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
                             Namespace::Globals => (DECL_GLOBAL_LOOKUP, receiver),
                             Namespace::Locals => return,
                         };
-                        if let Some(&(depth, s, variable)) = self.sc.for_names.last()
+                        if let Some(&(depth, s, variable, _)) = self.sc.for_names.last()
                             && depth == self.sc.blocks.len() && s == scope
                         {
                             self.sc.scans.push(Scan { depth, scope, variable, receiver, kind, subclass: None, invoked: false });

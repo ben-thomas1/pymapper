@@ -544,11 +544,13 @@ pub struct EntrypointConfig {
     /// Treat `[project.scripts]`, `[project.gui-scripts]`, `[project.entry-points]` and
     /// `entry_points.txt` targets as roots.
     pub project_scripts: bool,
+    /// Directories whose modules are loaded by a plugin manager at runtime.
+    pub plugin_dirs: Vec<PathBuf>,
 }
 
 impl Default for EntrypointConfig {
     fn default() -> Self {
-        EntrypointConfig { decorators: Vec::new(), bases: Vec::new(), names: Vec::new(), members: Vec::new(), project_scripts: true }
+        EntrypointConfig { decorators: Vec::new(), bases: Vec::new(), names: Vec::new(), members: Vec::new(), project_scripts: true, plugin_dirs: Vec::new() }
     }
 }
 

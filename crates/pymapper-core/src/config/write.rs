@@ -89,6 +89,7 @@ pub(super) fn to_toml(c: &Config) -> String {
     w.strs("names", &e.names);
     w.strs("members", &e.members);
     w.raw("project-scripts", e.project_scripts);
+    w.paths("plugin-dirs", &e.plugin_dirs);
 
     let a = &c.analysis;
     w.out.push_str("\n[analysis]\n");

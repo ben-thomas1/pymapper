@@ -505,6 +505,11 @@ pub const DECL_DICT_KEY: u8 = 16;
 pub const DECL_FRAME_NAME: u8 = 17;
 /// Requested attribute tested by a guard on the following getter return.
 pub const DECL_LAZY_GUARD: u8 = 18;
+/// A loader consumes the results of a directory scan or package enumeration.
+pub const DECL_PLUGIN_DIR: u8 = 19;
+pub const DECL_PLUGIN_TREE: u8 = 20;
+pub const DECL_PLUGIN_PACKAGE: u8 = 21;
+pub const DECL_PLUGIN_SUBPACKAGES: u8 = 22;
 
 // ---------------------------------------------------------------------------------------------
 // Tables

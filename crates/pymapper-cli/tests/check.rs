@@ -156,6 +156,33 @@ fn add_tangled(p: &Project, text: &str) {
 }
 
 #[test]
+fn plugin_scans_require_a_loader_using_the_loop_variable_and_stay_in_the_directory() {
+    let p = Project::new("plugin-scan");
+    p.file("pymapper.toml", "mode='application'\n")
+        .file("app.py", "import os, importlib\nfor name in os.listdir('jobs/plugins'):\n    importlib.import_module('jobs.plugins.' + name)\nif __name__=='__main__': pass\n")
+        .file("jobs/__init__.py", "")
+        .file("jobs/plugins/__init__.py", "")
+        .file("jobs/plugins/one.py", "")
+        .file("jobs/plugins/sub/__init__.py", "")
+        .file("jobs/plugins/sub/two.py", "")
+        .file("jobs/plugins_extra/__init__.py", "")
+        .file("jobs/plugins_extra/three.py", "");
+    let check = || p.check(&["--select", "PM404"]).stdout;
+    let out = check();
+    assert!(!out.contains("one.py") && out.contains("two.py") && out.contains("three.py"), "{out}");
+    p.file("app.py", "import pkgutil, importlib, jobs.plugins as p\nfor _, name, _ in pkgutil.walk_packages(p.__path__):\n    importlib.import_module(name)\n");
+    let out = check();
+    assert!(!out.contains("one.py") && !out.contains("two.py") && out.contains("three.py"), "{out}");
+    p.file("app.py", "import os, importlib\nfor name in os.listdir('jobs/plugins'):\n    importlib.import_module('unrelated')\n");
+    assert!(check().contains("one.py"));
+    p.file("app.py", "import os\nfrom importlib import import_module as load\ndef load(x): pass\nfor name in os.listdir('jobs/plugins'): load(name)\n");
+    assert!(check().contains("one.py"));
+    p.file("pymapper.toml", "mode='application'\n[entrypoints]\nplugin-dirs=['jobs/plugins']\n");
+    let out = check();
+    assert!(!out.contains("one.py") && !out.contains("two.py") && out.contains("three.py"), "{out}");
+}
+
+#[test]
 fn configured_reexport_reaches_the_implementation_and_retains_the_evidence_site() {
     let p = Project::new("reexport");
     p.file("app.py", "if __name__=='__main__': pass\n")

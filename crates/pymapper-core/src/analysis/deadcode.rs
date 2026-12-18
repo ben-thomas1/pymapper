@@ -471,6 +471,8 @@ pub struct DeadCodeOptions<'a> {
     /// [`is_library`] for the whole index without units).
     pub mode: Mode,
     pub unit_modes: &'a [(PathBuf, Mode)],
+    /// Paths explicitly loaded by an external plugin manager.
+    pub plugin_dirs: &'a [PathBuf],
     /// Ignore test roots, uses and findings, keeping the shared project index intact.
     pub production_only: bool,
     /// Explicit CLI paths for checking text fixtures on request.
@@ -494,7 +496,7 @@ pub struct DeadCodeOptions<'a> {
 impl Default for DeadCodeOptions<'_> {
     fn default() -> Self {
         DeadCodeOptions {
-            mode: Mode::Auto, unit_modes: &[], production_only: false, explicit: &[], units: None,
+            mode: Mode::Auto, unit_modes: &[], plugin_dirs: &[], production_only: false, explicit: &[], units: None,
             name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None,
         }
     }
@@ -532,6 +534,7 @@ impl<'a> DeadCodeOptions<'a> {
         DeadCodeOptions {
             mode: config.mode,
             unit_modes: &config.unit_modes,
+            plugin_dirs: &config.entrypoints.plugin_dirs,
             production_only: config.analysis.production_only,
             explicit: &[],
             units,
@@ -775,6 +778,15 @@ pub(crate) fn run(
         tests: !opts.production_only, excluded: &excluded, ..base
     };
     let mut roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
+    if !opts.plugin_dirs.is_empty() {
+        for f in 0..ix.file_count() {
+            if analysed_file(ix, f) && !super::testfiles::is_excluded(&excluded, f)
+                && opts.plugin_dirs.iter().any(|dir| ix.file_path(f).starts_with(dir))
+            {
+                roots.add(ix.file_node(f), root_kind::SCRIPT);
+            }
+        }
+    }
     let dynamic = opts.units.map(|u| roots.commands(ix, imp, &modes, u, &excluded)).unwrap_or_default();
     let (g, mut info) = timing::time("deadcode.graph", || {
         let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback, &excluded);
@@ -811,6 +823,9 @@ pub(crate) fn run(
         }
         lv.run(&g);
         let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included, &excluded);
+        if let Some(units) = opts.units {
+            mp.plugin_scans(ix, imp, units, &modes, &info.included, &lv.level);
+        }
         for r in &config_refs {
             mp.raise(r.owner, level::REFERENCED, Why::ConfigRef);
             if let Some(f) = ix.file(r.target) {
@@ -1169,6 +1184,7 @@ fn module_phrase(dc: &DeadCode, m: NodeId) -> (u32, u32) {
         Why::PossibleCall => (r::POSSIBLE_CALL_ONLY, IMP_POSSIBLE),
         Why::ScriptLike => (r::SCRIPT_LIKE, IMP_SCRIPT_LIKE),
         Why::ConfigName => (r::CONFIG_REFERENCE, IMP_CONFIG_NAME),
+        Why::Dynamic => (r::MODULE_DYNAMIC_ACCESS, IMP_MAYBE_UNUSED),
         Why::StringRef => (r::STRING_REFERENCE, IMP_MAYBE_UNUSED),
         Why::ConfigRef => (r::CONFIG_REFERENCE, IMP_MAYBE_UNUSED),
         Why::TestEvidence => (r::USED_ONLY_IN_TESTS, IMP_TESTS),
