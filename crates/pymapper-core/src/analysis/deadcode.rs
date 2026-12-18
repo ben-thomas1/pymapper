@@ -52,7 +52,8 @@
 //! | override -> the base method it overrides               | level of the override          |
 //! | def -> same-name siblings (property setters, conditional redefinitions, overloads) | level of the def |
 //! | scope -> child with an unknown decorator (may register it) | min(scope, [`level::DECORATED`]) |
-//! | class with an unloaded base -> its methods (may override a framework method) | min(class, [`level::EXTERNAL_BASE`]) |
+//! | class with an unknown unloaded base -> its methods (may override a framework method) | min(class, [`level::EXTERNAL_BASE`]) |
+//! | HTTP handler or Pydantic model -> known protocol hooks, including HTTP verb dispatch | level of the class |
 //! | module -> top-level definitions when its namespace is inspected | min(module, [`level::DYNAMIC`]) |
 //! | class -> methods matching a dynamic dispatch in the class hierarchy | min(class, [`level::DYNAMIC`]) |
 //! | module or class -> names matching a computed attribute's prefix and suffix | min(scope, [`level::DYNAMIC`]) |
@@ -208,6 +209,7 @@
 
 pub mod coverage;
 mod evidence;
+mod frameworks;
 mod imports;
 mod modules;
 mod prop;
