@@ -1088,6 +1088,16 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             true => (&c.names[c.names.len() - MAX_CHAIN..], Receiver::Unknown),
             false => (c.names, c.receiver),
         };
+        // A variable named self or cls can also hold an ordinary local.
+        // Respect assignments in source order, including rebinding in a method.
+        let recv = if matches!(recv, Receiver::SelfAttr | Receiver::ClsAttr)
+            && let Some(&head) = names.first()
+            && !matches!(self.binding(identifier_hash(self.text(head))), Binding::Receiver(0) | Binding::Visible)
+        {
+            Receiver::Dotted
+        } else {
+            recv
+        };
         let mut flags = receiver_u8(recv) << call_flags::RECEIVER_SHIFT;
         let hint = match (recv, names) {
             (Receiver::Unknown, [head, ..]) if names.len() < MAX_CHAIN => {

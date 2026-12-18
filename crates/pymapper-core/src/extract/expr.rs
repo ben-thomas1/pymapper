@@ -509,7 +509,10 @@ impl<V: Visitor> Parser<'_, V> {
                 s.impure += call as u32;
                 let (next_start, expr_start, callee_start) = if !call {
                     (self.peek(1).start, t.start, 0)
-                } else if s.chain_base == ChainBase::Plain && let (Some(first), Some(last)) = (self.chain.first(), self.chain.last()) {
+                } else if (s.chain_base == ChainBase::Plain || (self.chain.len() == 1
+                    && matches!(s.chain_base, ChainBase::SelfName | ChainBase::ClsName)))
+                    && let (Some(first), Some(last)) = (self.chain.first(), self.chain.last())
+                {
                     (last.end(), s.chain_start, first.start)
                 } else {
                     (0, s.chain_start, 0)

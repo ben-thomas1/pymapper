@@ -332,6 +332,9 @@ impl Cx<'_> {
         } else {
             self.name(loc, f, scope, head, 0)
         };
+        if head == hint && r.val == Val::Unknown(Reason::Parameter) {
+            return self.cls_param(loc, f, scope, head).map(|c| (c, Confidence::Likely));
+        }
         for step in names {
             r = self.attr(loc, r, step?, 0);
         }

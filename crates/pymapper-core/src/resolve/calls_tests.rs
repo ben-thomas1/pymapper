@@ -120,6 +120,38 @@ fn overloaded_calls_resolve_to_implementations() {
 }
 
 #[test]
+fn class_aliases_named_self_or_cls_use_their_actual_binding() {
+    let fx = cfx(&[("app.py", r#"
+class A:
+    def read(self): pass
+    @classmethod
+    def make(cls): return cls().read()
+    def change(self):
+        self.read()
+        self = B()
+        self.read()
+class B:
+    def read(self): pass
+    @staticmethod
+    def choose():
+        cls = A
+        return cls().read()
+
+def free():
+    self = B
+    self().read()
+    cls = A()
+    cls.read()
+"#)]);
+    let reads = |name: &str| fx.out(name).into_iter()
+        .filter(|s| s.contains(".read ")).map(|s| s.split_once(' ').unwrap().0.to_owned()).collect::<Vec<_>>();
+    assert_eq!(reads("app:A.make"), ["app:A.read"]);
+    assert_eq!(reads("app:A.change"), ["app:A.read", "app:B.read"]);
+    assert_eq!(reads("app:B.choose"), ["app:A.read"]);
+    assert_eq!(reads("app:free"), ["app:B.read", "app:A.read"]);
+}
+
+#[test]
 fn calls_on_constructor_results_keep_the_class_through_arguments() {
     let fx = cfx(&[
         ("lib.py", "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\nclass Holder:\n    def __init__(self): self.child = A()\n"),
