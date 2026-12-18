@@ -10,37 +10,37 @@
 
 [1;33mDead code[0m  18
   [1mapp.py[0m
-    [2m35:5[0m   function  dead_endpoint          never used                          [2m[preview] PM401-e3b2[0m
+    [2m35:5[0m   function  dead_endpoint          has no detected use                 [2m[preview] PM401-e3b2[0m
   [1mmiddleware/pipeline.py[0m
-    [2m21:5[0m   function  format_receipt         never used                          [2m[preview] PM401-61ec[0m
+    [2m21:5[0m   function  format_receipt         has no detected use                 [2m[preview] PM401-61ec[0m
   [1mmodels/base.py[0m
-    [2m12:9[0m   method    BaseModel.save         never used                          [2m[preview] PM403-7339[0m
+    [2m12:9[0m   method    BaseModel.save         has no detected use                 [2m[preview] PM403-7339[0m
   [1mmodels/order.py[0m
-    [2m15:9[0m   method    Order.archive          never used                          [2m[preview] PM403-d26a[0m
+    [2m15:9[0m   method    Order.archive          has no detected use                 [2m[preview] PM403-d26a[0m
   [1mmodels/product.py[0m
-    [2m10:9[0m   method    Product.display_price  never used                          [2m[preview] PM403-5d6b[0m
+    [2m10:9[0m   method    Product.display_price  has no detected use                 [2m[preview] PM403-5d6b[0m
   [1mmodels/user.py[0m
-    [2m10:9[0m   method    User.display_name      never used                          [2m[preview] PM403-0ad5[0m
+    [2m10:9[0m   method    User.display_name      has no detected use                 [2m[preview] PM403-0ad5[0m
   [1mrepo/product_repo.py[0m
-     [2m1:1[0m   module    repo.product_repo      never imported                      [2m[preview] PM404-d26e[0m
+     [2m1:1[0m   module    repo.product_repo      has no detected importers           [2m[preview] PM404-d26e[0m
   [1mrepo/user_repo.py[0m
-     [2m9:5[0m   function  delete_user            never used                          [2m[preview] PM401-5619[0m
+     [2m9:5[0m   function  delete_user            has no detected use                 [2m[preview] PM401-5619[0m
   [1mservices/auth.py[0m
-    [2m11:5[0m   function  make_validator         never used                          [2m[preview] PM401-5dad[0m
-    [2m29:5[0m   function  classify_token         never used                          [2m[preview] PM401-974d[0m
-    [2m34:5[0m   function  create_authenticator   never used                          [2m[preview] PM401-f0b1[0m
+    [2m11:5[0m   function  make_validator         has no detected use                 [2m[preview] PM401-5dad[0m
+    [2m29:5[0m   function  classify_token         has no detected use                 [2m[preview] PM401-974d[0m
+    [2m34:5[0m   function  create_authenticator   has no detected use                 [2m[preview] PM401-f0b1[0m
   [1mservices/pricing.py[0m
-    [2m53:5[0m   function  legacy_discount        never used                          [2m[preview] PM401-145e[0m
-    [2m57:7[0m   class     PromoEngine            never used                          [2m[preview] PM402-d424[0m
+    [2m53:5[0m   function  legacy_discount        has no detected use                 [2m[preview] PM401-145e[0m
+    [2m57:7[0m   class     PromoEngine            has no detected use                 [2m[preview] PM402-d424[0m
   [1mservices/user_service.py[0m
-    [2m22:5[0m   function  get_user_display       never used                          [2m[preview] PM401-f4f8[0m
+    [2m22:5[0m   function  get_user_display       has no detected use                 [2m[preview] PM401-f4f8[0m
   [1mutils/formatting.py[0m
-     [2m5:5[0m   function  format_currency        only used by unused code            [2m[preview] PM401-5fdd[0m
-     [2m9:5[0m   function  format_percentage      never used                          [2m[preview] PM401-04b6[0m
+     [2m5:5[0m   function  format_currency        referenced only from potentially unused code  [2m[preview] PM401-5fdd[0m
+     [2m9:5[0m   function  format_percentage      has no detected use                 [2m[preview] PM401-04b6[0m
   [1mutils/legacy_helpers.py[0m
-     [2m1:1[0m   module    utils.legacy_helpers   never imported                      [2m[preview] PM404-c008[0m
+     [2m1:1[0m   module    utils.legacy_helpers   has no detected importers           [2m[preview] PM404-c008[0m
   [1mutils/validation.py[0m
-    [2m15:5[0m   function  validate_range         never used                          [2m[preview] PM401-c422[0m
+    [2m15:5[0m   function  validate_range         has no detected use                 [2m[preview] PM401-c422[0m
 
 [2;33mUnused imports[0m  2
   [1mmiddleware/pipeline.py[0m
@@ -48,5 +48,6 @@
   [1mservices/pricing.py[0m
      [2m1:8[0m   json                                                                 [2m[preview] PM405-4ed8[0m
 
+Dead-code mode: application ([project.scripts] in pyproject.toml)
 26 findings in 15 files (23 files checked) · architecture 2 · complexity 1 function · dead code 18 · unused imports 2
 10 more below confidence 80 (use --confidence 0 to show them)

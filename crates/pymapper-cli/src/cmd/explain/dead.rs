@@ -11,10 +11,10 @@ use pymapper_core::index::{NodeId, NodeKind};
 use pymapper_core::reach::root_kind;
 use pymapper_core::resolve::Confidence;
 use pymapper_core::roots::Origin;
-use pymapper_core::rules::dead_code::reason;
+use pymapper_core::rules::dead_code::reason::{self, description as reason_text};
 use pymapper_core::rules::{Finding, reason_names};
 
-use super::doc::{Doc, Sources, word_lines};
+use super::doc::{Doc, Source, Sources, word_lines};
 use super::{Cx, qid_arg, shell_word};
 use crate::cmd::query::{Pair, locate};
 
@@ -23,40 +23,6 @@ const MAX_APPEARANCES: usize = 12;
 /// Callers, importers and chain members listed at most.
 const MAX_ROWS: usize = 15;
 
-/// What a confidence reason means (the names `check` prints).
-pub fn reason_text(name: &str) -> &'static str {
-    match name {
-        "no-references" => "nothing refers to it at all",
-        "only-used-by-unused-code" => "its only references come from code that is itself unused",
-        "name-in-same-file" => "its name occurs elsewhere in its own file (not as a resolved call)",
-        "name-in-importer" => "its name occurs in a file that imports it or its module",
-        "name-elsewhere" => "its name occurs in some other file (attribute, identifier, string, config)",
-        "possible-call-only" => "reached only through `possible` calls (a guess from a unique method name)",
-        "module-dynamic-access" => "its module uses dynamic access (getattr with a variable, globals(), __getattr__, ...)",
-        "dynamic-base" => "a loaded base class's module uses dynamic access (name-based dispatch)",
-        "getattr-prefix" => "its name starts with the constant prefix of a dynamic getattr",
-        "unknown-decorator" => "it carries a decorator that may register it",
-        "external-base" => "a method of a class whose base is not loaded (may override a framework method)",
-        "exported" => "listed in __all__ or re-exported",
-        "library-public-not-in-all" => "a public name outside the public API (library mode)",
-        "library-api-method" => "a public method of a class outside the public API (library mode)",
-        "config-reference" => "named in a config file (YAML, TOML, JSON, ...)",
-        "string-reference" => "its dotted path occurs in a string literal",
-        "script-like" => "a module outside any regular package (may be run as a script)",
-        "star-imported" => "another module star-imports this file",
-        "init-reexport" => "an __init__.py re-export (application mode)",
-        "package-init" => "in an __init__.py",
-        "init-submodule" => "a submodule import in an __init__.py (often for side effects)",
-        "type-checking-import" => "under `if TYPE_CHECKING:`",
-        "conditional-import" => "a conditional import",
-        "external-override" => "overrides a method of a third-party or stdlib base class",
-        "used-only-in-tests" => "its name occurs only in test code (test-only API)",
-        "never-executed" => "the coverage report shows its code never ran",
-        "value-reference" => "reachable code also reads the name as a value (for example a callback)",
-        "dynamic-exports" => "the module computes __all__ and may export this import",
-        _ => "",
-    }
-}
 
 /// The bare name of `v` (its qualified id's last segment, without a `#N` suffix).
 pub fn bare_name(cx: &Cx<'_>, v: NodeId) -> String {
@@ -126,7 +92,7 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
         callers(cx, doc, v);
     }
     let name = bare_name(cx, v);
-    appearances(cx, doc, sources, v, &name);
+    appearances(cx, doc, v, &name);
     if f.reasons & (reason::MODULE_DYNAMIC_ACCESS | reason::GETATTR_PREFIX | reason::DYNAMIC_BASE) != 0
         && let Some(path) = &path
     {
@@ -149,13 +115,13 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
     doc.section("Verify");
     let root = cx.root_arg(doc);
     doc.line(&format!(
-        "grep -rnw {} {root} --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache",
+        "grep -rnw --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache -- {} {root}",
         shell_word(&name)
     ));
     if module {
-        doc.line(&format!("grep -rn {} {root} --exclude-dir=.venv  (dotted path in strings or config)", shell_word(&ix.qid_string(v))));
+        doc.line(&format!("grep -rnF --exclude-dir=.venv -- {} {root}", shell_word(&ix.qid_string(v))));
     } else {
-        doc.line(&format!("pymapper analyze callers {}", qid_arg(ix, v)));
+        doc.line(&format!("{} analyze callers {}", super::command(cx, doc), qid_arg(ix, v)));
     }
 }
 
@@ -218,7 +184,7 @@ fn liveness(cx: &Cx<'_>, c: NodeId) -> String {
         if cx.items[p].confidence < cx.min_confidence {
             return format!("below the gate ({}, confidence {})", cx.ids.get(p), cx.items[p].confidence);
         }
-        return format!("itself unused ({}, confidence {})", cx.ids.get(p), cx.items[p].confidence);
+        return format!("also flagged ({}, confidence {})", cx.ids.get(p), cx.items[p].confidence);
     }
     match cx.dead {
         Some(dc) if dc.level(c) >= 100 => "live".to_owned(),
@@ -242,33 +208,45 @@ fn importers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
 }
 
 /// Lines of first-party files where `name` occurs as a word (outside the definition line).
-fn appearances(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, v: NodeId, name: &str) {
+fn appearances(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, name: &str) {
     let ix = cx.ix;
     let own = ix.file(v).zip(def_lines(cx, v).map(|d| d.1));
-    let mut hits: Vec<(u32, u32)> = Vec::new();
+    let mut sample = Vec::new();
+    let mut hits = 0;
+    let mut unreadable = 0u32;
+    // This search can cover millions of lines. Keep only the excerpts for display.
     for fl in 0..ix.file_count() {
         if ix.file_origin(fl) != Origin::FirstParty {
             continue;
         }
-        let Some(src) = sources.get(ix.file_path(fl)) else { continue };
-        for n in word_lines(src, name) {
-            if own != Some((fl, n)) {
-                hits.push((fl, n));
+        let path = ix.file_path(fl);
+        let Some(src) = Source::read(path) else {
+            unreadable += 1;
+            continue;
+        };
+        for n in word_lines(&src, name) {
+            if own == Some((fl, n)) {
+                continue;
+            }
+            hits += 1;
+            if sample.len() < MAX_APPEARANCES {
+                sample.push(format!("  {}:{n}: {}", doc.rel(path), clip(src.line(n).trim())));
             }
         }
     }
-    if hits.is_empty() {
-        doc.line(&format!("name `{name}`: appears nowhere else in the analysed Python files"));
+    if unreadable > 0 {
+        doc.line(&format!("partial text search: {unreadable} unreadable files"));
+    }
+    if hits == 0 {
+        doc.line(&format!("name `{name}`: no other matching lines in the files read"));
         return;
     }
-    doc.line(&format!("name `{name}` appears on {} other line{} (text search, any context):", hits.len(), if hits.len() == 1 { "" } else { "s" }));
-    for &(fl, n) in hits.iter().take(MAX_APPEARANCES) {
-        let path = ix.file_path(fl).to_path_buf();
-        let text = sources.get(&path).map_or(String::new(), |s| s.line(n).trim().to_owned());
-        doc.line(&format!("  {}:{n}: {}", doc.rel(&path), clip(&text)));
+    doc.line(&format!("name `{name}` appears on {hits} other line{} (text search, any context):", if hits == 1 { "" } else { "s" }));
+    for excerpt in &sample {
+        doc.line(excerpt);
     }
-    if hits.len() > MAX_APPEARANCES {
-        doc.line(&format!("  ... {} more", hits.len() - MAX_APPEARANCES));
+    if hits > sample.len() {
+        doc.line(&format!("  ... {} more", hits - sample.len()));
     }
 }
 
@@ -339,8 +317,7 @@ fn roots(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
     }
 }
 
-/// What deleting `v` takes with it: contained definitions, the chain of code only it uses,
-/// and the imports that name it.
+/// Contained definitions, existing candidates and imports to inspect before removal.
 fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
     let ix = cx.ix;
     doc.section("Effect of deleting it");
@@ -348,7 +325,8 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
     if inside > 0 {
         doc.line(&format!("removes {inside} contained definition{} with it", if inside == 1 { "" } else { "s" }));
     }
-    // Code reached from it whose only references come from unused code.
+    // Existing candidates reachable from this definition. Removing a caller alone
+    // says nothing about the reachability of a shared helper.
     let mut chain: Vec<NodeId> = Vec::new();
     let mut queue: Vec<NodeId> = ix.subtree(v).collect();
     let mut head = 0;
@@ -359,20 +337,36 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
             if dispatch || ix.subtree(v).contains(&w) || chain.contains(&w) {
                 continue;
             }
-            let dead_ref = cx.finding_on(w, |g| (401..=404).contains(&g.rule.code()) && g.reasons & reason::ONLY_USED_BY_UNUSED_CODE != 0);
+            let dead_ref = cx.finding_on(w, |g| (401..=404).contains(&g.rule.code())
+                && g.confidence >= cx.min_confidence && g.reasons & reason::ONLY_USED_BY_UNUSED_CODE != 0);
             if dead_ref.is_some() {
                 chain.push(w);
                 queue.push(w);
+                if chain.len() == 64 { break; }
             }
         }
     }
     if chain.is_empty() {
-        doc.line("no other code becomes unused (nothing it calls is used only by unused code)");
+        doc.line("no other flagged callees found");
     } else {
-        doc.line(&format!("also unused once it goes ({}):", chain.len()));
+        doc.line(&format!("already flagged callees to review separately ({}):", chain.len()));
         for &w in chain.iter().take(MAX_ROWS) {
             let id = cx.finding_on(w, |g| (401..=404).contains(&g.rule.code())).map_or(String::new(), |p| format!(" {}", cx.ids.get(p)));
             doc.line(&format!("  {} at {}{id}", ix.qid_string(w), cx.def_at(doc, w)));
+            let mut others = cx.q.direct_callers(w).filter(|&(c, _, dispatch)| !dispatch && c != w && !ix.subtree(v).contains(&c));
+            if let Some((caller, confidence, _)) = others.next() {
+                doc.line(&format!("    other caller: {} [{}] at {}", ix.qid_string(caller), confidence.as_str(), cx.def_at(doc, caller)));
+                let remaining = others.count();
+                if remaining != 0 {
+                    doc.line(&format!("    ... {remaining} more callers"));
+                }
+            }
+        }
+        if chain.len() > MAX_ROWS {
+            doc.line(&format!("... {} more candidates", chain.len() - MAX_ROWS));
+        }
+        if chain.len() == 64 {
+            doc.line("search stopped at 64 candidates");
         }
     }
     // Import statements that name it (they break or become unused).
@@ -392,7 +386,7 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
     if rows.is_empty() {
         doc.line("no import statement names it");
     } else {
-        doc.line(&format!("import statements to remove with it ({}):", rows.len()));
+        doc.line(&format!("imports to review before removal ({}):", rows.len()));
         for &(fl, line) in rows.iter().take(MAX_ROWS) {
             doc.line(&format!("  {}:{line}", doc.rel(ix.file_path(fl))));
         }
@@ -401,8 +395,11 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
 
 /// Notebooks and compiled extensions under the project root: code pymapper does not read.
 pub fn blind_spots(cx: &Cx<'_>, doc: &mut Doc) {
-    let (notebooks, natives) = count_unscanned(cx.root);
+    let (notebooks, natives, partial) = count_unscanned(cx.root, 100_000);
     doc.section("Blind spots");
+    if partial {
+        doc.line("partial counts: unreadable paths or the 100,000-entry scan limit");
+    }
     doc.line(&format!(
         "not scanned in this repository: {notebooks} notebook{} (.ipynb), {natives} compiled extension{} (.so/.pyd); callbacks passed as values, getattr/string dispatch and calls from C are not edges",
         if notebooks == 1 { "" } else { "s" },
@@ -412,20 +409,31 @@ pub fn blind_spots(cx: &Cx<'_>, doc: &mut Doc) {
 
 /// `(notebooks, compiled extensions)` under `root`, skipping hidden directories, virtualenvs,
 /// caches and build output. Bounded: stops counting after 100 000 entries.
-fn count_unscanned(root: &Path) -> (usize, usize) {
+fn count_unscanned(root: &Path, limit: usize) -> (usize, usize, bool) {
     const SKIP: [&str; 6] = ["node_modules", "venv", "site-packages", "__pycache__", "build", "dist"];
     let (mut nb, mut so, mut seen) = (0, 0, 0usize);
     let mut stack = vec![root.to_path_buf()];
+    let mut partial = false;
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.flatten() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            partial = true;
+            continue;
+        };
+        for entry in rd {
+            let Ok(e) = entry else {
+                partial = true;
+                continue;
+            };
             seen += 1;
-            if seen > 100_000 {
-                return (nb, so);
+            if seen > limit {
+                return (nb, so, true);
             }
             let name = e.file_name();
             let name = name.to_string_lossy();
-            let Ok(ft) = e.file_type() else { continue };
+            let Ok(ft) = e.file_type() else {
+                partial = true;
+                continue;
+            };
             if ft.is_dir() {
                 if !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
                     stack.push(e.path());
@@ -437,7 +445,15 @@ fn count_unscanned(root: &Path) -> (usize, usize) {
             }
         }
     }
-    (nb, so)
+    (nb, so, partial)
+}
+
+#[cfg(test)]
+#[test]
+fn blind_spot_counts_mark_limits_and_unreadable_roots() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(count_unscanned(root, 0).2);
+    assert!(count_unscanned(&root.join("Cargo.toml"), 10).2);
 }
 
 /// The unused-import explanation: the statement, its kind, `__all__` / re-export status and
@@ -486,19 +502,25 @@ pub fn unused_import(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Find
     let in_all = exports.clone().any(|r| ix.str(ix.facts().exports[r]) == name.as_bytes());
     doc.line(&format!(
         "__all__: {}",
-        if exports.is_empty() { "not defined".to_owned() } else if in_all { "lists it".to_owned() } else { "defined, does not list it".to_owned() }
+        if in_all { "lists it" }
+        else if ix.file_facts(fl).has(pymapper_core::extract::facts::file_flags::ALL_DYNAMIC) { "computed dynamically" }
+        else if ix.file_facts(fl).has(pymapper_core::extract::facts::file_flags::ALL_DEFINED) { "defined, does not list it" }
+        else { "not defined" }
     ));
     if let Some(src) = sources.get(&path) {
         let other: Vec<u32> = word_lines(src, &name).into_iter().filter(|&n| n != f.loc.line).collect();
         if other.is_empty() {
-            doc.line(&format!("`{name}` appears nowhere else in the file (not in code, strings, annotations or cast())"));
+            doc.line(&format!("`{name}` appears nowhere else on other lines of this file"));
         } else {
-            doc.line(&format!("`{name}` also appears on line{} {} (text only: strings or comments)", if other.len() == 1 { "" } else { "s" }, join_nums(&other)));
+            doc.line(&format!("`{name}` also appears on line{} {} (text matches, including possible imports)", if other.len() == 1 { "" } else { "s" }, join_nums(&other)));
         }
+    } else {
+        doc.line("source unavailable for text search");
     }
     blind_spots(cx, doc);
     doc.section("Verify");
-    doc.line(&format!("grep -nw {} {}", shell_word(&name), shell_word(&doc.rel(&path))));
+    let file = if crate::settings().changed_dir { path.display().to_string() } else { doc.rel(&path) };
+    doc.line(&format!("grep -nw -- {} {}", shell_word(&name), shell_word(&file)));
 }
 
 /// `1, 5, 9` (at most 10, then `...`).

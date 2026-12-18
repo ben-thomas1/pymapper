@@ -126,7 +126,11 @@ impl Cx<'_> {
 
     /// The project root as a shell argument.
     pub fn root_arg(&self, doc: &Doc) -> String {
-        shell_word(&doc.rel(self.root))
+        if crate::settings().changed_dir {
+            shell_word(&self.root.to_string_lossy())
+        } else {
+            shell_word(&doc.rel(self.root))
+        }
     }
 }
 
@@ -295,7 +299,7 @@ fn family(f: &Finding) -> Family {
     }
 }
 
-/// `PM401-3fa2 · Dead code · unused-function: function legacy_discount is never used`
+/// `PM401-3fa2 · Dead code · unused-function: function legacy_discount has no detected use`
 fn head_line(cx: &Cx<'_>, pos: usize) -> String {
     let f = cx.items[pos];
     let category = f.rule.category().map_or("Other", Category::title);
@@ -403,10 +407,11 @@ fn explain_symbol(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, target: &str) {
         render(cx, doc, &group);
     }
     let id = qid_arg(ix, v);
+    let pm = command(cx, doc);
     doc.next(&if hits.is_empty() {
-        format!("no findings on it; `pymapper analyze callers {id}` and `pymapper analyze impact {id}` before changing it")
+        format!("check `{pm} analyze callers {id}` and `{pm} analyze impact {id}` before changing it")
     } else {
-        format!("`pymapper explain <id>` for one finding · `pymapper analyze impact {id}` before changing it")
+        format!("`{pm} explain <id>` for one finding · `{pm} analyze impact {id}` before changing it")
     });
 }
 
@@ -501,20 +506,35 @@ fn suppression(cx: &Cx<'_>, doc: &mut Doc, f: &Finding) {
     }
 }
 
+fn command(cx: &Cx<'_>, doc: &Doc) -> String {
+    let root = cx.root_arg(doc);
+    let mut command = if root == "." { "pymapper".into() } else { format!("pymapper -C {root}") };
+    let options = &crate::settings().overrides;
+    if options.isolated {
+        command.push_str(" --isolated");
+    } else if let Some(file) = &options.config_file {
+        let file = doc.absolute(file);
+        command.push_str(" --config ");
+        command.push_str(&shell_word(&file.to_string_lossy()));
+    }
+    command
+}
+
 /// The next-step line after one finding.
 fn next_step(cx: &Cx<'_>, doc: &Doc, pos: usize) -> String {
     let f = cx.items[pos];
     let sym = Cx::node(f).map(|v| qid_arg(cx.ix, v));
+    let pm = command(cx, doc);
     match (family(f), sym) {
-        (Family::DeadCode, Some(s)) => format!("run the Verify command, then delete it with what Effect lists · `pymapper analyze callers {s}` to double-check"),
-        (Family::Complexity, Some(s)) => format!("`pymapper analyze impact {s}` before refactoring · re-run `pymapper explain {}` afterwards", cx.ids.get(pos)),
-        (Family::Cycle | Family::Contract, _) => "`pymapper analyze cycles --llm` for every cycle · `pymapper analyze imports <module>` for one module's imports".to_owned(),
-        _ => format!("`pymapper check --llm {}` to see what is left", cx.root_arg(doc)),
+        (Family::DeadCode, Some(s)) => format!("review other callers and dynamic uses before removal · `{pm} analyze callers {s}` to double-check"),
+        (Family::Complexity, Some(s)) => format!("`{pm} analyze impact {s}` before refactoring · re-run `{pm} explain {}` afterwards", cx.ids.get(pos)),
+        (Family::Cycle | Family::Contract, _) => format!("`{pm} analyze cycles --llm` for every cycle · `{pm} analyze imports <module>` for one module's imports"),
+        _ => format!("`{pm} check --select {} --llm` to recheck this rule", f.rule),
     }
 }
 
 /// A symbol as a shell argument (quoted when it holds `#`).
 pub(crate) fn qid_arg(ix: &Index, v: NodeId) -> String {
     let id = ix.qid_string(v);
-    if id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) { id } else { format!("'{id}'") }
+    if id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) { id } else { shell_word(&id) }
 }

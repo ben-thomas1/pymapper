@@ -96,9 +96,8 @@
 //! ([`crate::rules::dead_code::reason`]: `no-references`, `only-used-by-unused-code`,
 //! `name-elsewhere`, `possible-call-only`, `module-dynamic-access`, ...), and the message
 //! names the strongest one: "is never used" only when nothing refers to the node at all.
-//! A PM401-PM403 finding that is only used by unused code also carries one *referrer* (the
-//! smallest calling node, else the importing module, else a subclass) as an extra argument, so
-//! the llm output can show a dead chain as one decision ("root X; also dead if X goes: A, B").
+//! A PM401-PM403 candidate with a single direct caller can be grouped with that caller.
+//! Multiple callers keep a shared helper independent of either caller's report.
 //!
 //! So, at the default gate, a def is reported when nothing reaches it, or when only a
 //! library-mode public name keeps it (confidence 80). A function reached only through a
@@ -895,9 +894,8 @@ fn unit_flags_of(ix: &Index, roots: &RootSet, modes: &FileModes, included: &[boo
 
 /// Defs below [`level::LIVE`] that something refers to, live or not: a `certain` / `likely`
 /// call or decorator edge from another def, an import of an included file, or a loaded
-/// subclass. Their findings say "only used by unused code" rather than "never used". Each maps
-/// to one referrer (for dead-chain grouping in the output): the smallest calling node, else the
-/// importing module, else the subclass. O(nodes + call edges + import rows + class bases); one
+/// subclass. Multiple calling scopes use NONE, so removing one caller never
+/// appears to make its shared helper redundant. O(nodes + call edges + import rows + class bases); one
 /// map entry per referenced def below [`level::LIVE`].
 fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], included: &[bool]) -> FxHashMap<NodeId, NodeId> {
     let n = ix.node_count();
@@ -910,12 +908,13 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
         let labels = rev.neighbour_labels(v);
         let mut first = NONE;
         for (i, &w) in rev.neighbours(v).iter().enumerate() {
-            if w != v && labels[i] == prop::CALL && w < first {
+            if w != v && labels[i] == prop::CALL {
                 first = w;
+                break;
             }
         }
         if first != NONE {
-            out.insert(v, first);
+            out.insert(v, if labels.len() == 1 { first } else { NONE });
         }
     }
     for f in 0..ix.file_count() {
@@ -1149,7 +1148,7 @@ fn findings(
                 let (phrase, reasons) = def_wording(dc, v, by.is_some(), not_executed(v));
                 let args = [Arg::Symbol(SymbolId(v)), Arg::Phrase(phrase)];
                 // Extra: the referrer of a def only used by unused code (dead-chain grouping).
-                let extra = by.filter(|_| dc.origin(v) != Why::Value).map(|w| [Arg::Symbol(SymbolId(w))]);
+                let extra = by.filter(|&w| w != NONE && conf == 100).map(|w| [Arg::Symbol(SymbolId(w))]);
                 out.push_full(rule, at, 0, SymbolId(v), conf, reasons, &args, extra.as_ref().map_or(&[][..], |e| &e[..]));
                 dc.stats.findings[slot] += 1;
             }

@@ -50,24 +50,23 @@ may be run as a script) and for modules imported only from such modules. With a 
 module that was imported is never reported and the doubt of one that never was is divided by 3 \
 (40 becomes 80; reason `never-executed`).";
 
-/// Wordings of PM401-PM403, indexed by the `USE_*` phrase constants. "is never used" only when
-/// nothing refers to the definition at all; otherwise the wording names the strongest evidence
-/// that keeps the confidence below 100 (the `reasons` of the finding carry the full set).
+/// Wordings of PM401-PM403, indexed by the `USE_*` phrase constants. Name the strongest
+/// evidence we have, with the full set exposed through the finding’s reason flags.
 const USE: &[&str] = &[
-    "is never used",
-    "is only used by unused code",
+    "has no detected use",
+    "is referenced only from potentially unused code",
     "is only used by code that may be unused",
     "has no resolved callers (name appears elsewhere)",
     "has no resolved callers (name appears in its own file)",
     "has no resolved callers (name appears in a file that imports it)",
-    "has only possible callers (unique method name, unresolved receiver)",
+    "has only possible callers",
     "has no resolved callers (an unknown decorator may register it)",
     "has no resolved callers (may override a method of an unloaded base class)",
     "has no resolved callers (dynamic attribute access may reach it)",
     "has no resolved callers (matches a dynamic `getattr` prefix)",
-    "is only exported (`__all__` or a re-export), never used",
-    "is never used (public name outside the public API)",
-    "is never used (public method; instances may reach callers)",
+    "is exported without a detected use",
+    "has no detected use outside its declaration (public name outside the public API)",
+    "has no detected use (public method on an instance that may escape)",
     "has no resolved callers (name appears in a config file)",
     "has no resolved callers (named with its module in a config file)",
     "has no resolved callers (name appears only in tests)",
@@ -76,8 +75,8 @@ const USE: &[&str] = &[
 ];
 /// Wordings of PM404, indexed by the `IMP_*` phrase constants.
 const IMPORTED: &[&str] = &[
-    "is never imported",
-    "is only imported by unused modules",
+    "has no detected importers",
+    "is imported only by potentially unused modules",
     "is only imported by modules that may be unused",
     "is not imported (name appears elsewhere)",
     "is only reached through possible calls",
@@ -180,6 +179,41 @@ pub mod reason {
     /// Module-level public name which a computed `__all__` may export.
     pub const DYNAMIC_EXPORTS: u32 = 1 << 27;
 
+    /// What a confidence reason means (the names `check` prints).
+    pub fn description(name: &str) -> &'static str {
+        match name {
+            "no-references" => "no reference found in the analysed inputs",
+            "only-used-by-unused-code" => "known references come from code that may itself be unused",
+            "name-in-same-file" => "its name occurs elsewhere in its own file (not as a resolved call)",
+            "name-in-importer" => "its name occurs in a file that imports it or its module",
+            "name-elsewhere" => "its name occurs in some other file (attribute, identifier, string, config)",
+            "possible-call-only" => "only speculative call targets link to this definition",
+            "module-dynamic-access" => "its module uses dynamic access (getattr with a variable, globals(), __getattr__, ...)",
+            "dynamic-base" => "a loaded base class's module uses dynamic access (name-based dispatch)",
+            "getattr-prefix" => "its name starts with the constant prefix of a dynamic getattr",
+            "unknown-decorator" => "it carries a decorator that may register it",
+            "external-base" => "a method of a class whose base is not loaded (may override a framework method)",
+            "exported" => "listed in __all__ or re-exported",
+            "library-public-not-in-all" => "a public name outside the public API (library mode)",
+            "library-api-method" => "a public method of a class outside the public API (library mode)",
+            "config-reference" => "named in a config file (YAML, TOML, JSON, ...)",
+            "string-reference" => "its dotted path occurs in a string literal",
+            "script-like" => "a module outside any regular package (may be run as a script)",
+            "star-imported" => "another module star-imports this file",
+            "init-reexport" => "an __init__.py re-export (application mode)",
+            "package-init" => "in an __init__.py",
+            "init-submodule" => "a submodule import in an __init__.py (often for side effects)",
+            "type-checking-import" => "under `if TYPE_CHECKING:`",
+            "conditional-import" => "a conditional import",
+            "external-override" => "overrides a method of a third-party or stdlib base class",
+            "used-only-in-tests" => "its name occurs only in test code (test-only API)",
+            "never-executed" => "the coverage report lists its code as unexecuted",
+            "value-reference" => "reachable code also reads the name as a value (for example a callback)",
+            "dynamic-exports" => "the module computes __all__ and may export this import",
+            _ => "",
+        }
+    }
+
     /// Names of the bits, lowest first (as rendered in output).
     pub const NAMES: &[&str] = &[
         "no-references",
@@ -219,13 +253,13 @@ pub(super) const RULES: &[RuleDef] = &[
     RuleDef {
         code: codes::UNUSED_FUNCTION.0,
         name: "unused-function",
-        summary: "Module-level or nested function that is never used",
+        summary: "Module-level or nested function with no detected live use",
         message: "function `{0}` {1}",
         args: SYMBOL_USE,
         explanation: "The function is not reachable from any root: nothing live calls it, references \
 it, re-exports it or registers it (decorator entry points, presets).\n\n\
-Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`).",
-        fix: "delete `{0}` if nothing uses it by name, or declare how it is used (`[entrypoints]`, a preset, `__all__`)",
+Fix: check for external callers, then remove it or declare how it is used (`[entrypoints]`, a preset, `__all__`).",
+        fix: "verify callers of `{0}` before removing it, or declare how it is used (`[entrypoints]`, a preset, `__all__`)",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Graph,
@@ -237,15 +271,15 @@ Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`)
     RuleDef {
         code: codes::UNUSED_CLASS.0,
         name: "unused-class",
-        summary: "Class that is never instantiated, subclassed or referenced",
+        summary: "Class with no detected live use",
         message: "class `{0}` {1}",
         args: SYMBOL_USE,
         explanation: "No live code instantiates, subclasses or references the class, and no \
 entry-point rule (base class, decorator, name) marks it as used. While PM402 is enabled, its \
 methods are not reported separately unless they look less live than the class (higher \
 confidence); suppressing the class finding (inline or `per-file-ignores`) hides them too.\n\n\
-Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`).",
-        fix: "delete `{0}` if nothing uses it by name, or declare how it is used (`[entrypoints]`, a preset, `__all__`)",
+Fix: check for external callers, then remove it or declare how it is used (`[entrypoints]`, a preset, `__all__`).",
+        fix: "verify callers of `{0}` before removing it, or declare how it is used (`[entrypoints]`, a preset, `__all__`)",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Graph,
@@ -257,14 +291,14 @@ Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`)
     RuleDef {
         code: codes::UNUSED_METHOD.0,
         name: "unused-method",
-        summary: "Method of a live class that is never called",
+        summary: "Method of a live class with no detected live call",
         message: "method `{0}` {1}",
         args: SYMBOL_USE,
         explanation: "The class is live but this method is never called through the class, its \
 instances, `self` / `cls` / `super()`, or as an override of a live method in a base class. \
 Dunder and protocol methods are always live.\n\n\
-Fix: delete it, or declare how it is used.",
-        fix: "delete `{0}` if nothing calls it by name, or declare how it is used",
+Fix: check for external callers, then remove it or declare how it is used.",
+        fix: "verify dispatch and framework hooks before removing `{0}`, or declare how it is used",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Graph,
@@ -286,7 +320,7 @@ While PM404 is enabled, the module's defs and imports are reported only when the
 live than the module (higher confidence); suppressing the module finding (`ignore[PM404]` on \
 line 1 or `per-file-ignores`) hides them too.\n\n\
 Fix: delete the module, or declare it as an entry point.",
-        fix: "delete module `{0}` if nothing loads it by name, or declare it as an entry point",
+        fix: "check dynamic and external imports before removing module `{0}`, or declare it as an entry point",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Graph,
@@ -299,7 +333,7 @@ Fix: delete the module, or declare it as an entry point.",
         code: codes::UNUSED_IMPORT.0,
         name: "unused-import",
         summary: "Import that neither its module nor any importer of that module uses",
-        message: "`{0}` is imported but never used",
+        message: "import `{0}` has no detected use",
         args: &[ArgKind::Name],
         explanation: "Unlike per-file linters, this also follows re-exports: an import counts as used \
 when another module imports the name from here or accesses it as `module.name`. A shadowing \

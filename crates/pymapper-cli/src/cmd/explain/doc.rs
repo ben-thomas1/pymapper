@@ -39,6 +39,10 @@ impl Doc {
         RelPath(path, &self.cwd).to_string()
     }
 
+    pub fn absolute(&self, path: &Path) -> std::path::PathBuf {
+        self.cwd.join(path)
+    }
+
     /// A top-level heading: llm `# text`, human the text.
     pub fn title(&mut self, text: &str) {
         if self.llm {
@@ -120,11 +124,15 @@ pub struct Source {
 }
 
 impl Source {
+    pub fn read(path: &Path) -> Option<Source> {
+        std::fs::read(path).ok().map(|bytes| Source::new(&bytes))
+    }
+
     fn new(bytes: &[u8]) -> Source {
         let text = String::from_utf8_lossy(bytes).into_owned();
         let mut starts = vec![0];
         for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
+            if b == b'\n' || (b == b'\r' && text.as_bytes().get(i + 1) != Some(&b'\n')) {
                 starts.push(i + 1);
             }
         }
@@ -162,7 +170,7 @@ impl Sources {
     pub fn get(&mut self, path: &Path) -> Option<&Source> {
         self.files
             .entry(path.to_path_buf())
-            .or_insert_with(|| std::fs::read(path).ok().map(|b| Source::new(&b)))
+            .or_insert_with(|| Source::read(path))
             .as_ref()
     }
 }

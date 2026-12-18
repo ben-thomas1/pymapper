@@ -83,7 +83,7 @@ fn category_layout() {
         "\n    20:9   method    Big.run                  has no resolved callers (an unknown decorator may register it) \
          (confidence 40: unknown-decorator)  [preview] PM403-"
     ), "{got}");
-    assert!(got.contains("\n    30:5   function  helper_with_a_long_name  never used"), "{got}");
+    assert!(got.contains("\n    30:5   function  helper_with_a_long_name  has no detected use"), "{got}");
     assert!(got.contains("\n     1:8   os   "), "{got}");
     assert!(!got.contains('`'), "{got}");
 }
@@ -126,7 +126,7 @@ fn file_layout() {
     // pkg/alpha.py sorts before pkg/zeta.py; findings by line.
     assert!(got.starts_with("pkg/alpha.py\n     1:1   coupling       pkg.alpha  fan-out 12>10"), "{got}");
     let zeta = got.find("\n\npkg/zeta.py\n").expect("zeta");
-    assert!(got.contains("\n    30:5   dead code      function helper_with_a_long_name  never used"), "{got}");
+    assert!(got.contains("\n    30:5   dead code      function helper_with_a_long_name  has no detected use"), "{got}");
     let first = got[zeta + 2..].lines().nth(1).expect("first zeta line");
     assert!(first.starts_with("     1:8   unused import  os"), "{first}");
     assert!(got.contains("\n    12:5   complexity     handle  McCabe 14>10"), "{got}");

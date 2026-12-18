@@ -326,9 +326,8 @@ impl Setup {
             Some(path) => Some(timing::time("coverage", || load_coverage(ix, path, root))?),
             None => None,
         };
-        // The llm header states the dead-code mode of every unit, as `--stats` does.
-        let llm = config.output_format == OutputFormat::Llm;
-        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || llm)?;
+        let show_modes = matches!(config.output_format, OutputFormat::Llm | OutputFormat::Human);
+        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || show_modes)?;
         let hygiene = input.roots.filter(|_| engine.should_run(Pass::Deps))
             .map(|roots| Hygiene::analyse(self, input, roots, &mut findings));
         let decls = hygiene.as_ref().map(|h| &h.decls);
@@ -493,7 +492,7 @@ impl Setup {
             }
             let mut opts = Options::from_config(config, args.output_file.is_none() && io::stdout().is_terminal());
             opts.footer = !crate::quiet();
-            let notes = LlmNotes::new(self, &modes, files_checked, files_total);
+            let notes = ReportNotes::new(self, &modes, files_checked, files_total);
             let summary = Summary { files_checked, filter, notes: RunNotes {
                 incomplete, ..notes.as_run_notes(self.plan.deps_only, args)
             } };
@@ -586,25 +585,30 @@ fn write_statistics(report: &Report<'_>, format: OutputFormat, out: &mut dyn Wri
 
 /// Owned text behind the [`RunNotes`] of the llm header: the root as reached from the working
 /// directory, the dead-code mode per unit, the skipped rules and the path filter.
-struct LlmNotes {
+#[derive(Default)]
+struct ReportNotes {
     root: String,
     modes: Vec<String>,
     skipped: Vec<String>,
     filter: String,
 }
 
-impl LlmNotes {
+impl ReportNotes {
     /// `modes`: the lines of `analyse` (`<unit dir>: <mode> (<why>)`, `.` for the root unit);
     /// a single unit's line loses its `.: ` prefix.
-    fn new(setup: &Setup, modes: &[String], files_checked: u32, files_total: u32) -> LlmNotes {
-        if setup.config().output_format != OutputFormat::Llm {
-            return LlmNotes { root: String::new(), modes: Vec::new(), skipped: Vec::new(), filter: String::new() };
+    fn new(setup: &Setup, modes: &[String], files_checked: u32, files_total: u32) -> ReportNotes {
+        let format = setup.config().output_format;
+        if !matches!(format, OutputFormat::Llm | OutputFormat::Human) {
+            return ReportNotes::default();
         }
-        let root = RelPath(setup.root(), &setup.cwd).to_string();
         let modes = match modes {
             [one] => vec![one.strip_prefix(".: ").unwrap_or(one).to_owned()],
             _ => modes.to_vec(),
         };
+        if format == OutputFormat::Human {
+            return ReportNotes { modes, ..ReportNotes::default() };
+        }
+        let root = RelPath(setup.root(), &setup.cwd).to_string();
         let skipped = setup.plan.groups().iter().map(|g| format!("{}: {}", CodeList(&g.codes), g.reason.short())).collect();
         let mut filter = String::new();
         if !setup.scope.is_empty() {
@@ -616,7 +620,7 @@ impl LlmNotes {
             }
             filter.push_str(&format!(" ({files_checked} of {files_total} first-party files)"));
         }
-        LlmNotes { root, modes, skipped, filter }
+        ReportNotes { root, modes, skipped, filter }
     }
 
     fn as_run_notes<'a>(&'a self, deps_only: bool, args: &'a OutputArgs) -> RunNotes<'a> {

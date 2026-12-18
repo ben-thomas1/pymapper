@@ -175,7 +175,7 @@ fn order_is_by_path_then_position_then_rule_then_message() {
             msg.clone()
         })
         .collect();
-    assert_eq!(msgs, ["`os.path` is imported but never used", "`yaml` is imported but never used"]);
+    assert_eq!(msgs, ["import `os.path` has no detected use", "import `yaml` has no detected use"]);
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn footer_can_be_disabled() {
     let opts = Options { footer: false, ..Options::new(OutputFormat::Concise) };
     assert_eq!(
         render(&f, &ctx(), &opts, &summary()),
-        "pkg/zeta.py:1:1: PM401 function `pkg.zeta:handle` is never used\n"
+        "pkg/zeta.py:1:1: PM401 function `pkg.zeta:handle` has no detected use\n"
     );
 }
 
@@ -687,7 +687,7 @@ fn index_context_renders_paths_ids_and_names() {
         render_ctx(&ctx),
         "pkg/mod.py:1:1: PM303 `pkg.mod:C.run` imports forbidden module `os` (contract `layers`)\n\
          pkg/mod.py:2:1: PM303 `?` imports forbidden module `?` (contract `?`)\n\
-         pkg/mod.py:4:5: PM403 method `pkg.mod:C.run` is never used (confidence 90)\n"
+         pkg/mod.py:4:5: PM403 method `pkg.mod:C.run` has no detected use (confidence 90)\n"
     );
     // A root with a trailing slash strips the same way.
     let slash = std::path::PathBuf::from(format!("{}/", dir.display()));
@@ -756,7 +756,7 @@ fn dead_code_reasons_are_rendered() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "pkg/zeta.py:4:5: PM401 function `pkg.zeta:handle` has no resolved callers (name appears elsewhere) (confidence 50: only-used-by-unused-code, name-elsewhere)");
     // Full confidence: no parenthesis, as before.
-    assert_eq!(lines[1], "pkg/zeta.py:9:5: PM401 function `pkg.zeta:handle` is never used");
+    assert_eq!(lines[1], "pkg/zeta.py:9:5: PM401 function `pkg.zeta:handle` has no detected use");
     let json = render(&f, &ctx(), &Options::new(OutputFormat::Json), &sum);
     assert_json(&json);
     assert!(json.contains(r#""reasons":["only-used-by-unused-code","name-elsewhere"],"fix":"#), "{json}");

@@ -54,7 +54,7 @@ fn chain() -> Findings {
 fn dead_chains_are_one_item() {
     let out = render(&chain(), &llm(0), &Summary::default());
     assert!(out.contains(
-        " pkg/a.py:3 root (function): never used (conf 100: no-references)\n  also dead if it goes: pkg/b.py: helper:7, other:9\n"
+        " pkg/a.py:3 root (function): has no detected use (conf 100: no-references)\n  related candidates to verify separately: pkg/b.py: helper:7, other:9\n"
     ), "{out}");
     assert!(out.contains("verify: grep -rnwE --exclude-dir=.venv 'root|helper|other' .\n"), "{out}");
     assert!(out.contains("## Dead code (2 items, 4 symbols)"), "{out}");
@@ -73,7 +73,7 @@ fn referrer_cycles_take_their_first_member_as_root() {
         f.push_full(UNUSED_FUNCTION, at(1, sym * 10), 0, s(sym), 100, reason::ONLY_USED_BY_UNUSED_CODE, &args, &[Arg::Symbol(s(by))]);
     }
     let out = render(&f, &llm(0), &Summary::default());
-    assert!(out.contains(" pkg/b.py:10 helper (function): only used by unused code (conf 100: only-used-by-unused-code)\n  also dead if it goes: pkg/b.py: other:20\n"), "{out}");
+    assert!(out.contains(" pkg/b.py:10 helper (function): referenced only from potentially unused code (conf 100: only-used-by-unused-code)\n  related candidates to verify separately: pkg/b.py: other:20\n"), "{out}");
 }
 
 #[test]

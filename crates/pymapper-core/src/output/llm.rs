@@ -22,7 +22,7 @@
 //! # Items and priority
 //!
 //! An item is one decision (see [`group`]): metric findings of one symbol, a dead definition
-//! with everything only it uses ("also dead if it goes"), dead definitions of one file with the
+//! with related candidates for review, dead definitions of one file with the
 //! same verdict, the unused imports of a file, a cycle, a contract break, one duplicate pair
 //! (PM501 is reported in both directions; shown once), a dependency with all its import sites.
 //! A merged item shows the id of its first finding (a chain: its root). Sections follow the

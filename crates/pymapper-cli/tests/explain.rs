@@ -63,7 +63,7 @@ fn id_of(code: u16, parts: &[&str]) -> String {
 fn id_round_trip_through_the_core_hash() {
     let id = id_of(401, &["services.pricing:legacy_discount"]);
     let out = ok(&[&id]);
-    assert!(out.starts_with(&format!("{id} · Dead code · unused-function: function services.pricing:legacy_discount is never used\n")), "{out}");
+    assert!(out.starts_with(&format!("{id} · Dead code · unused-function: function services.pricing:legacy_discount has no detected use\n")), "{out}");
     // The symbol's own explain shows the same id; lower case and a longer prefix work too.
     assert!(ok(&["services.pricing:legacy_discount"]).contains(&format!("\n{id} · Dead code")));
     assert_eq!(ok(&[&id.to_lowercase()]), out);
@@ -81,13 +81,13 @@ fn dead_code_shows_evidence_effect_and_verification() {
     for want in [
         &format!("# pymapper explain {id}\n"),
         "## Source services/pricing.py:53-54\n53 > def legacy_discount(total):",
-        "no-references: nothing refers to it at all",
+        "no-references: no reference found in the analysed inputs",
         "call sites: none",
-        "appears nowhere else in the analysed Python files",
+        "no other matching lines in the files read",
         "mode: .: application ([project.scripts] in pyproject.toml)",
         "## Effect of deleting it",
         "## Blind spots\nnot scanned in this repository: 0 notebooks",
-        "grep -rnw legacy_discount . --exclude-dir=.venv",
+        "grep -rnw --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache -- legacy_discount .",
         "add `# pymapper: ignore[PM401]` at the end of services/pricing.py:53",
         "\nNext: ",
     ] {
@@ -95,11 +95,11 @@ fn dead_code_shows_evidence_effect_and_verification() {
     }
     // A chain: format_currency is only called by the unused format_receipt.
     let out = ok(&["utils.formatting:format_currency"]);
-    assert!(out.contains("middleware.pipeline:format_receipt [certain] at middleware/pipeline.py:23: itself unused (PM401-"), "{out}");
-    assert!(out.contains("import statements to remove with it (1):\n      middleware/pipeline.py:2"), "{out}");
-    // Deleting format_receipt makes format_currency unused too.
+    assert!(out.contains("middleware.pipeline:format_receipt [certain] at middleware/pipeline.py:23: also flagged (PM401-"), "{out}");
+    assert!(out.contains("imports to review before removal (1):\n      middleware/pipeline.py:2"), "{out}");
+    // The downstream function is already a candidate.
     let out = ok(&["middleware.pipeline:format_receipt"]);
-    assert!(out.contains("also unused once it goes (1):\n      utils.formatting:format_currency at utils/formatting.py:5 PM401-"), "{out}");
+    assert!(out.contains("already flagged callees to review separately (1):\n      utils.formatting:format_currency at utils/formatting.py:5 PM401-"), "{out}");
     // A module: its importers instead of callers.
     let out = ok(&[&id_of(404, &["utils.legacy_helpers"])]);
     assert!(out.contains("imports of it: none in the analysed files"), "{out}");
@@ -181,7 +181,7 @@ fn duplication_shows_both_copies_and_the_differences() {
 #[test]
 fn unused_import_shows_the_statement_and_export_status() {
     let out = ok(&["services.pricing", "--llm"]);
-    for want in ["1 > import json", "import kind: top-level", "__all__: not defined", "`json` appears nowhere else in the file", "grep -nw json services/pricing.py"] {
+    for want in ["1 > import json", "import kind: top-level", "__all__: not defined", "`json` appears nowhere else on other lines of this file", "grep -nw -- json services/pricing.py"] {
         assert!(out.contains(want), "missing {want:?}:\n{out}");
     }
 }

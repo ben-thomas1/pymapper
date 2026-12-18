@@ -55,6 +55,14 @@ fn render(out: &mut String) -> std::fmt::Result {
             rule_section(out, def, &defaults)?;
         }
     }
+    writeln!(out, "\n## Dead-code evidence\n")?;
+    writeln!(out, "Confidence measures static evidence. Even a score of 100 can miss a runtime use.\n")?;
+    writeln!(out, "| Reason | Evidence |\n|---|---|")?;
+    for &name in super::dead_code::reason::NAMES {
+        let text = super::dead_code::reason::description(name);
+        debug_assert!(!text.is_empty(), "missing evidence description for {name}");
+        writeln!(out, "| `{name}` | {text} |")?;
+    }
     Ok(())
 }
 

@@ -83,6 +83,13 @@ fn write_with_width(r: &Report<'_>, opts: &Options, summary: &Summary, width: us
         if !items.is_empty() {
             out.byte(b'\n');
         }
+        if !summary.notes.modes.is_empty() && fs.iter().any(|f| f.rule.code() / 100 == 4) {
+            for mode in summary.notes.modes {
+                out.str("Dead-code mode: ");
+                out.str(mode);
+                out.byte(b'\n');
+            }
+        }
         footer(r, opts, summary, &items, &fs, out);
     }
 }

@@ -74,7 +74,7 @@ impl Drop for Project {
     }
 }
 
-const PLUGIN: &str = "app/util.py:5:5: PM401 function `app.util:plugin` is never used";
+const PLUGIN: &str = "app/util.py:5:5: PM401 function `app.util:plugin` has no detected use";
 const MAYBE: &str = "app/util.py:9:5: PM401 function `app.util:maybe` has no resolved callers (name appears elsewhere) \
                      (confidence 84: name-elsewhere, never-executed)";
 

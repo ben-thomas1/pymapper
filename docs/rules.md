@@ -111,9 +111,9 @@ Codes PM000-PM099 and PM700-PM999 are unassigned.
 | [PM302](#pm302-layer-violation) | `layer-violation` | `contracts` | error | stable | on | O(V+E) | 100 | Import from a lower layer into a higher one, breaking a `layers` contract |
 | [PM303](#pm303-forbidden-import) | `forbidden-import` | `contracts` | error | stable | on | O(V+E) | 100 | Import breaking a `forbidden` contract |
 | [PM304](#pm304-independence-violation) | `independence-violation` | `contracts` | error | preview | with `--preview` | O(V+E) | 100 | Import between modules of an `independence` contract |
-| [PM401](#pm401-unused-function) | `unused-function` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Module-level or nested function that is never used |
-| [PM402](#pm402-unused-class) | `unused-class` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Class that is never instantiated, subclassed or referenced |
-| [PM403](#pm403-unused-method) | `unused-method` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Method of a live class that is never called |
+| [PM401](#pm401-unused-function) | `unused-function` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Module-level or nested function with no detected live use |
+| [PM402](#pm402-unused-class) | `unused-class` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Class with no detected live use |
+| [PM403](#pm403-unused-method) | `unused-method` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Method of a live class with no detected live call |
 | [PM404](#pm404-unused-module) | `unused-module` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | First-party module that nothing imports and that is not an entry point |
 | [PM405](#pm405-unused-import) | `unused-import` | `imports` | warning | preview | with `--preview` | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
 | [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code duplicated elsewhere (token-based clone) |
@@ -407,55 +407,55 @@ Suppress on a line with `# pymapper: ignore[PM304]`.
 
 ### PM401 unused-function
 
-Module-level or nested function that is never used.
+Module-level or nested function with no detected live use.
 
-- Message: `function <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
+- Message: `function <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
 - Severity: warning
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
-- Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing uses it by name, or declare how it is used ([entrypoints], a preset, __all__)`
+- Fix hint (`--llm`, JSON `fix`): `verify callers of <symbol> before removing it, or declare how it is used ([entrypoints], a preset, __all__)`
 
 The function is not reachable from any root: nothing live calls it, references it, re-exports it or registers it (decorator entry points, presets).
 
-Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`).
+Fix: check for external callers, then remove it or declare how it is used (`[entrypoints]`, a preset, `__all__`).
 
 Suppress on a line with `# pymapper: ignore[PM401]`.
 
 ### PM402 unused-class
 
-Class that is never instantiated, subclassed or referenced.
+Class with no detected live use.
 
-- Message: `class <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
+- Message: `class <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
 - Severity: warning
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
-- Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing uses it by name, or declare how it is used ([entrypoints], a preset, __all__)`
+- Fix hint (`--llm`, JSON `fix`): `verify callers of <symbol> before removing it, or declare how it is used ([entrypoints], a preset, __all__)`
 
 No live code instantiates, subclasses or references the class, and no entry-point rule (base class, decorator, name) marks it as used. While PM402 is enabled, its methods are not reported separately unless they look less live than the class (higher confidence); suppressing the class finding (inline or `per-file-ignores`) hides them too.
 
-Fix: delete it, or declare how it is used (`[entrypoints]`, a preset, `__all__`).
+Fix: check for external callers, then remove it or declare how it is used (`[entrypoints]`, a preset, `__all__`).
 
 Suppress on a line with `# pymapper: ignore[PM402]`.
 
 ### PM403 unused-method
 
-Method of a live class that is never called.
+Method of a live class with no detected live call.
 
-- Message: `method <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
+- Message: `method <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol]`
 - Severity: warning
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
-- Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing calls it by name, or declare how it is used`
+- Fix hint (`--llm`, JSON `fix`): `verify dispatch and framework hooks before removing <symbol>, or declare how it is used`
 
 The class is live but this method is never called through the class, its instances, `self` / `cls` / `super()`, or as an override of a live method in a base class. Dunder and protocol methods are always live.
 
-Fix: delete it, or declare how it is used.
+Fix: check for external callers, then remove it or declare how it is used.
 
 Suppress on a line with `# pymapper: ignore[PM403]`.
 
@@ -463,13 +463,13 @@ Suppress on a line with `# pymapper: ignore[PM403]`.
 
 First-party module that nothing imports and that is not an entry point.
 
-- Message: `module <symbol> [is never imported | is only imported by unused modules | is only imported by modules that may be unused | is not imported (name appears elsewhere) | is only reached through possible calls | is not imported (may be run as a script) | is not imported (name appears in a config file) | is not imported (name appears only in tests)]`
+- Message: `module <symbol> [has no detected importers | is imported only by potentially unused modules | is only imported by modules that may be unused | is not imported (name appears elsewhere) | is only reached through possible calls | is not imported (may be run as a script) | is not imported (name appears in a config file) | is not imported (name appears only in tests)]`
 - Severity: warning
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 when no live module imports it or calls into it; 50 when reached only through `possible` calls or when its name occurs in another file (for instance `importlib.import_module("pkg.plugins.x")`; `used-only-in-tests` when only test code names it); 40 for a module outside any regular package (it may be run as a script) and for modules imported only from such modules. With a coverage report, a module that was imported is never reported and the doubt of one that never was is divided by 3 (40 becomes 80; reason `never-executed`).
-- Fix hint (`--llm`, JSON `fix`): `delete module <symbol> if nothing loads it by name, or declare it as an entry point`
+- Fix hint (`--llm`, JSON `fix`): `check dynamic and external imports before removing module <symbol>, or declare it as an entry point`
 
 No first-party module imports it, it is not a script or `__main__` module, not an entry point, and (in library mode) not part of the public package. Test modules are usually entry points via the `pytest` preset. Packages (`__init__.py`) are never reported. While PM404 is enabled, the module's defs and imports are reported only when they look less live than the module (higher confidence); suppressing the module finding (`ignore[PM404]` on line 1 or `per-file-ignores`) hides them too.
 
@@ -481,7 +481,7 @@ Suppress on a line with `# pymapper: ignore[PM404]`.
 
 Import that neither its module nor any importer of that module uses.
 
-- Message: `<name> is imported but never used`
+- Message: `import <name> has no detected use`
 - Severity: warning
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f5-dynamic-loading-patterns-are-not-recognised). Dynamic access and annotation references can hide import usage.
@@ -593,3 +593,38 @@ Fix: declare the distribution directly.
 
 Suppress on a line with `# pymapper: ignore[PM604]`.
 
+
+## Dead-code evidence
+
+Confidence measures static evidence. Even a score of 100 can miss a runtime use.
+
+| Reason | Evidence |
+|---|---|
+| `no-references` | no reference found in the analysed inputs |
+| `only-used-by-unused-code` | known references come from code that may itself be unused |
+| `name-in-same-file` | its name occurs elsewhere in its own file (not as a resolved call) |
+| `name-in-importer` | its name occurs in a file that imports it or its module |
+| `name-elsewhere` | its name occurs in some other file (attribute, identifier, string, config) |
+| `possible-call-only` | only speculative call targets link to this definition |
+| `module-dynamic-access` | its module uses dynamic access (getattr with a variable, globals(), __getattr__, ...) |
+| `dynamic-base` | a loaded base class's module uses dynamic access (name-based dispatch) |
+| `getattr-prefix` | its name starts with the constant prefix of a dynamic getattr |
+| `unknown-decorator` | it carries a decorator that may register it |
+| `external-base` | a method of a class whose base is not loaded (may override a framework method) |
+| `exported` | listed in __all__ or re-exported |
+| `library-public-not-in-all` | a public name outside the public API (library mode) |
+| `library-api-method` | a public method of a class outside the public API (library mode) |
+| `config-reference` | named in a config file (YAML, TOML, JSON, ...) |
+| `string-reference` | its dotted path occurs in a string literal |
+| `script-like` | a module outside any regular package (may be run as a script) |
+| `star-imported` | another module star-imports this file |
+| `init-reexport` | an __init__.py re-export (application mode) |
+| `package-init` | in an __init__.py |
+| `init-submodule` | a submodule import in an __init__.py (often for side effects) |
+| `type-checking-import` | under `if TYPE_CHECKING:` |
+| `conditional-import` | a conditional import |
+| `external-override` | overrides a method of a third-party or stdlib base class |
+| `used-only-in-tests` | its name occurs only in test code (test-only API) |
+| `never-executed` | the coverage report lists its code as unexecuted |
+| `value-reference` | reachable code also reads the name as a value (for example a callback) |
+| `dynamic-exports` | the module computes __all__ and may export this import |

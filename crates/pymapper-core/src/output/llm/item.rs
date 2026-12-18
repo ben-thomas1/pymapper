@@ -282,7 +282,7 @@ impl<'r, 'a> Writer<'r, 'a> {
 }
 
 impl Writer<'_, '_> {
-    /// Dead code: a chain (root, then "also dead if it goes"), a group of one file, or one
+    /// Dead code: a chain (root, then "related candidates to verify separately"), a group of one file, or one
     /// symbol; verified with `grep -rnw` on their names.
     fn dead(&mut self, kind: Kind, members: &[u32], out: &mut Out<'_>) {
         let first = members[0];
@@ -313,7 +313,7 @@ impl Writer<'_, '_> {
             _ => {
                 self.dead_head(first, out);
                 if kind == Kind::Chain {
-                    out.str("  also dead if it goes: ");
+                    out.str("  related candidates to verify separately: ");
                     let mut file = FileId::NONE;
                     for (i, &pos) in members[1..].iter().enumerate() {
                         let m = self.f(pos);

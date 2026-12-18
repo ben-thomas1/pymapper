@@ -80,7 +80,7 @@ fn machine_formats_match_the_reference() {
 fn text_paths_are_relative_to_the_working_directory() {
     // From the repository root: paths carry the demo's directory.
     let (_, out) = check(&repo(), &["tests/shop", "--output-format", "concise"]);
-    assert!(out.contains("\ntests/shop/services/pricing.py:1:8: PM405 `json` is imported but never used\n"), "{out}");
+    assert!(out.contains("\ntests/shop/services/pricing.py:1:8: PM405 import `json` has no detected use\n"), "{out}");
     // From a subdirectory: `../` for files outside it.
     let (_, out) = check(&demo().join("services"), &["--output-format", "concise"]);
     assert!(out.starts_with("../app.py:35:5: PM401"), "{out}");
@@ -209,7 +209,7 @@ fn llm_merges_chains_metrics_and_pairs() {
     let (_, out) = check(&demo(), &["--llm", "--config", "analysis.dupes = true", "--confidence", "0", "--limit", "0"]);
     // A dead chain is one item: the root, then what only it uses.
     assert!(out.contains(
-        "middleware/pipeline.py:21 format_receipt (function): never used (conf 100: no-references)\n  also dead if it goes: utils/formatting.py: format_currency:5\n"
+        "middleware/pipeline.py:21 format_receipt (function): has no detected use (conf 100: no-references)\n  related candidates to verify separately: utils/formatting.py: format_currency:5\n"
     ), "{out}");
     assert!(!out.contains("\nPM401-") || !out.lines().any(|l| l.contains(" format_currency (function)")), "{out}");
     assert!(out.contains("verify: pymapper explain PM401-61ec --config 'analysis.dupes=true' --confidence 0\n"), "{out}");

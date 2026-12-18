@@ -844,9 +844,9 @@ fn application_mode_without_entry_points_warns_and_words_findings() {
     let r = p.check(&["--no-cache", "--select", "PM404", "--mode", "application", "--confidence", "0"]);
     r.expect_code(1);
     let f = r.findings().join("\n");
-    assert!(f.contains("module `pkg.a` is never imported"), "{f}");
-    assert!(f.contains("module `pkg.b` is only imported by unused modules"), "{f}");
-    assert!(f.contains("module `pkg.c` is never imported"), "{f}");
+    assert!(f.contains("module `pkg.a` has no detected importers"), "{f}");
+    assert!(f.contains("module `pkg.b` is imported only by potentially unused modules"), "{f}");
+    assert!(f.contains("module `pkg.c` has no detected importers"), "{f}");
     // One warning, for the project (the mode is forced and no unit has an entry point).
     let warnings: Vec<&str> = r.stderr.lines().filter(|l| l.contains("no entry points found")).collect();
     assert_eq!(warnings, [format!(
@@ -856,15 +856,15 @@ fn application_mode_without_entry_points_warns_and_words_findings() {
     )]);
     let r = p.check(&["--no-cache", "--select", "PM401", "--mode", "application", "--confidence", "0"]);
     let f = r.findings().join("\n");
-    assert!(f.contains("function `pkg.a:f` is never used"), "{f}");
-    assert!(f.contains("function `pkg.b:g` is only used by unused code"), "{f}");
-    assert!(f.contains("function `pkg.c:h` is never used"), "{f}");
+    assert!(f.contains("function `pkg.a:f` has no detected use"), "{f}");
+    assert!(f.contains("function `pkg.b:g` is referenced only from potentially unused code"), "{f}");
+    assert!(f.contains("function `pkg.c:h` has no detected use"), "{f}");
     // An entry point silences the warning; what it reaches is live, the rest keeps its wording.
     p.file("pkg/a.py", "from pkg import b\n\n\ndef f():\n    return b.g()\n\n\nif __name__ == '__main__':\n    f()\n");
     let r = p.check(&["--no-cache", "--select", "PM401,PM404", "--mode", "application"]);
     assert!(!r.stderr.contains("no entry points"), "{}", r.stderr);
     assert_eq!(r.findings().len(), 1, "{}", r.stdout);
-    assert!(r.stdout.contains("module `pkg.c` is never imported"), "{}", r.stdout);
+    assert!(r.stdout.contains("module `pkg.c` has no detected importers"), "{}", r.stdout);
     // Library mode: no warning either.
     let r = p.check(&["--no-cache", "--mode", "library"]);
     assert!(!r.stderr.contains("no entry points"), "{}", r.stderr);
@@ -1165,4 +1165,27 @@ fn explicit_targets_cross_ignored_ancestors_without_loading_siblings() {
     shown.expect_code(0);
     let files: Vec<_> = shown.stdout.lines().map(|s| std::path::Path::new(s).strip_prefix(&p.dir).unwrap().to_str().unwrap()).collect();
     assert_eq!(files, ["generated/pkg/live.py", "generated/pkg/local.py", "regular.py", "root.tmp.py"]);
+}
+
+#[test]
+fn explanations_preserve_shared_helpers_and_qualify_text_matches() {
+    let p = Project::new("shared-helper");
+    p.file("app.py", "import json\nimport json\ndef shared(): pass\ndef old_a(): shared()\ndef old_b(): shared()\nif __name__ == '__main__': pass\n");
+    let explain = |name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pymapper")).current_dir(&p.dir)
+            .args(["explain", name, "-n"]).env_remove("VIRTUAL_ENV").output().unwrap();
+        let run = Run::from(out);
+        run.expect_code(0);
+        run.stdout
+    };
+    let out = explain("old_a");
+    assert!(out.contains("app:shared") && out.contains("other caller: app:old_b"), "{out}");
+    assert!(!out.contains("also unused once") && !out.contains("delete it with"));
+    let out = explain("PM405-6c1f");
+    assert!(out.contains("also appears on line 2") && !out.contains("strings or comments"), "{out}");
+    let agent = p.check(&["--llm"]);
+    assert!(!agent.stdout.contains("also dead if it goes"), "{}", agent.stdout);
+    let human = p.check(&["--format", "human"]);
+    assert!(human.stdout.contains("Dead-code mode: application"), "{}", human.stdout);
+    assert!(!human.stdout.contains("never used"), "{}", human.stdout);
 }
