@@ -796,5 +796,9 @@ impl ArgResolver for HygieneContext<'_> {
     fn write_contract(&self, index: u32, out: &mut dyn fmt::Write) -> fmt::Result {
         self.inner.write_contract(index, out)
     }
+
+    fn forbidden(&self, contract: u32, member: u32) -> Option<&str> {
+        self.inner.forbidden(contract, member)
+    }
 }
 

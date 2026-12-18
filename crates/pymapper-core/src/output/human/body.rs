@@ -47,11 +47,7 @@ impl Writer<'_, '_> {
         self.msg.clear();
         self.msg.push_str(before);
         // Writing into a String cannot fail.
-        let _ = match target {
-            Arg::Symbol(s) => res.write_symbol(s, &mut self.msg),
-            Arg::Name(n) => res.write_name(n, &mut self.msg),
-            _ => std::fmt::Write::write_char(&mut self.msg, '?'),
-        };
+        let _ = target.write(args, res, &mut self.msg);
         self.msg.push_str(after);
         self.msg.push_str(" (contract: ");
         let _ = res.write_contract(contract, &mut self.msg);

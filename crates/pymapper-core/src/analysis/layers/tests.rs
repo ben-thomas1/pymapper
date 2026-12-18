@@ -144,10 +144,77 @@ fn forbidden_loaded_and_external_modules() {
         [
             "myapp/core/__init__.py:1:8: PM303 `myapp.core` imports forbidden module `requests` (contract `pure`)",
             "myapp/core/a.py:1:31: PM303 `myapp.core.a` imports forbidden module `requests` (contract `pure`)",
-            "myapp/core/a.py:2:18: PM303 `myapp.core.a` imports forbidden module `json` (contract `pure`)",
+            "myapp/core/a.py:2:18: PM303 `myapp.core.a` imports forbidden module `json.decoder` (contract `pure`)",
             "myapp/core/b.py:1:8: PM303 `myapp.core.b` imports forbidden module `myapp.web.views` (contract `pure`)",
         ]
     );
+}
+
+#[test]
+fn external_targets_prefer_the_most_specific_ban() {
+    let f = fx(&[("app.py", "from db import old, new\n")]);
+    let c = [forbidden("ban", &["app"], &["db", "db.old", "db.new"])];
+    let (_, lines) = check(&f, &c);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().any(|s| s.contains("`db.old`")));
+    assert!(lines.iter().any(|s| s.contains("`db.new`")));
+}
+
+#[test]
+fn partial_packages_keep_specific_direct_and_transitive_targets() {
+    for files in [
+        &[("db/__init__.py", "")][..],
+        &[("db/public/__init__.py", "")],
+        &[("db/public/old.py", ""), ("db/public/new.py", "")],
+    ] {
+        let mut input = files.to_vec();
+        input.push(("app.py", "import db.public.new\nimport bridge\n"));
+        input.push(("bridge.py", "from db.public import old\n"));
+        let f = fx(&input);
+        let mut c = forbidden("ban", &["app"], &["db", "db.public.old", "db.public.new"]);
+        c.transitive = true;
+        let (_, lines) = check(&f, std::slice::from_ref(&c));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("`db.public.new`") && lines[1].contains("`db.public.old`"), "{lines:?}");
+        ignore(&mut c, &[("app", "db.public.new"), ("bridge", "db.public.old")]);
+        assert!(check(&f, &[c]).1.is_empty());
+    }
+}
+
+#[test]
+fn unresolved_submodules_match_contracts_but_exported_symbols_do_not() {
+    let f = fx(&[
+        ("db/__init__.py", "def load(): pass\nvalue = 1\n"),
+        ("db/app.py", "from . import load, value, child\nfrom db import child\nimport db.child\n"),
+    ]);
+    let mut c = forbidden("ban", &["db.app"], &["db.load", "db.value", "db.child"]);
+    let (_, lines) = check(&f, std::slice::from_ref(&c));
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().all(|s| s.contains("`db.child`")));
+    ignore(&mut c, &[("db.app", "db.child")]);
+    assert!(check(&f, &[c]).1.is_empty());
+}
+
+#[test]
+fn transitive_exemptions_are_edge_local() {
+    let f = fx(&[
+        ("app.py", "import bridge\n"),
+        ("bridge.py", "import via_a\nimport via_b\n"),
+        ("via_a.py", "import db\n"),
+        ("via_b.py", "import db\n"),
+        ("db.py", ""),
+    ]);
+    for mut c in [
+        forbidden("ban", &["app"], &["db"]),
+        independence("siblings", &["app", "db"]),
+        layers("arch", &[&["db"], &["app"]]),
+    ] {
+        c.transitive = true;
+        ignore(&mut c, &[("via_a", "db")]);
+        assert_eq!(check(&f, std::slice::from_ref(&c)).1.len(), 1);
+        ignore(&mut c, &[("via_a", "db"), ("bridge", "via_b")]);
+        assert!(check(&f, &[c]).1.is_empty());
+    }
 }
 
 #[test]
@@ -205,6 +272,8 @@ fn ignore_imports_patterns() {
 
     let f = fx(CORE);
     let mut c = forbidden("pure", &["myapp.core"], &["requests"]);
+    ignore(&mut c, &[("myapp.core.a", "requests.adapters")]);
+    assert_eq!(check(&f, std::slice::from_ref(&c)).1.len(), 1);
     ignore(&mut c, &[("myapp.core.*", "requests.**")]);
     let (_, lines) = check(&f, &[c]);
     assert_eq!(lines, ["myapp/core/__init__.py:1:8: PM303 `myapp.core` imports forbidden module `requests` (contract `pure`)"]);

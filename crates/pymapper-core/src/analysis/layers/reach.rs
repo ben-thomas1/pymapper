@@ -2,20 +2,21 @@
 //! modules only. Reverse multi-source BFS over the import graph, every module and edge visited
 //! a bounded number of times: O(V + E) per contract (per container for layers).
 
+use super::Target;
 use super::compile::{Compiled, Kind, NO_ROLE};
 use crate::graph::Graph;
 use crate::index::NONE;
 
-/// Per unlisted module (no role in the contract): the listed module it reaches (local id), or
-/// for `forbidden` the raw `Sym` of the forbidden name. `NONE` when it reaches none.
+/// Per unlisted module (no role in the contract): the listed module it reaches (local id).
+/// `NONE` when it reaches none.
 pub(super) enum Reach {
     /// Per container `g`: `hit[g * n + v]`, the highest-layer module of `g` reached (lowest
     /// layer index; ties: first found).
     Layers { hit: Vec<u32>, n: usize },
     /// The first two modules of distinct `modules` entries reached.
     Independence { hit: Vec<[u32; 2]> },
-    /// Name of a forbidden module reached.
-    Forbidden { name: Vec<u32> },
+    /// Loaded module id, or an external contract member following the loaded ids.
+    Forbidden { hit: Vec<u32> },
 }
 
 impl Reach {
@@ -44,12 +45,14 @@ impl Reach {
         }
     }
 
-    /// Name (raw `Sym`) of a forbidden module reached from `v`, if any.
+    /// Forbidden target reached from `v`, if any.
     #[inline]
-    pub fn forbidden_hit(&self, v: u32) -> u32 {
-        match self {
-            Reach::Forbidden { name } => name[v as usize],
-            _ => NONE,
+    pub(super) fn forbidden_hit(&self, v: u32) -> Option<Target> {
+        let Reach::Forbidden { hit } = self else { unreachable!("forbidden contract") };
+        match hit[v as usize] {
+            NONE => None,
+            m if m < hit.len() as u32 => Some(Target::Module(m)),
+            m => Some(Target::External(m - hit.len() as u32)),
         }
     }
 
@@ -57,7 +60,7 @@ impl Reach {
         match self {
             Reach::Layers { hit, .. } => hit.capacity() * 4,
             Reach::Independence { hit } => hit.capacity() * 8,
-            Reach::Forbidden { name } => name.capacity() * 4,
+            Reach::Forbidden { hit } => hit.capacity() * 4,
         }
     }
 }
@@ -162,20 +165,21 @@ pub(super) fn independence(c: &Compiled, g: &Graph) -> Reach {
 }
 
 /// Forbidden: a reverse BFS from the loaded forbidden modules and from the unlisted modules
-/// that import a forbidden module which is not loaded (`seeds`: module, name), into unlisted
-/// modules. `name_of` names a loaded forbidden module.
-pub(super) fn forbidden(c: &Compiled, g: &Graph, seeds: &[(u32, u32)], name_of: impl Fn(u32) -> u32) -> Reach {
+/// that import a forbidden module which is not loaded (`seeds`: module, member), into unlisted
+/// modules.
+pub(super) fn forbidden(c: &Compiled, g: &Graph, seeds: &[(u32, u32)]) -> Reach {
     let n = c.src.len();
-    let mut name = vec![NONE; n];
+    let mut hit = vec![NONE; n];
     let mut queue: Vec<(u32, u32)> = Vec::new();
     for v in 0..n as u32 {
         if c.dst[v as usize] != NO_ROLE {
-            queue.push((v, name_of(v)));
+            queue.push((v, v));
         }
     }
-    for &(v, s) in seeds {
-        if unlisted(c, v) && name[v as usize] == NONE {
-            name[v as usize] = s;
+    for &(v, member) in seeds {
+        if unlisted(c, v) && hit[v as usize] == NONE {
+            let s = n as u32 + member;
+            hit[v as usize] = s;
             queue.push((v, s));
         }
     }
@@ -184,11 +188,11 @@ pub(super) fn forbidden(c: &Compiled, g: &Graph, seeds: &[(u32, u32)], name_of: 
         let (u, s) = queue[head];
         head += 1;
         for &p in g.pred(u) {
-            if name[p as usize] == NONE && unlisted(c, p) {
-                name[p as usize] = s;
+            if hit[p as usize] == NONE && unlisted(c, p) {
+                hit[p as usize] = s;
                 queue.push((p, s));
             }
         }
     }
-    Reach::Forbidden { name }
+    Reach::Forbidden { hit }
 }

@@ -109,7 +109,8 @@ impl KeyBuf {
             lossy_tail(&mut self.part, 0);
         }
         push_part(&mut self.key, &self.part);
-        for &a in r.findings().args(f) {
+        let args = r.findings().args(f);
+        for &a in args {
             self.text.clear();
             let res = match a {
                 // Wording (`never used` / `only used by unused code`) is not identity.
@@ -123,7 +124,7 @@ impl KeyBuf {
                     push_part(&mut self.key, &self.part);
                     continue;
                 }
-                Arg::Name(n) => ctx.write_name(n, &mut self.text),
+                Arg::Name(_) | Arg::Forbidden(_) | Arg::Contract(_) => a.write(args, ctx, &mut self.text),
                 // Root-relative, so keys do not depend on the working directory.
                 Arg::File(file) => {
                     self.part.clear();
@@ -132,7 +133,6 @@ impl KeyBuf {
                     push_part(&mut self.key, &self.part);
                     continue;
                 }
-                Arg::Contract(c) => ctx.write_contract(c, &mut self.text),
             };
             if res.is_err() {
                 self.text.clear();
