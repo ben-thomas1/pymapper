@@ -228,6 +228,14 @@ fn package_init_cycles() {
 }
 
 #[test]
+fn unresolved_children_never_create_parent_edges() {
+    for child in ["import pkg.missing", "from . import _native", "from pkg import absent", "from .missing import name"] {
+        let f = fx(&[("pkg/__init__.py", "from . import api\n"), ("pkg/api.py", child)]);
+        assert!(f.cycles(&CycleOptions::default()).0.is_empty(), "{child}");
+    }
+}
+
+#[test]
 fn module_node_of_rows() {
     let f = fx(&[
         ("pkg/__init__.py", "from .m import f\n"),
@@ -245,8 +253,8 @@ fn module_node_of_rows() {
             v => f.qid(v),
         })
         .collect();
-    // Submodule, the named package for a symbol, the deepest prefix, nothing for stdlib.
-    assert_eq!(got, ["pkg.m", "pkg", "pkg", "-"]);
+    // Submodule, the named package for a symbol, no module for missing or unloaded code.
+    assert_eq!(got, ["pkg.m", "pkg", "-", "-"]);
 }
 
 #[test]
@@ -304,7 +312,10 @@ fn findings_carry_size_and_members() {
             })
             .collect()
     };
-    assert_eq!(qids(out.extra(x)), ["pkg.a", "pkg.b", "pkg.c", "pkg.d"]);
+    assert_eq!(qids(&out.extra(x)[..4]), ["pkg.a", "pkg.b", "pkg.c", "pkg.d"]);
+    let details = Details::from_extra(out.extra(x), 4).unwrap();
+    assert_eq!(details.eager_modules, 4);
+    assert_eq!(details.sites().count(), 2);
     assert_eq!(qids(&args[2..]).len(), 3, "witness of two plus the closing module");
     assert_eq!(x.end_line, x.loc.line);
     let lines = f.render(&out, &[]);

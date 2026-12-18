@@ -111,7 +111,7 @@ fn imports_and_cycles() {
     llm_golden("imports-llm.txt", &["imports", "services.pricing"], 0);
     let out = llm_golden("cycles-llm.txt", &["cycles"], 0);
     // Edge kinds and eager status.
-    assert!(out.contains("2 modules, eager (every edge runs on import)"), "{out}");
+    assert!(out.contains("2 modules, eager witness, 2/2 members in eager cycles"), "{out}");
     assert!(out.contains("repo.order_repo -> models.order (top-level) at repo/order_repo.py:1:26"), "{out}");
     llm_golden("cycles-calls-llm.txt", &["cycles", "--calls", "--symbol", "cycles:ping"], 0);
 }

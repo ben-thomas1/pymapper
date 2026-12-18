@@ -78,6 +78,7 @@ mod style;
 mod tests;
 
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::io;
 
 pub use baseline::{Baseline, BaselineError};
@@ -87,7 +88,8 @@ pub(crate) use context::write_lossy;
 
 pub use crate::config::{GroupBy, OutputFormat};
 pub use ids::{FindError, FindingId, FindingIds};
-use crate::rules::codes::UNUSED_IMPORT;
+use crate::analysis::cycles::Details;
+use crate::rules::codes::{IMPORT_CYCLE, UNUSED_IMPORT};
 use crate::rules::{Arg, FileId, FilterStats, Finding, Findings, SymbolId};
 
 /// Version of the JSON output schema (bumped on incompatible changes; see [`json`] for the
@@ -408,6 +410,18 @@ impl<'a> Report<'a> {
         buf.clear();
         // Writing into a String cannot fail; resolvers only fail if the sink does.
         let _ = self.findings.write_message(f, self.ctx, buf);
+        if f.rule == IMPORT_CYCLE
+            && let Some(&Arg::U32(size)) = self.findings.args(f).first()
+            && let Some(detail) = Details::from_extra(self.findings.extra(f), size)
+        {
+            let _ = write!(buf, " [{} witness, {}/{size} members in eager cycles", detail.timing(), detail.eager_modules);
+            for site in detail.sites() {
+                let _ = write!(buf, " · {} ", site.kind.as_str());
+                let _ = self.ctx.write_file(site.loc.file, buf);
+                let _ = write!(buf, ":{}:{}", site.loc.line, site.loc.col);
+            }
+            buf.push(']');
+        }
     }
 
     /// Message of a finding for the human and llm formats, into `buf` (cleared first): no

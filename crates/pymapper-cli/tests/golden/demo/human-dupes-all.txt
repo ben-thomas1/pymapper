@@ -2,7 +2,7 @@ Architecture  2
   models/order.py
      2:29  imports forbidden repo.order_repo (contract: models are independent of repo)   PM303-e6ff
   repo/order_repo.py
-     1:26  import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo  [preview] PM301-e35f
+     1:26  import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]  [preview] PM301-e35f
 
 Complexity  1 function
   services/pricing.py

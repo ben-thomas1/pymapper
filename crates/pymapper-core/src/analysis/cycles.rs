@@ -4,10 +4,10 @@
 //!   Index + Imports ──> module import graph     first-party, runtime files only (no .pyi,
 //!                       (import_graph_where)    no shadowed / non-importable files); edges
 //!                                               whose rows are all TYPE_CHECKING dropped
-//!                   ──> Scc (iterative Tarjan)  one cycle per cyclic component
-//!                   ──> witness per component   BFS inside the component from its lowest
-//!                                               module back to itself: a shortest cycle
-//!                                               through that module
+//!                   ──> Scc (iterative Tarjan)  one cycle per cyclic component and, where
+//!                                               necessary, a second pass over eager edges
+//!                   ──> witness per component   BFS through the first member of an eager
+//!                                               cycle if available, else the first member
 //!                   ──> PM301 per component     at the import that closes the witness
 //! ```
 //!
@@ -16,10 +16,8 @@
 //! The graph build is two passes over the module edges of [`Imports`] (no temporary edge
 //! list), Tarjan is linear, and the witness searches visit every module and edge of a cyclic
 //! component at most once (each component is searched once, from one module). Scratch is one
-//! `u32` per module (BFS parents, reset after each search) plus the BFS queue. Locating the
-//! closing import scans the import rows of one file per cycle. Nothing is allocated per edge
-//! or per module beyond these arrays; the result holds the members and witness of each cyclic
-//! component (`4` bytes per module in a cycle, plus the witness).
+//! `u32` per module (BFS parents, reset after each search) plus the BFS queue. The filtered
+//! SCC pass reuses the graph. Locating witness edges scans each participating file once.
 //!
 //! # Semantics
 //!
@@ -34,7 +32,7 @@
 //!   TYPE_CHECKING:` imports), unless `analysis.type-checking-cycles` is set. Function-level
 //!   (lazy) imports still count: they are dependencies even when they do not run at import
 //!   time.
-//! - The witness of a component starts at its lowest node (deterministic) and is a shortest
+//! - A witness starts at the lowest eligible node (deterministic) and is a shortest
 //!   cycle through that node (not necessarily the shortest cycle of the component: finding
 //!   that is O(V E)). It is rotated to start at the module whose import closes it, so a
 //!   finding `a -> b -> c -> a` is located at `a`'s import of `b`.
@@ -48,6 +46,7 @@ pub(crate) mod tests;
 use std::os::unix::ffi::OsStrExt;
 
 use crate::config::Config;
+use crate::extract::facts::import_flags;
 use crate::graph::{CallFilter, Graph, ModuleGraph, Scc, import_graph_where, module_call_graph};
 use crate::index::{FileId, Index, NONE, NodeId};
 use crate::resolve::{Imports, ResolvedCalls, res_flags};
@@ -58,7 +57,7 @@ use crate::rules::{self, Arg, Findings, Location, SymbolId};
 /// Which import edges the cycle search sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CycleOptions {
-    /// An edge is dropped when every row behind it has one of these [`res_flags`]
+    /// An edge is dropped when its preferred site has one of these [`res_flags`]
     /// (`TYPE_ONLY` by default; `0` keeps every edge).
     pub exclude: u8,
     /// Only imports made by first-party files (the default).
@@ -89,6 +88,8 @@ pub struct Cycles {
     /// Witness of cycle `i`, without repeating its first module at the end.
     witness: Vec<NodeId>,
     witness_start: Vec<u32>,
+    /// For import cycles, number of members in at least one eager cycle.
+    eager: Vec<u32>,
     /// Modules and edges of the searched graph.
     modules: u32,
     edges: u32,
@@ -133,7 +134,8 @@ impl Cycles {
 
     /// Heap bytes (capacity).
     pub fn heap_bytes(&self) -> usize {
-        (self.members.capacity() + self.member_start.capacity() + self.witness.capacity() + self.witness_start.capacity()) * 4
+        (self.members.capacity() + self.member_start.capacity() + self.witness.capacity() + self.witness_start.capacity()
+            + self.eager.capacity()) * 4
     }
 }
 
@@ -148,7 +150,36 @@ pub struct LocalCycles {
 
 /// Finds every cyclic component of `g` and a witness cycle for each. O(V + E).
 pub fn find_cycles(g: &Graph) -> LocalCycles {
+    find(g, false).0
+}
+
+/// Only import graphs have timing labels. Reuse the ordinary components if
+/// all edges are eager or there are no cycles to classify.
+pub(crate) fn eager_components(g: &Graph, scc: &Scc) -> Option<Scc> {
+    (scc.nontrivial().next().is_some() && g.forward().labels().iter().any(|f| f & res_flags::EDGE_ALL != 0))
+        .then(|| Scc::excluding(g, res_flags::EDGE_ALL))
+}
+
+/// Count distinct members that participate in eager cycles, including cycles
+/// disjoint from the selected witness. A symbol-scoped witness stays in scope.
+pub(crate) fn preferred_start(members: &[u32], eager: &Scc, eligible: impl Fn(u32) -> bool) -> (u32, Option<u32>) {
+    let mut count = 0;
+    let mut start = None;
+    for &v in members {
+        if eager.size(eager.comp(v)) > 1 {
+            count += 1;
+            if start.is_none() && eligible(v) {
+                start = Some(v);
+            }
+        }
+    }
+    (count, start)
+}
+
+fn find(g: &Graph, imports: bool) -> (LocalCycles, Vec<u32>) {
     let scc = Scc::of(g);
+    let eager = if imports { eager_components(g, &scc) } else { None };
+    let mut counts = Vec::new();
     let mut out = LocalCycles { member_start: vec![0], witness_start: vec![0], ..LocalCycles::default() };
     // BFS parents (NONE = unvisited), reset after each search through the queue.
     let mut parent: Vec<u32> = Vec::new();
@@ -163,15 +194,23 @@ pub fn find_cycles(g: &Graph) -> LocalCycles {
         let members = scc.members(c);
         out.members.extend_from_slice(members);
         out.member_start.push(out.members.len() as u32);
-        witness(g, &scc, c, members[0], &mut parent, &mut queue, &mut out.witness);
+        let preferred = if imports {
+            let (count, start) = preferred_start(members, eager.as_ref().unwrap_or(&scc), |_| true);
+            counts.push(count);
+            start
+        } else {
+            None
+        };
+        witness(g, &scc, preferred.is_some(), preferred.unwrap_or(members[0]), &mut parent, &mut queue, &mut out.witness);
         out.witness_start.push(out.witness.len() as u32);
     }
-    out
+    (out, counts)
 }
 
 /// Appends a shortest cycle through `s` inside component `c`, rotated to start at the node
 /// whose edge closes it (`u -> s`): `u, s, ..., parent(u)`.
-pub(crate) fn witness(g: &Graph, scc: &Scc, c: u32, s: u32, parent: &mut [u32], queue: &mut Vec<u32>, out: &mut Vec<u32>) {
+pub(crate) fn witness(g: &Graph, scc: &Scc, eager: bool, s: u32, parent: &mut [u32], queue: &mut Vec<u32>, out: &mut Vec<u32>) {
+    let c = scc.comp(s);
     if g.has_edge(s, s) {
         out.push(s);
         return;
@@ -184,7 +223,12 @@ pub(crate) fn witness(g: &Graph, scc: &Scc, c: u32, s: u32, parent: &mut [u32], 
     'bfs: while head < queue.len() {
         let u = queue[head];
         head += 1;
-        for &w in g.succ(u) {
+        let fwd = g.forward();
+        for i in fwd.range(u) {
+            if eager && fwd.labels()[i] & res_flags::EDGE_ALL != 0 {
+                continue;
+            }
+            let w = fwd.targets()[i];
             if w == s {
                 closing = u;
                 break 'bfs;
@@ -215,12 +259,12 @@ pub(crate) fn witness(g: &Graph, scc: &Scc, c: u32, s: u32, parent: &mut [u32], 
 
 impl Cycles {
     /// Maps local cycles of `mg` to index nodes.
-    fn from_local(mg: &ModuleGraph, lc: LocalCycles) -> Cycles {
+    fn from_local(mg: &ModuleGraph, lc: LocalCycles, eager: Vec<u32>) -> Cycles {
         let LocalCycles { mut members, member_start, mut witness, witness_start } = lc;
         for m in members.iter_mut().chain(witness.iter_mut()) {
             *m = mg.node(*m);
         }
-        Cycles { members, member_start, witness, witness_start, modules: mg.len(), edges: mg.graph().edge_count() }
+        Cycles { members, member_start, witness, witness_start, eager, modules: mg.len(), edges: mg.graph().edge_count() }
     }
 }
 
@@ -242,8 +286,8 @@ pub fn cycle_graph(ix: &Index, imp: &Imports, opts: &CycleOptions) -> ModuleGrap
 /// Import cycles of `ix` (see the module docs). O(V + E).
 pub fn import_cycles(ix: &Index, imp: &Imports, opts: &CycleOptions) -> Cycles {
     let mg = cycle_graph(ix, imp, opts);
-    let lc = find_cycles(mg.graph());
-    Cycles::from_local(&mg, lc)
+    let (lc, eager) = find(mg.graph(), true);
+    Cycles::from_local(&mg, lc, eager)
 }
 
 /// Cycles of the module-level call graph (calls the filter keeps, calls within one module
@@ -251,25 +295,124 @@ pub fn import_cycles(ix: &Index, imp: &Imports, opts: &CycleOptions) -> Cycles {
 pub fn call_cycles(ix: &Index, calls: &ResolvedCalls, filter: CallFilter) -> Cycles {
     let mg = module_call_graph(ix, calls, filter);
     let lc = find_cycles(mg.graph());
-    Cycles::from_local(&mg, lc)
+    Cycles::from_local(&mg, lc, Vec::new())
 }
 
-/// Location of the first import of `dst` by file `f` whose flags avoid `exclude` (falling
-/// back to the first import of `dst`); `None` if `f` does not import `dst`.
-pub fn import_location(ix: &Index, imp: &Imports, f: FileId, dst: NodeId, exclude: u8) -> Option<Location> {
-    let st = ix.facts();
-    let mut fallback = None;
+/// Timing of a particular import site, never a mixture of flags from several rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ImportKind {
+    TopLevel,
+    ClassBody,
+    Conditional,
+    Try,
+    Local,
+    Lazy,
+    TypeOnly,
+}
+
+impl ImportKind {
+    pub fn of(ix: &Index, imp: &Imports, row: usize) -> ImportKind {
+        let flags = imp.flags(row);
+        let imports = &ix.facts().imports;
+        if flags & res_flags::TYPE_ONLY != 0 {
+            Self::TypeOnly
+        } else if imports.flags[row] & import_flags::LAZY != 0 {
+            Self::Lazy
+        } else if flags & res_flags::LAZY != 0 {
+            Self::Local
+        } else if flags & res_flags::TRY != 0 {
+            Self::Try
+        } else if flags & res_flags::CONDITIONAL != 0 {
+            Self::Conditional
+        } else if imports.scope[row] != 0 {
+            Self::ClassBody
+        } else {
+            Self::TopLevel
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TopLevel => "top-level",
+            Self::ClassBody => "class-body",
+            Self::Conditional => "conditional",
+            Self::Try => "try",
+            Self::Local => "function-local",
+            Self::Lazy => "lazy",
+            Self::TypeOnly => "TYPE_CHECKING",
+        }
+    }
+
+    pub fn timing(self) -> &'static str {
+        match self {
+            Self::TopLevel | Self::ClassBody => "eager",
+            Self::Conditional | Self::Try => "guarded",
+            Self::Local | Self::Lazy => "deferred",
+            Self::TypeOnly => "type-only",
+        }
+    }
+}
+
+/// The real row used by one witness edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportSite {
+    pub loc: Location,
+    pub kind: ImportKind,
+}
+
+pub fn import_site(ix: &Index, imp: &Imports, f: FileId, dst: NodeId, exclude: u8) -> Option<ImportSite> {
+    let mut best = None;
+    let mut priority = u8::MAX;
     for row in ix.file_facts(f).imports.range() {
-        if imp.module_node(row) != dst {
+        let flags = imp.flags(row);
+        let rank = res_flags::site_priority(flags);
+        if flags & exclude != 0 || rank >= priority || imp.module_node(row) != dst {
             continue;
         }
-        let loc = Location::new(rules::FileId(f), st.imports.line[row], st.imports.col[row] + 1);
-        if imp.flags(row) & exclude == 0 {
-            return Some(loc);
+        best = Some(row);
+        priority = rank;
+        if rank == 0 {
+            break;
         }
-        fallback = fallback.or(Some(loc));
     }
-    fallback
+    let row = best?;
+    let st = &ix.facts().imports;
+    let loc = Location::new(rules::FileId(f), st.line[row], st.col[row] + 1);
+    Some(ImportSite { loc, kind: ImportKind::of(ix, imp, row) })
+}
+
+pub fn import_location(ix: &Index, imp: &Imports, f: FileId, dst: NodeId, exclude: u8) -> Option<Location> {
+    import_site(ix, imp, f, dst, exclude).map(|site| site.loc)
+}
+
+pub(crate) fn witness_sites<'a>(ix: &'a Index, imp: &'a Imports, w: &'a [NodeId], exclude: u8) -> impl Iterator<Item = ImportSite> + 'a {
+    w.iter().enumerate().filter_map(move |(i, &src)| import_site(ix, imp, ix.file(src)?, w[(i + 1) % w.len()], exclude))
+}
+
+/// Extra data following the PM301 member list. Does not contribute to baseline identity.
+pub struct Details<'a> {
+    pub eager_modules: u32,
+    edges: &'a [Arg],
+}
+
+impl<'a> Details<'a> {
+    pub fn from_extra(extra: &'a [Arg], size: u32) -> Option<Details<'a>> {
+        let [Arg::U32(eager_modules), edges @ ..] = extra.get(size as usize..)? else { return None };
+        Some(Details { eager_modules: *eager_modules, edges })
+    }
+
+    pub fn sites(&self) -> impl Iterator<Item = ImportSite> + '_ {
+        use ImportKind::*;
+        const KINDS: &[ImportKind] = &[TopLevel, ClassBody, Conditional, Try, Local, Lazy, TypeOnly];
+        self.edges.as_chunks::<4>().0.iter().filter_map(|a| {
+            let [Arg::File(file), Arg::U32(line), Arg::U32(col), Arg::U32(k)] = *a else { return None };
+            Some(ImportSite { loc: Location::new(file, line, col), kind: *KINDS.get(k as usize)? })
+        })
+    }
+
+    pub fn timing(&self) -> &'static str {
+        self.sites().map(|s| s.kind).max().map_or("unknown", ImportKind::timing)
+    }
 }
 
 /// Appends one PM301 finding per cycle of `cycles` to `out`: at the import closing its
@@ -281,11 +424,7 @@ pub fn findings(ix: &Index, imp: &Imports, cycles: &Cycles, opts: &CycleOptions,
     let mut extra: Vec<Arg> = Vec::new();
     for i in 0..cycles.len() {
         let w = cycles.witness(i);
-        let (a, b) = (w[0], w[1 % w.len()]);
-        let loc = ix
-            .file(a)
-            .and_then(|f| import_location(ix, imp, f, b, opts.exclude))
-            .unwrap_or(Location::new(ix.file(a).map_or(rules::FileId::NONE, rules::FileId), 0, 0));
+        let a = w[0];
         let members = cycles.members(i);
         let size = members.len() as u32;
         args.clear();
@@ -294,6 +433,15 @@ pub fn findings(ix: &Index, imp: &Imports, cycles: &Cycles, opts: &CycleOptions,
         args.push(Arg::Symbol(SymbolId(a)));
         extra.clear();
         extra.extend(members.iter().map(|&v| Arg::Symbol(SymbolId(v))));
+        extra.push(Arg::U32(cycles.eager[i]));
+        let mut loc = Location::new(rules::FileId::NONE, 0, 0);
+        for (k, site) in witness_sites(ix, imp, w, opts.exclude).enumerate() {
+            if k == 0 {
+                loc = site.loc;
+            }
+            extra.extend([Arg::File(site.loc.file), Arg::U32(site.loc.line), Arg::U32(site.loc.col), Arg::U32(site.kind as u32)]);
+        }
+        debug_assert_eq!(extra.len(), members.len() + 1 + 4 * w.len());
         out.push_ext(IMPORT_CYCLE, loc, loc.line, SymbolId(a), 100, &args, &extra);
     }
 }

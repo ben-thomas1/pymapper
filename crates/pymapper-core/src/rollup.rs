@@ -51,7 +51,7 @@
 //! - `best` / `worst`: the most and least sure [`Confidence`] of those pairs (`None` when the
 //!   edge has no call pair).
 //! - `imports`: module import rows behind the edge (the import flag is `imports > 0`), and
-//!   `import_flags`: the [`res_flags::EDGE_ALL`] flags shared by every one of them plus `STAR`
+//!   `import_flags`: the [`res_flags::EDGE_ALL`] flags of the preferred site plus `STAR`
 //!   if any is a star import, as in [`ModuleEdge`](crate::resolve::ModuleEdge).
 //!
 //! Known approximation of `sites`: edges of one site are consecutive in
@@ -157,11 +157,10 @@ pub fn max_depth(ix: &Index) -> u32 {
     d
 }
 
-/// Flags of an edge after adding import rows with flags `f`: AND of the edge-wide flags, OR of
-/// `STAR`; everything else dropped (as the module edges of [`crate::resolve`]).
+/// As for the module edges of [`crate::resolve`].
 #[inline]
 fn merge_import_flags(acc: u8, f: u8) -> u8 {
-    (acc & f & res_flags::EDGE_ALL) | ((acc | f) & res_flags::STAR)
+    res_flags::merge(acc, f)
 }
 
 /// Kinds that add their lines to their parent's.

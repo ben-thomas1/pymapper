@@ -20,11 +20,11 @@ use std::process::ExitCode;
 use pymapper_core::index::NodeId;
 use pymapper_core::query::{CycleHit, Query, Scratch, WalkOptions};
 use pymapper_core::resolve::Confidence;
-use pymapper_core::roots::Origin;
+use pymapper_core::resolve::res_flags;
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts};
-use super::query::{Pair, RowFlags, Session, WalkFlags, Writer, finish, import_site, llm, locate};
+use super::query::{Pair, RowFlags, Session, WalkFlags, Writer, finish, llm, locate};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -66,7 +66,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let (kind, mut hits) = timing::time("query", || match target {
         Some(t) if args.calls => (Kind::Calls, q.call_cycle(t, &walk, &mut scratch).into_iter().collect()),
         Some(t) => (Kind::Imports, q.import_cycles(t, &mut scratch)),
-        None => (Kind::Imports, all_import_cycles(&q, &mut scratch)),
+        None => (Kind::Imports, q.all_import_cycles(&mut scratch)),
     });
     let mut counts = RowCounts::default();
     hits.retain(|h| {
@@ -87,22 +87,6 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     finish(w)?;
     s.report_stats(&q, &[("cycles", counts.matched as u64)]);
     Ok(ExitCode::SUCCESS)
-}
-
-/// Every cyclic component of the cycle import graph, ordered by first member. The graph holds
-/// first-party modules only: the components of every first-party group's subtree.
-fn all_import_cycles(q: &Query<'_>, scratch: &mut Scratch) -> Vec<CycleHit> {
-    let ix = q.index();
-    let mut out: Vec<CycleHit> = Vec::new();
-    for (g, group) in ix.groups().iter().enumerate() {
-        if group.origin == Origin::FirstParty {
-            out.extend(q.import_cycles(ix.group_node(g as u32), scratch));
-        }
-    }
-    // A component spanning two groups is found from both.
-    out.sort_by_key(|h| h.members[0]);
-    out.dedup_by_key(|h| h.members[0]);
-    out
 }
 
 /// The least sure edge of a call cycle witness under the walk's filters, and whether one of
@@ -143,7 +127,7 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target: Option<NodeId>,
                 let p = Pair { src: wit[0], dst: wit[1 % n], dispatch: edges[0].1 };
                 locate(q, &[p])[0].first.map(|s| (s.file, s.line, s.col))
             }
-            (false, n) => import_site(q, wit[0], wit[1 % n]),
+            (false, _) => h.sites.first().map(|s| (s.loc.file.0, s.loc.line, s.loc.col)),
         };
         let worst = edges.iter().map(|e| e.0).max();
         if w.json {
@@ -168,6 +152,24 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target: Option<NodeId>,
             w.str("]");
             if let Some(c) = worst {
                 w.key_str("worst", c.as_str());
+            }
+            if !calls {
+                w.key_str("timing", h.timing());
+                w.key_num("eager_modules", h.eager_modules.into());
+                w.open_array("edges");
+                for (k, edge) in h.sites.iter().enumerate() {
+                    if k > 0 {
+                        w.str(",");
+                    }
+                    w.str("{\"from\":");
+                    w.qid(wit[k]);
+                    w.key("to", false);
+                    w.qid(wit[(k + 1) % wit.len()]);
+                    w.key_str("kind", edge.kind.as_str());
+                    w.key_site("site", edge.loc.file.0, edge.loc.line, edge.loc.col);
+                    w.str("}");
+                }
+                w.str("]");
             }
             match site {
                 Some((f, line, col)) => w.key_site("site", f, line, col),
@@ -199,6 +201,17 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target: Option<NodeId>,
         }
         if let Some(c) = worst {
             w.conf_tag(c, edges.iter().any(|e| e.1));
+        }
+        if !calls {
+            w.str(" [");
+            describe_witness(w, h);
+            for edge in &h.sites {
+                w.str(" · ");
+                w.str(edge.kind.as_str());
+                w.str(" ");
+                w.loc_plain(edge.loc.file.0, edge.loc.line, edge.loc.col);
+            }
+            w.str("]");
         }
         w.end_line();
     }
@@ -240,6 +253,15 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target: Option<NodeId>,
     w.end_line();
 }
 
+fn describe_witness(w: &mut Writer<'_>, h: &CycleHit) {
+    w.str(h.timing());
+    w.str(" witness, ");
+    w.num(h.eager_modules.into());
+    w.str("/");
+    w.num(h.members.len() as u64);
+    w.str(" members in eager cycles");
+}
+
 /// One import statement from a module of a cycle to another member.
 #[derive(Clone, Copy)]
 pub struct CycleRow {
@@ -272,22 +294,6 @@ pub fn cycle_rows(q: &Query<'_>, members: &[NodeId]) -> Vec<CycleRow> {
         }
     }
     out
-}
-
-/// Flags of the module edge `src -> dst` ([`res_flags::EDGE_ALL`] flags shared by every row:
-/// none of the deferring ones means some row runs on import).
-pub fn edge_flags(q: &Query<'_>, src: NodeId, dst: NodeId) -> u8 {
-    let ix = q.index();
-    let Some(f) = ix.file(src) else { return 0 };
-    let edges = q.imports().module_edges(f);
-    edges.binary_search_by_key(&dst, |e| e.dst).map_or(0, |i| edges[i].flags)
-}
-
-/// Whether import flags defer or guard an import (it does not run on import, or only for
-/// type checkers).
-pub fn deferred(flags: u8) -> bool {
-    use pymapper_core::resolve::res_flags;
-    flags & (res_flags::TYPE_ONLY | res_flags::CONDITIONAL | res_flags::TRY | res_flags::LAZY) != 0
 }
 
 /// The arguments echoed in the llm header.
@@ -343,9 +349,9 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
         w.num(i as u64 + 1);
         w.str(": ");
         llm::count(w, h.members.len() as u64, if calls { "function" } else { "module" }, if calls { "functions" } else { "modules" });
-        let flags: Vec<u8> = if calls { Vec::new() } else { (0..n).map(|k| edge_flags(q, wit[k], wit[(k + 1) % n])).collect() };
         if !calls && n > 0 {
-            w.str(if flags.iter().all(|&f| !deferred(f)) { ", eager (every edge runs on import)" } else { ", deferred (an edge does not run on import)" });
+            w.str(", ");
+            describe_witness(w, h);
         }
         w.end_line();
         for &m in wit {
@@ -373,23 +379,22 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
             }
             continue;
         }
-        for k in 0..n {
+        for (k, edge) in h.sites.iter().enumerate() {
             let (a, b) = (wit[k], wit[(k + 1) % n]);
             w.qid(a);
             w.str(" -> ");
             w.qid(b);
             w.str(" (");
-            w.import_kind(flags[k]);
-            w.str(")");
-            if let Some((f, line, col)) = import_site(q, a, b) {
-                w.str(" at ");
-                w.loc_plain(f, line, col);
-            }
+            w.str(edge.kind.as_str());
+            w.str(") at ");
+            w.loc_plain(edge.loc.file.0, edge.loc.line, edge.loc.col);
             w.end_line();
         }
         if h.members.len() > n {
-            w.str("Also in the cycle: ");
-            for (k, &m) in h.members.iter().filter(|m| !wit.contains(m)).enumerate() {
+            w.str("Also in the component: ");
+            let mut shown = wit.clone();
+            shown.sort_unstable();
+            for (k, &m) in h.members.iter().filter(|m| shown.binary_search(m).is_err()).enumerate() {
                 if k > 0 {
                     w.str(", ");
                 }
@@ -398,7 +403,9 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
             w.end_line();
         }
         let rows = cycle_rows(q, &h.members);
-        let mut pairs: Vec<(NodeId, NodeId)> = rows.iter().map(|r| (r.src, r.dst)).collect();
+        let mut pairs: Vec<(NodeId, NodeId)> = rows.iter()
+            .filter(|r| s.config.analysis.type_checking_cycles || r.flags & res_flags::TYPE_ONLY == 0)
+            .map(|r| (r.src, r.dst)).collect();
         pairs.sort_unstable();
         pairs.dedup();
         let other = pairs.len().saturating_sub(n);
@@ -414,7 +421,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
     } else if counts.matched == 0 {
         "nothing to do; `pymapper analyze cycles --calls --symbol <f>` finds recursion".to_owned()
     } else {
-        "break an edge by moving a top-level import into the function that uses it, or move the shared names to a module both can import · `pymapper check --select PM301 --llm` for the finding ids".to_owned()
+        "remove a dependency or move shared names to a lower-level module · `pymapper check --select PM301 --llm` for the finding ids".to_owned()
     };
     llm::next(w, &next);
 }

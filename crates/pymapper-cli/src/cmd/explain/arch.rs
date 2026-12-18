@@ -1,6 +1,7 @@
 //! `explain` for architecture findings (import cycles PM301, contracts PM302-304) and
 //! duplication (PM501), plus the import helpers the other families share.
 
+use pymapper_core::analysis::cycles::{Details, ImportKind};
 use pymapper_core::config::ContractKind;
 use pymapper_core::index::{FileId, NodeId};
 use pymapper_core::intern::Sym;
@@ -10,8 +11,8 @@ use pymapper_core::rules::{Arg, Finding};
 
 use super::Cx;
 use super::dead::{blind_spots, clip};
-use super::doc::{Doc, Sources, word_lines};
-use crate::cmd::cycles::{CycleRow, cycle_rows};
+use super::doc::{Doc, Sources};
+use crate::cmd::cycles::cycle_rows;
 
 /// Words for the deferring import flags, in display order.
 pub const FLAG_WORDS: [(u8, &str); 5] = [
@@ -68,22 +69,7 @@ pub fn importers_of(cx: &Cx<'_>, module: NodeId) -> Vec<ImportRow> {
     out
 }
 
-/// The name an import row binds (alias, imported name, or the first segment of `import a.b`).
-fn bound_name(cx: &Cx<'_>, row: usize) -> String {
-    let st = &cx.ix.facts().imports;
-    let sym = st.alias[row].or(st.name[row]);
-    match sym {
-        Some(s) => String::from_utf8_lossy(cx.ix.str(s)).into_owned(),
-        None => {
-            // Plain `import a.b`: the module chain's first name.
-            let text = String::from_utf8_lossy(cx.ix.str(st.module[row])).into_owned();
-            text.split('.').next().unwrap_or("").to_owned()
-        }
-    }
-}
-
-/// The import cycle explanation: members, every import between them with its kind and
-/// source, whether it runs on import, and the cheapest edge to break.
+/// Report timing using the same component and witness as the finding.
 pub fn cycle(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) {
     let ix = cx.ix;
     let members: Vec<NodeId> = cx.findings.extra(f).iter().filter_map(|a| if let Arg::Symbol(s) = a { Some(s.0) } else { None }).collect();
@@ -101,80 +87,21 @@ pub fn cycle(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) {
             r.line,
             ix.qid_string(r.src),
             ix.qid_string(r.dst),
-            kind_words(r.flags),
+            ImportKind::of(ix, cx.imp, r.row).as_str(),
             clip(&text)
         ));
     }
-    doc.section("Runtime");
-    let eager: Vec<&CycleRow> = rows.iter().filter(|r| !deferred_flags(r.flags)).collect();
-    if eager_cycle(&members, &eager) {
-        doc.line("a real runtime cycle: the top-level imports alone close it, so importing any member first runs into a partly initialised module");
-    } else {
-        doc.line("not a runtime cycle: every way around it goes through a deferred, guarded or TYPE_CHECKING import");
-    }
-    // Cheapest edge: a top-level import whose bound name is used only in indented code
-    // (inside functions or classes), so it can move into them.
-    doc.section("Cheapest edge to break (from the source text)");
-    let mut found = false;
-    for r in &eager {
-        let path = ix.file_path(r.file).to_path_buf();
-        let name = bound_name(cx, r.row);
-        let Some(src) = sources.get(&path) else { continue };
-        let uses: Vec<u32> = word_lines(src, &name).into_iter().filter(|&n| n != r.line).collect();
-        let indented = uses.iter().all(|&n| src.line(n).starts_with([' ', '\t']));
-        if !uses.is_empty() && indented {
-            found = true;
-            doc.line(&format!(
-                "{}:{}: `{name}` is used only inside functions or classes (lines {}): move this import into them",
-                doc.rel(&path),
-                r.line,
-                super::dead::join_nums(&uses)
-            ));
+    if let Some(details) = Details::from_extra(cx.findings.extra(f), members.len() as u32) {
+        doc.section("Import timing");
+        doc.line(&format!("{} witness, {}/{} members in eager cycles", details.timing(), details.eager_modules, members.len()));
+        if details.eager_modules > 0 {
+            doc.line("Eager imports can expose partially initialised modules. A cycle alone cannot prove a runtime error.");
+        } else {
+            doc.line("Every cycle here includes a guarded, deferred or type-only edge. A guard can still execute at import time.");
         }
-    }
-    if !found {
-        doc.line("no top-level import is used only inside functions; move the shared names into a module both can import, or invert one dependency");
+        doc.line("Moving an import into a function can defer it while leaving this dependency cycle intact.");
     }
     blind_spots(cx, doc);
-}
-
-/// Whether the `edges` (top-level imports between `members`) contain a cycle. Iterative DFS
-/// with three colours; O(members + edges).
-fn eager_cycle(members: &[NodeId], edges: &[&CycleRow]) -> bool {
-    let idx = |v: NodeId| members.iter().position(|&m| m == v);
-    let n = members.len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for e in edges {
-        if let (Some(a), Some(b)) = (idx(e.src), idx(e.dst)) {
-            adj[a].push(b);
-        }
-    }
-    let mut colour = vec![0u8; n];
-    for s in 0..n {
-        if colour[s] != 0 {
-            continue;
-        }
-        let mut stack: Vec<(usize, usize)> = vec![(s, 0)];
-        colour[s] = 1;
-        while let Some(&mut (u, ref mut k)) = stack.last_mut() {
-            if *k < adj[u].len() {
-                let w = adj[u][*k];
-                *k += 1;
-                match colour[w] {
-                    0 => {
-                        colour[w] = 1;
-                        stack.push((w, 0));
-                    }
-                    1 => return true,
-                    _ => {}
-                }
-            } else {
-                colour[u] = 2;
-                stack.pop();
-            }
-        }
-    }
-    false
 }
 
 /// Module lists joined for display.

@@ -383,13 +383,13 @@ fn imports_in_and_out_with_rollup() {
     let r = p.run(&["imports", "app.cli:main", "--direction", "in"]);
     r.expect_code(2);
     assert!(r.stderr.contains("nothing imports a function"), "{}", r.stderr);
-    // A runtime import is preferred over a type-only one of the same edge under --runtime.
+    // A runtime row explains the edge both with and without --runtime.
     let q = Project::new("imports-runtime");
     q.file("pyproject.toml", "[project]\nname = \"rt\"\n")
         .file("rt/__init__.py", "")
         .file("rt/b.py", "X = 1\n")
         .file("rt/a.py", "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from rt import b\n\nimport rt.b\n");
-    q.run(&["imports", "rt.a", "--direction", "out"]).expect_code(0).has_row("rt/a.py:4:20: imports rt.b (2 rows) def rt/b.py");
+    q.run(&["imports", "rt.a", "--direction", "out"]).expect_code(0).has_row("rt/a.py:6:8: imports rt.b (2 rows) def rt/b.py");
     q.run(&["imports", "rt.a", "--direction", "out", "--runtime"]).expect_code(0).has_row("rt/a.py:6:8: imports rt.b (2 rows) def rt/b.py");
     // JSON.
     let r = p.run(&["imports", "app.core.db", "--format", "json", "--direction", "in"]);
@@ -436,6 +436,71 @@ fn cycles_of_imports_and_calls() {
     r.expect_code(0);
     assert!(r.stdout.contains("\"graph\":\"imports\",\"target\":null,\"results\":[\n  {\"size\":2,\"members\":[\"app.core."), "{}", r.stdout);
     assert!(r.stdout.contains("\"summary\":{\"cycles\":1,\"largest\":2,"), "{}", r.stdout);
+}
+
+#[test]
+fn import_cycle_sites_keep_their_own_execution_context() {
+    let p = Project::new("cycle-sites");
+    p.file("a.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import b\ndef f():\n    import b\n")
+        .file("b.py", "import a\n");
+    let r = p.run(&["cycles", "--llm"]);
+    assert!(r.stdout.contains("function-local") && r.stdout.contains("a.py:5:12"), "{}", r.stdout);
+    assert!(!r.stdout.contains("a.py:3:12"));
+    for (code, timing, kind) in [
+        ("class A:\n    class B:\n        import b\n", "eager", "class-body"),
+        ("def f():\n    class C:\n        import b\n", "deferred", "function-local"),
+        ("if flag:\n    class A:\n        import b\n", "guarded", "conditional"),
+        ("try:\n    import b\nexcept ImportError: pass\n", "guarded", "try"),
+        ("lazy import b\n", "deferred", "lazy"),
+        ("def f():\n    import b\nimport b\n", "eager", "top-level"),
+    ] {
+        p.file("a.py", code);
+        let r = p.run(&["cycles", "--output-format", "json"]);
+        assert!(r.stdout.contains(&format!("\"timing\":\"{timing}\"")), "{}", r.stdout);
+        assert!(r.stdout.contains(&format!("\"kind\":\"{kind}\"")), "{}", r.stdout);
+    }
+}
+
+#[test]
+fn cycle_queries_prefer_an_eager_witness_but_keep_explicit_targets() {
+    let p = Project::new("cycle-subset");
+    p.file("a.py", "def load():\n    import b\n")
+        .file("b.py", "import a\nimport c\n")
+        .file("c.py", "import b\n");
+    let r = p.run(&["cycles", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"members\":[\"a\",\"b\",\"c\"]") && r.stdout.contains("\"witness\":[\"c\",\"b\"]"), "{}", r.stdout);
+    assert!(r.stdout.contains("\"eager_modules\":2"), "{}", r.stdout);
+    let r = p.run(&["cycles", "--symbol", "a", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"timing\":\"deferred\"") && r.stdout.contains("\"witness\":[\"b\",\"a\"]"), "{}", r.stdout);
+}
+
+#[test]
+fn single_module_paths_do_not_overlap_the_package() {
+    let p = Project::new("native-child");
+    p.file("pkg/__init__.py", "from . import impl\nvalue = 1\n")
+        .file("pkg/impl.py", "from . import _native\n")
+        .file("pkg/_native.abi3.so", "");
+    let path = ["path", "pkg.impl", "pkg", "--imports", "--node"];
+    p.run(&path).expect_code(1);
+    p.run(&["cycles"]).expect_code(0).lacks("pkg ->");
+    p.file("pkg/impl.py", "from pkg import value\n");
+    let r = p.run(&path);
+    assert!(r.expect_code(0).stdout.contains("pkg.impl -> pkg"), "{}", r.stdout);
+}
+
+#[test]
+fn summary_accounts_for_each_import_row() {
+    let p = Project::new("import-status");
+    p.file("a.py", "import os\nimport missing_external\nimport pkg\nfrom dynamic import x\nfrom pkg import missing\nimport pkg.bad\nfrom ..top import x\n")
+        .file("pkg/__init__.py", "").file("dynamic.py", "def __getattr__(name): return name\n");
+    let r = p.run(&["summary", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"rows\":7,\"unresolved\":5"), "{}", r.stdout);
+    for key in ["loaded", "known_external", "unknown_external", "dynamic", "missing_name", "missing_module", "invalid_relative"] {
+        assert!(r.stdout.contains(&format!("\"{key}\":1")), "{}", r.stdout);
+    }
+    let r = p.run(&["imports", "a", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"unresolved\":\"pkg.bad\",\"status\":\"missing-module\""), "{}", r.stdout);
+    assert!(r.stdout.contains("\"unresolved\":\"pkg.missing\",\"status\":\"missing-name\""), "{}", r.stdout);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use super::attrib::{Attributed, Attribution};
 use super::modules::{ModId, ModuleTable};
 use super::namespace::{Entry, Namespaces, kind};
 use crate::extract::events::AssignKind;
-use crate::extract::facts::{ValueKind, assign_kind, binding_flags, file_flags, import_flags};
+use crate::extract::facts::{DefKind, ValueKind, assign_kind, binding_flags, def_flags, file_flags, import_flags};
 use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
 use crate::intern::Sym;
 
@@ -85,7 +85,7 @@ pub mod res_flags {
     pub const CONDITIONAL: u8 = 1 << 1;
     /// Guarded by `except ImportError` / `ModuleNotFoundError`.
     pub const TRY: u8 = 1 << 2;
-    /// Explicitly lazy (PEP 810), or local to a function or class body.
+    /// Explicitly lazy (PEP 810), or enclosed by a function.
     pub const LAZY: u8 = 1 << 3;
     /// `from m import *`.
     pub const STAR: u8 = 1 << 4;
@@ -97,8 +97,23 @@ pub mod res_flags {
     /// The target was reached through a star import of the named module (or of a module it
     /// re-exports from).
     pub const VIA_STAR: u8 = 1 << 7;
-    /// Flags an edge keeps only if every import row behind it has them.
+    /// Flags describing when an import may run.
     pub const EDGE_ALL: u8 = TYPE_ONLY | CONDITIONAL | TRY | LAZY;
+
+    /// Prefer an unguarded import, then a guarded one, then function-local or
+    /// explicitly lazy imports. Type-only rows are always the last choice.
+    #[inline]
+    pub fn site_priority(flags: u8) -> u8 {
+        (flags & EDGE_ALL) | ((flags & TYPE_ONLY) << 4)
+    }
+
+    /// Keep the context of a real site. Intersecting flags from e.g. a local
+    /// and a type-only row would manufacture an eager import.
+    #[inline]
+    pub fn merge(a: u8, b: u8) -> u8 {
+        let site = if site_priority(a) <= site_priority(b) { a } else { b };
+        (site & EDGE_ALL) | ((a | b) & STAR)
+    }
 }
 
 /// Phase-1 result of a row: the module part.
@@ -282,8 +297,21 @@ impl Names<'_> {
         if fl & import_flags::TRY_IMPORT_ERROR != 0 {
             flags |= res_flags::TRY;
         }
-        if fl & import_flags::LAZY != 0 || st.imports.scope[row] != 0 {
+        if fl & import_flags::LAZY != 0 {
             flags |= res_flags::LAZY;
+        }
+        // Class bodies run when defined, including the guards on the class.
+        let mut scope = st.imports.scope[row];
+        while scope != 0 {
+            let def = self.cx.ix.file_view(f).def_row(scope);
+            if st.defs.kind[def] == DefKind::Function as u8 {
+                flags |= res_flags::LAZY;
+                break;
+            }
+            if st.defs.flags[def] & def_flags::CONDITIONAL != 0 {
+                flags |= res_flags::CONDITIONAL;
+            }
+            scope = st.defs.parent[def];
         }
         if fl & import_flags::STAR != 0 {
             flags |= res_flags::STAR;

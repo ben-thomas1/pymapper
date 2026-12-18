@@ -206,12 +206,13 @@ impl Query<'_> {
             }
             PathGraph::Imports => {
                 let mg = self.import_graph();
-                let local = |r: Range<NodeId>| {
+                let local = |v: NodeId| {
+                    let r = if self.ix.kind(v).is_def() { self.module_range(v) } else { self.target(v, opts.scope) };
                     let lo = mg.nodes().partition_point(|&v| v < r.start) as u32;
                     let hi = mg.nodes().partition_point(|&v| v < r.end) as u32;
                     lo..hi
                 };
-                let (src, dst) = (local(self.module_range(from)), local(self.module_range(to)));
+                let (src, dst) = (local(from), local(to));
                 let g = mg.graph();
                 let mut nodes = search(g.forward(), g.reverse(), src, dst, |_| true, opts.max_len, scratch)?;
                 let labels = nodes.windows(2).map(|w| g.label(w[0], w[1]).unwrap_or(0)).collect();

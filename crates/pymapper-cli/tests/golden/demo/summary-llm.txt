@@ -2,6 +2,7 @@
 root: .
 first-party: 23 files, 362 lines, 18 modules, 5 classes, 51 functions
 imports: 34 rows, 0 unresolved · import cycles: 1 (largest 2 modules)
+  33 loaded, 1 known external, 0 unknown external, 0 dynamic, 0 missing name, 0 missing module, 0 invalid relative
 calls: 106 sites: 34.0% certain, 0.0% likely, 13.2% possible, 52.8% unresolved
 Caller counts are lower bounds: unresolved calls, callbacks passed as values, getattr dispatch and calls from C extensions are not edges.
 

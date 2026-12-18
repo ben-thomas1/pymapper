@@ -133,9 +133,8 @@ fn file_locals(ix: &Index, nodes: &[NodeId]) -> Vec<u32> {
     out
 }
 
-/// Which module edges enter an import graph: an edge is dropped when its flags (the
-/// [`res_flags`](crate::resolve::res_flags) shared by every import row behind it) intersect
-/// `exclude`. `exclude = TYPE_ONLY | LAZY` gives the graph of what runs at import time.
+/// Drop an edge when the [`res_flags`](crate::resolve::res_flags) of its preferred
+/// import site intersect `exclude`. `EDGE_ALL` keeps only unguarded eager imports.
 pub fn import_graph(ix: &Index, imp: &Imports, exclude: u8) -> ModuleGraph {
     import_graph_where(ix, imp, exclude, |_| true)
 }

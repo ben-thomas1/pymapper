@@ -80,6 +80,19 @@ fn percent(w: &mut Writer<'_>, part: u64, whole: u64) {
     w.str("%");
 }
 
+fn import_breakdown(w: &mut Writer<'_>, s: &Summary) {
+    w.str("  ");
+    for (i, (name, n)) in s.import_breakdown().into_iter().enumerate() {
+        if i > 0 {
+            w.str(", ");
+        }
+        w.num(n);
+        w.str(" ");
+        w.str(&name.replace('_', " "));
+    }
+    w.end_line();
+}
+
 fn write_concise(w: &mut Writer<'_>, s: &Summary) {
     for (i, c) in s.origins.iter().enumerate() {
         if c.files == 0 && i > 0 {
@@ -109,6 +122,7 @@ fn write_concise(w: &mut Writer<'_>, s: &Summary) {
     w.str("), ");
     count(w, s.import_edges, "module edge", "module edges");
     w.end_line();
+    import_breakdown(w, s);
     w.str("calls: ");
     count(w, s.call_sites, "site", "sites");
     w.str(": ");
@@ -195,6 +209,9 @@ fn write_json(w: &mut Writer<'_>, s: &Summary) {
     w.num(s.import_rows);
     w.key_num("unresolved", s.unresolved_imports);
     w.key_num("module_edges", s.import_edges);
+    for (name, n) in s.import_breakdown() {
+        w.key_num(name, n);
+    }
     w.str("}");
     w.key("calls", false);
     w.str("{");
@@ -283,6 +300,7 @@ fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, 
         count(w, u64::from(sum.largest_import_cycle), "module)", "modules)");
     }
     w.end_line();
+    import_breakdown(w, sum);
     w.str("calls: ");
     count(w, sum.call_sites, "site", "sites");
     w.str(": ");

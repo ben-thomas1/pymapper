@@ -296,8 +296,8 @@ impl Imports {
     }
 
     /// The package/module node `row` adds a module graph edge to (the rule the module edges
-    /// are built with): the submodule of `from pkg import sub`, else the named module or its
-    /// deepest resolved prefix. `NONE` for imports of code that is not loaded.
+    /// are built with): the submodule of `from pkg import sub`, else the named module.
+    /// `NONE` for unloaded code and unresolved submodules.
     #[inline]
     pub fn module_node(&self, row: usize) -> NodeId {
         edges::row_dst(&self.modules, self.p1[row], self.p2[row])

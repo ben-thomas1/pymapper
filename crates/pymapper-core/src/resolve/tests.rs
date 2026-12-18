@@ -208,7 +208,7 @@ fn absolute_imports_and_names() {
     assert_eq!(fx.global("main", "pkg").as_deref(), Some("module pkg"));
     assert_eq!(fx.global("main", "d").as_deref(), Some("module pkg.sub.deep"));
     assert_eq!(fx.global("main", "C").as_deref(), Some("def pkg.mod:C"));
-    assert_eq!(fx.edges("main"), s(&["pkg x1", "pkg.mod x5", "pkg.sub x1", "pkg.sub.deep x1"]));
+    assert_eq!(fx.edges("main"), s(&["pkg.mod x5", "pkg.sub x1", "pkg.sub.deep x1"]));
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn module_attribute_aliases() {
     assert_eq!(fx.global("coll", "abc").as_deref(), Some("module _coll_abc"));
     assert_eq!(fx.global("coll", "Chained").as_deref(), Some("def _coll_abc:Mapping"));
     assert_eq!(fx.global("coll", "Num").as_deref(), Some("var coll"));
-    assert_eq!(fx.edges("user"), s(&["_coll_abc x1", "coll x4", "myos x4", "posixish x2"]));
+    assert_eq!(fx.edges("user"), s(&["_coll_abc x1", "coll x4", "myos x3", "posixish x2"]));
 }
 
 #[test]
@@ -464,8 +464,8 @@ fn context_flags_and_edge_aggregation() {
             "13 module d [lazy]",
         ])
     );
-    // An edge is type-only / conditional only if every row behind it is.
-    assert_eq!(fx.edges("user"), s(&["a x1 [type,cond]", "b x2", "c x1 [cond,try]", "d x2"]));
+    // The guarded import of d wins over the function-local import. Neither is unguarded.
+    assert_eq!(fx.edges("user"), s(&["a x1 [type,cond]", "b x2", "c x1 [cond,try]", "d x2 [cond]"]));
     assert_eq!(fx.ext_edges("user"), s(&["Stdlib typing x1"]));
 }
 

@@ -14,7 +14,7 @@ models/order.py:15:9: PM403 method `models.order:Order.archive` is never used
 models/product.py:4:7: PM402 class `models.product:Product` is only used by unused code (confidence 30: only-used-by-unused-code, exported)
 models/product.py:10:9: PM403 method `models.product:Product.display_price` is never used
 models/user.py:10:9: PM403 method `models.user:User.display_name` is never used
-repo/order_repo.py:1:26: PM301 import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo
+repo/order_repo.py:1:26: PM301 import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]
 repo/product_repo.py:1:1: PM404 module `repo.product_repo` is never imported
 repo/user_repo.py:9:5: PM401 function `repo.user_repo:delete_user` is never used
 services/auth.py:2:9: PM401 function `services.auth:require_auth.wrapper` has no resolved callers (name appears in its own file) (confidence 10: name-in-same-file)
