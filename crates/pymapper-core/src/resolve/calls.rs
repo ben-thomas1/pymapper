@@ -383,7 +383,7 @@ impl ResolvedCalls {
         &self.edges[self.edge_start[f as usize] as usize..self.edge_start[f as usize + 1] as usize]
     }
 
-    /// Reads of names that are also called in the file. Reuse lexical lookup
+    /// Reads of local definitions, class bases and names called in this file. Reuse lexical lookup
     /// for bare names (including aliases and shadowing). A member read can
     /// refer to a matching attribute called elsewhere in this file.
     pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<(NodeId, NodeId)> {
@@ -465,7 +465,10 @@ impl ResolvedCalls {
                         if !indexed {
                             members.clear();
                             for e in self.file_edges(f) {
-                                if e.reason != Reason::Override && e.reason != Reason::Decorator {
+                                if e.reason != Reason::Override && e.reason != Reason::Decorator
+                                    && !ix.def_row(e.dst).is_some_and(|row|
+                                        ix.facts().defs.flags[row] & crate::extract::facts::def_flags::NESTED != 0)
+                                {
                                     members.push((ix.name_sym(e.dst), e.dst));
                                 }
                             }

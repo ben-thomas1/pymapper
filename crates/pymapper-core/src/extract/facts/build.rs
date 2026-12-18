@@ -76,7 +76,8 @@ pub(super) struct Scratch {
     /// Attribute spellings do not use a bare import of the same name.
     member_hashes: Vec<u32>,
     import_names: Vec<(usize, u32, Token)>,
-    /// Name hash to callee and last recorded bare-read scope.
+    /// Callees, class bases and function-local definitions whose reads need a lexical scope.
+    /// Each value pairs the spelling with its last recorded bare-read scope.
     callees: FxHashMap<u32, (Sym, Scope)>,
     /// Original and local spellings of aliased imports.
     aliases: Vec<[(u32, Sym); 2]>,
@@ -670,6 +671,30 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
 
     fn base(&mut self, b: &Base<'_>) {
         let chain = self.chain(b.names);
+        // The subclass already links to this base. Do not also attribute its
+        // header token to the enclosing function as a separate value read.
+        if FULL && b.keyword.is_none() && !b.starred {
+            match b.names {
+                [t] => {
+                    if let Ok(i) = self.sc.reads.binary_search_by_key(&t.start, |r| r.2) {
+                        let (hash, _, _) = self.sc.reads.remove(i);
+                        self.evidence(hash);
+                        self.sc.callees.insert(hash, (chain.c, NO_PARENT));
+                    }
+                }
+                [base, _] => {
+                    // A subscript may have added reads after the base.
+                    let attrs = &mut self.sc.attributes;
+                    let start = attrs.len().saturating_sub(64);
+                    if let Some(i) = attrs[start..].iter().rposition(|a| a.2 == Some(*base)) {
+                        let (hash, ..) = attrs.remove(start + i);
+                        let name = self.st.names[self.base.names as usize + chain.c.index() + 1];
+                        self.sc.callees.insert(hash, (name, NO_PARENT));
+                    }
+                }
+                _ => {}
+            }
+        }
         let keyword = b.keyword.map(|k| self.sym(k));
         let flags = if b.subscripted { base_flags::SUBSCRIPTED } else { 0 }
             | if b.starred { base_flags::STARRED } else { 0 }
@@ -762,6 +787,11 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         }
         let nparams = (self.st.params.len() - self.base.params - pstart).min(u16::MAX as u32);
         let name = self.sym(def.name);
+        if FULL && flags & NESTED != 0 {
+            // A local definition cannot be reached by an unrelated spelling
+            // in another scope, even when both definitions share a file.
+            self.sc.callees.insert(identifier_hash(self.text(def.name)), (name, NO_PARENT));
+        }
         let row = self.st.defs.push(
             kind as u8,
             flags,
@@ -1410,6 +1440,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     #[inline(always)]
     fn track_scalars(&self) -> bool { FULL }
 
+    #[inline(always)]
+    fn type_call_visible(&self, head: Token) -> bool { FULL && !self.lambda_local(head) }
+
     #[inline]
     fn module_member(&mut self, receiver: &[Token], tok: Token) {
         if !FULL || receiver.is_empty() || receiver.len() > 8 || !constant_name(self.text(tok)) {
@@ -1496,25 +1529,23 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                 out.push(h);
             }
         };
-        match classify_string(text) {
-            StrShape::Path => path_pushes(text, &mut push),
-            StrShape::TypeExpr => type_expr_idents(text, |seg| push(identifier_hash(seg))),
-            StrShape::Other => return,
-        }
         // A quoted annotation can name a class also called by a dead function.
         // Preserve its scope and simple receiver just like an unquoted type.
         if role == StringRole::Annotation {
-            let mut prev = None;
-            for seg in text.split(|&b| !is_ident_byte(b)).filter(|s| !s.is_empty()) {
-                let start = (seg.as_ptr() as usize - src.as_ptr() as usize) as u32;
-                let h = identifier_hash(seg);
-                if start > s && src[start as usize - 1] == b'.' {
-                    self.sc.attributes.push((h, scope, prev, DECL_RECEIVER));
+            annotation_names(src, tok, |name, receiver| {
+                let h = identifier_hash(name.text(src));
+                push(h);
+                if receiver.is_some() {
+                    self.sc.attributes.push((h, scope, receiver, DECL_RECEIVER));
                 } else {
-                    self.sc.reads.push((h, scope, start));
+                    self.sc.reads.push((h, scope, name.start));
                 }
-                prev = Some(Token { kind: crate::lex::TokenKind::Name, start, len: len32(seg.len()) });
-            }
+            });
+        }
+        match classify_string(text) {
+            StrShape::Path if role != StringRole::Annotation || !text.contains(&b':') => path_pushes(text, &mut push),
+            StrShape::TypeExpr if role != StringRole::Annotation => type_expr_idents(text, |seg| push(identifier_hash(seg))),
+            _ => {}
         }
     }
 
@@ -1873,6 +1904,58 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
+/// Exact offsets for the same bounded annotation shapes used in check and impact.
+pub(crate) fn annotation_names(src: &[u8], t: Token, mut visit: impl FnMut(Token, Option<Token>)) {
+    let Some((s, l)) = string_content(src, t) else { return };
+    let text = &src[s as usize..(s + l) as usize];
+    if classify_string(text) == StrShape::Other || text.contains(&b':') {
+        return;
+    }
+    // A string inside a quoted hint can be Literal/Annotated metadata,
+    // including through an alias. Keep it only in familiar type containers.
+    let mut depth = 0;
+    let mut types = [false; 16];
+    let mut skip = [false; MAX_EVIDENCE_STR];
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            b'[' => {
+                if depth == types.len() { return; }
+                let owner = text[..i].rsplit(|&b| !is_ident_byte(b)).next().unwrap_or_default();
+                types[depth] = matches!(owner, b"list" | b"List" | b"dict" | b"Dict" | b"set" | b"Set"
+                    | b"tuple" | b"Tuple" | b"Optional" | b"Union" | b"Unpack");
+                depth += 1;
+            }
+            b']' if depth == 0 => return,
+            b']' => depth -= 1,
+            q @ (b'\'' | b'"') => {
+                let start = i + 1;
+                let Some(n) = text[start..].iter().position(|&b| b == q) else { return };
+                i = start + n;
+                if depth == 0 || !types[depth - 1] || classify_string(&text[start..i]) == StrShape::Other {
+                    skip[start..i].fill(true);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return;
+    }
+    let mut prev = None;
+    for seg in text.split(|&b| !is_ident_byte(b)).filter(|s| !s.is_empty()) {
+        let start = (seg.as_ptr() as usize - src.as_ptr() as usize) as u32;
+        if skip[(start - s) as usize] {
+            continue;
+        }
+        let name = Token { kind: crate::lex::TokenKind::Name, start, len: len32(seg.len()) };
+        let receiver = if start > s && src[start as usize - 1] == b'.' { prev } else { None };
+        visit(name, receiver);
+        prev = Some(name);
+    }
+}
+
 /// Longest string literal considered as name evidence.
 const MAX_EVIDENCE_STR: usize = 200;
 
@@ -2014,7 +2097,7 @@ static STR_CLASS: [u8; 256] = {
             match b {
                 b'.' | b':' => C_SEP,
                 b'[' | b'|' => C_TYPE | C_TRIGGER,
-                b']' | b',' | b'\'' | b' ' => C_TYPE,
+                b']' | b',' | b'\'' | b'"' | b' ' => C_TYPE,
                 _ => 0,
             }
         };
@@ -2027,7 +2110,7 @@ static STR_CLASS: [u8; 256] = {
 /// rules out both shapes):
 /// - [`StrShape::Path`]: identifier bytes and `.` / `:` separators, at most one `:`, every
 ///   segment non-empty and not starting with a digit (`name`, `pkg.mod.func`, `pkg.mod:attr`);
-/// - [`StrShape::TypeExpr`]: only identifier bytes, `.`, `[`, `]`, `,`, `|`, `'` and spaces,
+/// - [`StrShape::TypeExpr`]: only identifier bytes, `.`, `[`, `]`, `,`, `|`, quotes and spaces,
 ///   with at least one `[` or `|` (`"Dict[str, Foo]"`, `"Foo | None"`); prose never qualifies.
 ///
 /// Empty strings and strings longer than [`MAX_EVIDENCE_STR`] are [`StrShape::Other`].

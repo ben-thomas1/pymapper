@@ -7,8 +7,8 @@ use std::io;
 use super::calls::{Names, Tables};
 use super::lookup::{Cx, Locals, Val};
 use super::{Confidence, Imports, ResolvedCalls};
-use crate::extract::events::{Assign, Call, Decorator, Def, DefKind, End, Visitor};
-use crate::extract::facts::{ValueKind, identifier};
+use crate::extract::events::{Assign, Call, Decorator, Def, DefKind, End, StringRole, Visitor};
+use crate::extract::facts::{ValueKind, annotation_names, identifier};
 use crate::extract::lines::LineCursor;
 use crate::index::{FileId, Index, NodeId};
 use crate::intern::{FxHashSet, Sym};
@@ -167,6 +167,19 @@ impl Visitor for Reads<'_> {
     }
 
     fn target_name(&mut self, _: Token) {}
+
+    fn type_call_visible(&self, head: Token) -> bool {
+        self.lambda.is_empty() || !self.symbol(head).is_some_and(|name| self.shadowed(name))
+    }
+
+    fn string_in(&mut self, t: Token, role: StringRole) {
+        if role == StringRole::Annotation {
+            annotation_names(self.src, t, |name, receiver| match receiver {
+                Some(base) => self.attribute_of(name, Some(base)),
+                None => self.name(name),
+            });
+        }
+    }
 
     fn attribute_of(&mut self, t: Token, base: Option<Token>) {
         if let Some(s) = base.and_then(|b| self.symbol(b)) {

@@ -110,6 +110,7 @@ pub(crate) use strs::identifier;
 
 use super::events::{AssignKind, DeclKind, DiagKind, ParamKind, Receiver};
 pub(super) use build::string_content;
+pub(crate) use build::annotation_names;
 use super::splice::{Splice, splice_col};
 use crate::intern::Sym;
 

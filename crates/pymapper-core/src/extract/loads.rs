@@ -233,7 +233,7 @@ fn literal_list(value: &[u8]) -> Option<bool> {
 
 /// The result expression of a comprehension precedes its target. Look ahead
 /// only for literal loaders inside brackets, with bounded work even on bad input.
-fn comprehension_target(rest: &[u8], head: &[u8], arg: Option<&[u8]>, levels: usize) -> bool {
+pub(super) fn comprehension_target(rest: &[u8], head: &[u8], arg: Option<&[u8]>, levels: usize) -> bool {
     let mut lexer = Lexer::new(&rest[..rest.len().min(MAX_CODE)]);
     let mut depth = levels;
     let mut target = false;

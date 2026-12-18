@@ -176,6 +176,10 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.0.track_scalars() || self.1.track_scalars()
     }
     #[inline(always)]
+    fn type_call_visible(&self, head: Token) -> bool {
+        self.0.type_call_visible(head) && self.1.type_call_visible(head)
+    }
+    #[inline(always)]
     fn result_attribute(&mut self, tok: Token, callee: Token) {
         self.0.result_attribute(tok, callee);
         self.1.result_attribute(tok, callee);

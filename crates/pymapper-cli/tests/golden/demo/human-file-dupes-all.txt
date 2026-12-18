@@ -36,7 +36,7 @@ repo/user_repo.py
      9:5   dead code      function delete_user  has no detected use             [preview] PM401-5619
 
 services/auth.py
-     2:9   dead code      function require_auth.wrapper  has no resolved callers (name appears in its own file) (confidence 10: name-in-same-file)  [preview] PM401-428a
+     2:9   dead code      function require_auth.wrapper  referenced as a value in reachable code (confidence 10: value-reference)  [preview] PM401-428a
     11:5   dead code      function make_validator  has no detected use          [preview] PM401-5dad
     29:5   dead code      function classify_token  has no detected use          [preview] PM401-974d
     34:5   dead code      function create_authenticator  has no detected use    [preview] PM401-f0b1
@@ -54,7 +54,7 @@ services/user_service.py
     22:5   dead code      function get_user_display  has no detected use        [preview] PM401-f4f8
 
 utils/decorators.py
-     3:9   dead code      function log_calls.wrapper  has no resolved callers (name appears in its own file) (confidence 10: name-in-same-file)  [preview] PM401-226f
+     3:9   dead code      function log_calls.wrapper  referenced as a value in reachable code (confidence 10: value-reference)  [preview] PM401-226f
 
 utils/formatting.py
      5:5   dead code      function format_currency  referenced only from potentially unused code  [preview] PM401-5fdd

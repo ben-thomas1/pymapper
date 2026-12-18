@@ -6,3 +6,4 @@ call 2:wrapper L4:8 print()
 call 2:wrapper L5:17 func()
 call 2:wrapper L6:8 print()
 bind 2:wrapper L5 result = func()
+decl 1:log_calls value wrapper

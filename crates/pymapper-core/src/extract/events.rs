@@ -487,6 +487,9 @@ pub trait Visitor {
     /// Whether the visitor needs direct scalar initializer information.
     #[inline(always)]
     fn track_scalars(&self) -> bool { false }
+    /// Whether a possible typing helper is visible outside lambda parameters.
+    #[inline(always)]
+    fn type_call_visible(&self, head: Token) -> bool { true }
     /// First attribute of a simple call result. `callee` spans the dotted name.
     #[inline(always)]
     fn result_attribute(&mut self, tok: Token, callee: Token) {

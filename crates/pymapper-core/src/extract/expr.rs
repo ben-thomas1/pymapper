@@ -96,6 +96,8 @@ fn is_close(k: K) -> bool {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Level {
     strings: StringRole,
+    /// Only the first argument of Annotated or cast is a type.
+    first_type: bool,
     /// Call argument list.
     call: bool,
     /// Argument list of a call of the bare name `super`.
@@ -401,6 +403,20 @@ fn stops(k: K, stop: Stop) -> bool {
 }
 
 impl<V: Visitor> Parser<'_, V> {
+    /// Only a whole first argument of a known cast or ForwardRef can be a
+    /// quoted type. Import-only checks compile out this lookahead.
+    fn quoted_type_argument(&mut self) -> bool {
+        let Some(&head) = self.chain.first() else { return false };
+        if !self.v.type_call_visible(head) || self.kind(1) != K::String
+            || self.typing.reference(self.src, &self.chain) != Binding::TypeArgument
+            || !matches!(self.kind(2), K::Comma | K::RPar)
+        {
+            return false;
+        }
+        let end = self.peek(1).end() as usize;
+        self.levels.len() == 1 || !super::loads::comprehension_target(&self.src[end..], head.text(self.src), None, self.levels.len())
+    }
+
     /// Updates the bracket stack, postfix chain and boolean runs for `t` and
     /// emits the corresponding events.
     #[inline]
@@ -495,10 +511,12 @@ impl<V: Visitor> Parser<'_, V> {
                     (0, s.chain_start, 0)
                 };
                 let strings = if call {
+                    let quoted = s.chain_base == ChainBase::Plain && self.quoted_type_argument();
                     match self.chain.last().map(|n| n.text(self.src)) {
                         Some(b"print") if s.chain_base == ChainBase::Plain && self.chain.len() == 1
                             && self.typing.lookup(b"print") == Binding::Print => StringRole::Literal,
-                        Some(b"cast" | b"ForwardRef") => StringRole::Annotation,
+                        _ if quoted => StringRole::Annotation,
+                        Some(b"cast" | b"ForwardRef") => StringRole::Literal,
                         Some(b"eval" | b"compile") if s.chain_base == ChainBase::Plain && self.chain.len() == 1 => StringRole::Code,
                         Some(b"exec") if s.chain_base == ChainBase::Plain && self.chain.len() == 1
                             && self.typing.lookup(b"exec") == Binding::Execute => StringRole::Code,
@@ -509,6 +527,7 @@ impl<V: Visitor> Parser<'_, V> {
                 };
                 self.levels.push(Level {
                     strings,
+                    first_type: call && strings == StringRole::Annotation,
                     call,
                     super_call,
                     impure: call,
@@ -527,11 +546,17 @@ impl<V: Visitor> Parser<'_, V> {
                 let subscript = matches!(post, Post::Names | Post::Atom) && t.kind == K::LSqb;
                 let expr_start = if subscript { s.chain_start } else { t.start };
                 // A subscript inside print() can still look up a name dynamically.
+                let mut first_type = false;
                 let strings = match self.top().strings {
                     StringRole::Literal if subscript => StringRole::Unknown,
+                    StringRole::Annotation if subscript => {
+                        let kind = self.typing.reference(self.src, &self.chain);
+                        first_type = kind == Binding::Annotated;
+                        if kind == Binding::Literal { StringRole::Literal } else { StringRole::Annotation }
+                    }
                     kind => kind,
                 };
-                self.levels.push(Level { impure, expr_start, strings, outer: s.nesting, start: s.ternaries, ..Level::default() });
+                self.levels.push(Level { impure, expr_start, strings, first_type, outer: s.nesting, start: s.ternaries, ..Level::default() });
             }
             K::RPar | K::RSqb | K::RBrace => {
                 // depth > 0 here: the caller stops at an unmatched closer.
@@ -589,6 +614,9 @@ impl<V: Visitor> Parser<'_, V> {
             K::Comma | K::Colon | K::For if self.top().lambdas > 0 => self.lambda_separator(s, t.kind),
             K::Comma | K::Colon | K::For => {
                 let l = self.top();
+                if l.first_type && t.kind == K::Comma {
+                    l.strings = StringRole::Literal;
+                }
                 l.sibling(s);
                 let n = l.active;
                 l.active = 0;

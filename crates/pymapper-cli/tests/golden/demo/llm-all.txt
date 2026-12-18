@@ -57,9 +57,9 @@ PM401-e889 [preview] app.py: list_users:13 (function), health_check:19 (function
   fix: verify callers of list_users before removing it, or declare how it is used ([entrypoints], a preset, __all__) (likewise for the other) · verify: pymapper explain PM401-e889 --config 'analysis.dupes=true' --confidence 0
 PM402-efd7 [preview] models/product.py:4 Product (class): referenced only from potentially unused code (conf 30: only-used-by-unused-code, exported)
   fix: verify callers of Product before removing it, or declare how it is used ([entrypoints], a preset, __all__) · verify: pymapper explain PM402-efd7 --config 'analysis.dupes=true' --confidence 0
-PM401-428a [preview] services/auth.py:2 require_auth.wrapper (function): has no resolved callers (name appears in its own file) (conf 10: name-in-same-file)
+PM401-428a [preview] services/auth.py:2 require_auth.wrapper (function): referenced as a value in reachable code (conf 10: value-reference)
   fix: verify callers of require_auth.wrapper before removing it, or declare how it is used ([entrypoints], a preset, __all__) · verify: pymapper explain PM401-428a --config 'analysis.dupes=true' --confidence 0
-PM401-226f [preview] utils/decorators.py:3 log_calls.wrapper (function): has no resolved callers (name appears in its own file) (conf 10: name-in-same-file)
+PM401-226f [preview] utils/decorators.py:3 log_calls.wrapper (function): referenced as a value in reachable code (conf 10: value-reference)
   fix: verify callers of log_calls.wrapper before removing it, or declare how it is used ([entrypoints], a preset, __all__) · verify: pymapper explain PM401-226f --config 'analysis.dupes=true' --confidence 0
 
 ## Unused imports (2)

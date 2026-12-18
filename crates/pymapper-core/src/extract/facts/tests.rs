@@ -89,7 +89,8 @@ fn defs_nested_with_spans_and_parents() {
          def 2:g in=1 L2-3 b54-75 @2:8 () [nested]
          class 3:C in=0 L6-9 b90-144 @6:6
          def 4:m in=3 L8-9 b113-144 @8:8 (/self, y) [method]
-         bind 3:C L7 x = <expr>",
+         bind 3:C L7 x = <expr>
+         decl 1:f value g",
     );
 }
 
