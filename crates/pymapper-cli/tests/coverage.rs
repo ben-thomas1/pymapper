@@ -138,9 +138,17 @@ fn bad_reports_are_errors_or_warnings() {
     assert!(out.contains(PLUGIN), "{out}");
 
     // Lines past the end of a file: stale.
-    p.file("stale.json", "{\"files\": {\"app/util.py\": {\"executed_lines\": [1, 2, 50], \"missing_lines\": []}}}");
-    let (_, _, err) = p.check(&["--coverage", "stale.json"]);
-    assert!(err.contains("1 file(s) have line numbers past their end"), "{err}");
+    for entry in [
+        r#"{"executed_lines":[5,6,50]}"#,
+        r#"{"executed_lines":[5,6],"missing_lines":[50]}"#,
+        r#"{"executed_lines":[5,6],"excluded_lines":[50]}"#,
+    ] {
+        p.file("stale.json", &format!(r#"{{"files":{{"app/util.py":{entry}}}}}"#));
+        let (code, out, err) = p.check(&["--coverage", "stale.json"]);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(out.contains(PLUGIN), "{out}");
+        assert!(err.contains("stale") && err.contains("ignored"), "{err}");
+    }
 
     // Dead code not selected: the report is not read at all.
     let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))

@@ -159,7 +159,9 @@ reference through a callback, notebook, plugin or native extension.
   `click` or `pydantic`. Use `[entrypoints]` for project-specific callbacks.
 - `--coverage FILE` reads coverage.py JSON when dead-code checks run.
   Executed functions count as live. Missing execution can raise the score
-  of weakly referenced code. `--no-coverage` ignores a configured report.
+  of weakly referenced code. Entries containing out-of-range executed, missing
+  or excluded lines are ignored with a warning. Other entries still apply.
+  `--no-coverage` ignores a configured report.
 
 ## Output formats
 

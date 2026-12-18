@@ -39,7 +39,7 @@
 //! evidence. When two report entries map to the same file, executed wins.
 //!
 //! A line number beyond the end of its file marks the file as *stale* ([`CoverageStats`]): the
-//! report was made from other sources and the mapping may be wrong (the CLI warns).
+//! entire entry is ignored. Other files and valid entries for the same file still count.
 //!
 //! # Cost: O(report bytes + defs of matched files * log lines)
 //!
@@ -210,7 +210,7 @@ impl Builder<'_> {
     /// The `files` object.
     fn files(&mut self, r: &mut json::Reader<'_>, bases: &[&Path]) -> Result<(), CoverageError> {
         let (mut key, mut first) = (Vec::new(), true);
-        let (mut field, mut exec, mut miss) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut field, mut exec, mut miss, mut excluded) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut buf = Vec::new();
         r.begin_object()?;
         while r.next_key(&mut first, &mut key)? {
@@ -231,16 +231,24 @@ impl Builder<'_> {
             }
             exec.clear();
             miss.clear();
+            excluded.clear();
             let mut ffirst = true;
             r.begin_object()?;
             while r.next_key(&mut ffirst, &mut field)? {
                 match &field[..] {
                     b"executed_lines" if file.is_some() => r.u32_array(&mut exec)?,
                     b"missing_lines" if file.is_some() => r.u32_array(&mut miss)?,
+                    b"excluded_lines" if file.is_some() => r.u32_array(&mut excluded)?,
                     _ => r.skip_value()?,
                 }
             }
             if let Some((f, _)) = file {
+                // Validate the whole entry before recording any execution evidence.
+                let end = self.ix.file_facts(f).lines;
+                if exec.iter().chain(&miss).chain(&excluded).any(|&line| line == 0 || line > end) {
+                    self.cov.stats.stale_files += 1;
+                    continue;
+                }
                 self.apply(f, &mut exec, &mut miss);
             }
         }
@@ -258,10 +266,6 @@ impl Builder<'_> {
         let ix = self.ix;
         let ff = ix.file_facts(f);
         let m = ix.file_node(f);
-        let beyond = |l: &[u32]| l.last().is_some_and(|&x| x > ff.lines);
-        if beyond(exec) || beyond(miss) {
-            self.cov.stats.stale_files += 1;
-        }
         if !exec.is_empty() {
             self.cov.executed.insert(m);
         } else if !miss.is_empty() {

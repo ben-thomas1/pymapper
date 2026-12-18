@@ -809,7 +809,7 @@ fn load_coverage(ix: &Index, path: &Path, root: &Path) -> anyhow::Result<Coverag
     }
     if s.stale_files > 0 {
         warn(format_args!(
-            "coverage report {}: {} file(s) have line numbers past their end; the report may be stale (rerun the tests and `coverage json`)",
+            "coverage report {}: ignored {} stale file(s) with out-of-range lines (rerun the tests and `coverage json`)",
             path.display(),
             s.stale_files
         ));

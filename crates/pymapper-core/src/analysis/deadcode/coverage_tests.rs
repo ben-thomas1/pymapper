@@ -157,6 +157,11 @@ fn unsorted_duplicate_and_stale_lines() {
     assert_eq!(state(&f, &c, "lib:called"), "executed");
     assert_eq!(state(&f, &c, "lib:never"), "not");
     assert_eq!(c.stats().stale_files, 1);
+    assert_eq!(state(&f, &c, "other"), "unknown");
+    // One stale entry must neither seed the module nor erase a valid entry for it.
+    let c = parse(&f, &report(&[(&lib, &[3, 4, 999], &[]), (&lib, &[], &[4])]));
+    assert_eq!(state(&f, &c, "lib:called"), "not");
+    assert_eq!(c.stats().stale_files, 1);
     // The same file twice, the second entry contradicting the first: executed wins.
     let json = report(&[(&lib, &[1, 3, 6, 7], &[4]), (&lib, &[1, 3, 6], &[7])]);
     let c = parse(&f, &json);
