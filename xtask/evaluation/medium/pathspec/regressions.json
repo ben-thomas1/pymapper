@@ -1,4 +1,8 @@
 {
+  "findings": [
+    {"rule":"PM405", "file":"pathspec/gitignore.py", "line":18, "symbol":"pathspec.gitignore:cast", "expected":"reported", "why":"This module imports cast but never reads it. Other modules use their own local imports."},
+    {"rule":"PM405", "file":"pathspec/pathspec.py", "line":21, "symbol":"pathspec.pathspec:cast", "expected":"clean", "why":"The backend name conversion calls this binding at line 88."}
+  ],
   "queries": [
     {
       "query":"callees", "target":"pathspec._backends.simple.pathspec:SimplePsBackend.match_file",

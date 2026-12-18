@@ -210,14 +210,27 @@ table counts only those original labels. The first 0.5.0 run found 59 of 61
 and passed 47 of 50 controls. Use `cargo xtask evaluate --strict` to compare
 the current checkout against the same inputs.
 
+With all five local snapshots present, the extended run has **171
+expectations**. In addition to the original 111 labels it checks five more
+problem locations, 16 clean controls, 16 confidence scores with reasons,
+21 graph queries and two explanations. A score check can refer to the same
+symbol as a clean control. Keep unlabelled results outside the score.
+
 The new [pandas checks](large/pandas/regressions.json) pair two unused methods
-with nearby real calls and dynamic lookups. The [CPython checks](large/cpython/regressions.json)
+with nearby real calls and dynamic lookups. They also contrast two pairs of
+nested helpers. In one test the loop calling both helpers is indented inside
+the second helper. Only the other test actually enters its loop.
+The [CPython checks](large/cpython/regressions.json)
 cover the fallback JSON encoder, SQLite dump helpers, ctypes field layout,
-object reduction and lazy import resolution. The SQLite edges check the dump
+object reduction, lazy import resolution, argument parser dispatch and a
+nested class read. They also protect a public SSL capability flag.
+The SQLite edges check the dump
 routine's callees. The clean control and four confidence checks cover the
 separate native callback and its propagation. [Requests](medium/requests/regressions.json),
 [Pluggy](medium/pluggy/regressions.json) and [Pathspec](medium/pathspec/regressions.json)
-also check actual caller or callee sites. These additions use the existing
+also check actual caller or callee sites. Pathspec includes an unused
+`cast` import and a separate module that calls its own `cast` binding.
+These additions use the existing
 edited trees without new patches.
 
 ## Restoring third-party inputs

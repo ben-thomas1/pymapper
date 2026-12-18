@@ -1,5 +1,9 @@
 {
   "findings": [
+    {"rule":"PM403", "file":"argparse.py", "line":1860, "symbol":"argparse:_ActionsContainer._handle_conflict_error", "expected":"clean", "why":"The handler lookup on lines 1839–1841 formats the selected conflict policy into the method name."},
+    {"rule":"PM403", "file":"argparse.py", "line":1869, "symbol":"argparse:_ActionsContainer._handle_conflict_resolve", "expected":"clean", "why":"The same lookup dispatches the resolve policy."},
+    {"rule":"PM402", "file":"test/test_dataclasses/__init__.py", "line":4131, "symbol":"test.test_dataclasses:TestSlots.test_slots_with_wrong_init_subclass.CorrectSuper", "expected":"clean", "why":"The test reads CorrectSuper.args at line 4143 after defining a subclass."},
+    {"rule":"PM405", "file":"ssl.py", "line":117, "symbol":"ssl:HAS_ALPN", "expected":"clean", "why":"The ssl wrapper publishes this capability from _ssl as a library attribute."},
     {"rule":"PM401", "file":"json/encoder.py", "line":268, "symbol":"json.encoder:_make_iterencode", "expected":"clean", "why":"JSONEncoder.iterencode calls the fallback encoder factory on line 262."},
     {"rule":"PM401", "file":"ctypes/_layout.py", "line":43, "symbol":"ctypes._layout:get_layout", "expected":"clean", "why":"Assigning a Structure's fields in CPython calls this layout routine through _ctypes."},
     {"rule":"PM401", "file":"copyreg.py", "line":60, "symbol":"copyreg:_reduce_ex", "expected":"clean", "why":"object.__reduce_ex__ calls this hook for protocol zero."},
@@ -7,6 +11,9 @@
     {"rule":"PM401", "file":"sqlite3/dump.py", "line":22, "symbol":"sqlite3.dump:_iterdump", "expected":"clean", "why":"Connection.iterdump calls this helper from the native _sqlite3 extension."}
   ],
   "scores": [
+    {"rule":"PM403", "file":"argparse.py", "line":1860, "symbol":"argparse:_ActionsContainer._handle_conflict_error", "confidence":70, "reasons":["getattr-prefix"], "why":"The name is matched through the receiver-specific formatted prefix."},
+    {"rule":"PM403", "file":"argparse.py", "line":1869, "symbol":"argparse:_ActionsContainer._handle_conflict_resolve", "confidence":70, "reasons":["getattr-prefix"], "why":"The same known prefix matches both supported choices."},
+    {"rule":"PM402", "file":"test/test_dataclasses/__init__.py", "line":4131, "symbol":"test.test_dataclasses:TestSlots.test_slots_with_wrong_init_subclass.CorrectSuper", "confidence":10, "reasons":["value-reference"], "why":"The directly observed read survives a reference from another nested class."},
     {"rule":"PM401", "file":"sqlite3/dump.py", "line":22, "symbol":"sqlite3.dump:_iterdump", "confidence":50, "reasons":["native-callback"], "why":"The native consumer is known but there is no Python call site."},
     {"rule":"PM401", "file":"sqlite3/dump.py", "line":10, "symbol":"sqlite3.dump:_quote_name", "confidence":50, "reasons":["native-callback"], "why":"The native callback reaches identifier quoting."},
     {"rule":"PM401", "file":"sqlite3/dump.py", "line":18, "symbol":"sqlite3.dump:_quote_value", "confidence":50, "reasons":["native-callback"], "why":"The dump routine calls _quote_value."},

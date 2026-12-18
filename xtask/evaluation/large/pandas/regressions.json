@@ -1,5 +1,9 @@
 {
   "findings": [
+    {"rule":"PM401", "file":"pandas/tests/reshape/merge/test_merge.py", "line":507, "symbol":"pandas.tests.reshape.merge.test_merge:TestMerge.test_merge_left_notempty_right_empty.check1", "expected":"reported", "why":"The sole call on line 526 is inside check2, which the test never enters."},
+    {"rule":"PM401", "file":"pandas/tests/reshape/merge/test_merge.py", "line":513, "symbol":"pandas.tests.reshape.merge.test_merge:TestMerge.test_merge_left_notempty_right_empty.check2", "expected":"reported", "why":"The loop containing the only call at line 527 is inside check2 itself."},
+    {"rule":"PM401", "file":"pandas/tests/reshape/merge/test_merge.py", "line":458, "symbol":"pandas.tests.reshape.merge.test_merge:TestMerge.test_merge_left_empty_right_notempty.check1", "expected":"clean", "why":"The preceding test calls its own check1 at line 474."},
+    {"rule":"PM401", "file":"pandas/tests/reshape/merge/test_merge.py", "line":464, "symbol":"pandas.tests.reshape.merge.test_merge:TestMerge.test_merge_left_empty_right_notempty.check2", "expected":"clean", "why":"The preceding test calls its own check2 at line 475."},
     {"rule":"PM403", "file":"pandas/core/resample.py", "line":2710, "symbol":"pandas.core.resample:TimeGrouper._get_time_period_bins", "expected":"reported", "why":"The resampler calls _get_time_bins. No selector or call in this snapshot names _get_time_period_bins."},
     {"rule":"PM403", "file":"pandas/core/indexes/multi.py", "line":3034, "symbol":"pandas.core.indexes.multi:MultiIndex._recode_for_new_levels", "expected":"reported", "why":"No MultiIndex path refers to this helper. Dynamic lookups on other bases should leave it visible."},
     {"rule":"PM403", "file":"pandas/core/resample.py", "line":2568, "symbol":"pandas.core.resample:TimeGrouper._get_time_bins", "expected":"clean", "why":"DatetimeIndexResampler requests the bins at resample.py:2077."},
@@ -8,6 +12,7 @@
     {"rule":"PM403", "file":"pandas/io/excel/_openpyxl.py", "line":184, "symbol":"pandas.io.excel._openpyxl:OpenpyxlWriter._convert_to_font", "expected":"clean", "why":"Style conversion looks up _convert_to_ plus each key at _openpyxl.py:147."}
   ],
   "scores": [
+    {"rule":"PM401", "file":"pandas/tests/reshape/merge/test_merge.py", "line":513, "symbol":"pandas.tests.reshape.merge.test_merge:TestMerge.test_merge_left_notempty_right_empty.check2", "confidence":100, "reasons":["only-used-by-unused-code"], "why":"Self-recursion supplies a reference without making this helper reachable."},
     {"rule":"PM403", "file":"pandas/core/resample.py", "line":2710, "symbol":"pandas.core.resample:TimeGrouper._get_time_period_bins", "confidence":100, "reasons":["no-references"], "why":"Unrelated namespace inspection should give no penalty."},
     {"rule":"PM403", "file":"pandas/core/indexes/multi.py", "line":3034, "symbol":"pandas.core.indexes.multi:MultiIndex._recode_for_new_levels", "confidence":100, "reasons":["no-references"], "why":"The method has no known dynamic receiver."},
     {"rule":"PM403", "file":"pandas/core/arrays/arrow/array.py", "line":3004, "symbol":"pandas.core.arrays.arrow.array:ArrowExtensionArray._dt_year", "confidence":70, "reasons":["getattr-prefix"], "why":"The _dt_ prefix is evidence specific to this receiver."},
