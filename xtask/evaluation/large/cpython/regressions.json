@@ -1,6 +1,13 @@
 {
   "findings": [
-    {"rule":"PM401", "file":"json/encoder.py", "line":268, "symbol":"json.encoder:_make_iterencode", "expected":"clean", "why":"JSONEncoder.iterencode calls the fallback encoder factory on line 262."}
+    {"rule":"PM401", "file":"json/encoder.py", "line":268, "symbol":"json.encoder:_make_iterencode", "expected":"clean", "why":"JSONEncoder.iterencode calls the fallback encoder factory on line 262."},
+    {"rule":"PM401", "file":"sqlite3/dump.py", "line":22, "symbol":"sqlite3.dump:_iterdump", "expected":"clean", "why":"Connection.iterdump calls this helper from the native _sqlite3 extension."}
+  ],
+  "scores": [
+    {"rule":"PM401", "file":"sqlite3/dump.py", "line":22, "symbol":"sqlite3.dump:_iterdump", "confidence":50, "reasons":["native-callback"], "why":"The native consumer is known but there is no Python call site."},
+    {"rule":"PM401", "file":"sqlite3/dump.py", "line":10, "symbol":"sqlite3.dump:_quote_name", "confidence":50, "reasons":["native-callback"], "why":"The native callback reaches identifier quoting."},
+    {"rule":"PM401", "file":"sqlite3/dump.py", "line":18, "symbol":"sqlite3.dump:_quote_value", "confidence":50, "reasons":["native-callback"], "why":"The dump routine calls _quote_value."},
+    {"rule":"PM401", "file":"sqlite3/dump.py", "line":14, "symbol":"sqlite3.dump:_escape_single_quotes", "confidence":50, "reasons":["native-callback"], "why":"Evidence travels through the value quoting helper."}
   ],
   "queries": [
     {
