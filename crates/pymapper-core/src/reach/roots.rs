@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::analysis::testfiles::{integration_test, is_excluded, is_test_file};
 use crate::config::{EntrypointMatcher, Mode};
-use crate::extract::facts::{DefKind, FileView, def_flags, file_flags, import_flags};
+use crate::extract::events::Receiver;
+use crate::extract::facts::{DefKind, FileView, NameBinding, call_flags, def_flags, file_flags, import_flags};
 use crate::index::{FileId, Index, NodeId, NodeKind};
-use crate::intern::Sym;
+use crate::intern::{FxHashSet, Sym};
 use crate::resolve::{Global, Imports, ResolvedCalls, res_flags};
 use crate::roots::{Origin, ProjectUnits};
 
@@ -185,6 +186,69 @@ fn public_package(ix: &Index, f: FileId) -> bool {
     })
 }
 
+/// A distribution can ship a sibling command that delegates to its public
+/// package, either directly under the guard or through a single main function.
+fn sibling_command(ix: &Index, f: FileId, package: FileId) -> bool {
+    let ff = ix.file_facts(f);
+    if ix.file_facts(package).exports.is_empty() || ff.defs.len > 2 {
+        return false;
+    }
+    let main = (ff.defs.len == 2).then(|| ix.def_node(f, 1));
+    if main.is_some_and(|v| ix.kind(v) != NodeKind::Function || ix.name(v) != b"main") {
+        return false;
+    }
+    let main = main.map(|v| ix.name_sym(v));
+    let view = ix.file_view(f);
+    let name = ix.name_sym(ix.file_node(package));
+    let (imports, calls) = (&ix.facts().imports, &ix.facts().calls);
+    // The guard runs after module setup. A later assignment can replace
+    // either main itself or a command referenced inside its body.
+    let mut bindings = view.runtime_bindings();
+    let mut commands = FxHashSet::default();
+    while let Some((scope, bound, binding)) = bindings.before(u32::MAX) {
+        if scope == 0 && Some(bound) == main {
+            return false;
+        }
+        if let NameBinding::Import(i) = binding
+            && imports.level[i] == 0 && imports.flags[i] & import_flags::NAME_USE != 0
+            && view.import_module(i).first() == Some(&name)
+        {
+            commands.insert(bound);
+        } else {
+            commands.remove(&bound);
+        }
+    }
+    for r in ff.params.range() {
+        commands.remove(&ix.facts().params.name[r]);
+    }
+    if commands.is_empty() {
+        return false;
+    }
+    let mut entered = main.is_none();
+    let mut delegates = false;
+    for r in ff.calls.range() {
+        if calls.flags[r] & (call_flags::TYPE_CHECKING | call_flags::LAMBDA) != 0
+            || !matches!(calls.receiver(r), Receiver::None | Receiver::Dotted)
+        {
+            continue;
+        }
+        let chain = view.call_chain(r);
+        if calls.scope[r] == 0 {
+            if calls.flags[r] & call_flags::MAIN_GUARD == 0 {
+                continue;
+            }
+            if let Some(name) = main {
+                entered |= chain == [name];
+                continue;
+            }
+        }
+        if let [head, rest @ ..] = chain {
+            delegates |= commands.contains(head) && !rest.iter().any(|&part| is_dunder(ix.str(part)));
+        }
+    }
+    entered && delegates
+}
+
 /// Why a unit got its mode ([`FileModes::reason`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeReason {
@@ -329,10 +393,16 @@ impl FileModes {
                 || (files[u] > 1 && (ix.depth(m) > 1 || is_dunder(name) || name == b"demo" || name == b"example"
                     || name.starts_with(b"demo_") || name.ends_with(b"_demo"))));
             let (count, surface) = api[u];
-            let bundled = count > 0 && !(launcher && ix.depth(m) == 1)
+            let sibling = count == 1 && !launcher && ix.depth(m) == 1 && sibling_command(ix, f, surface);
+            let bundled = sibling || count > 0 && !(launcher && ix.depth(m) == 1)
                 && (count > 1 || ix.is_descendant(ix.file_node(surface), m));
             if demo || bundled || !plausible_entry(ix, f, dir) {
-                if bundled && reason[u] == ModeReason::NoEntryPoints {
+                // A separate declared command remains application evidence.
+                let own_command = sibling && reason[u] == ModeReason::Scripts && units.is_some_and(|p| {
+                    let targets = &p.scripts(u as u32)[..p.app_scripts(u as u32) as usize];
+                    targets.iter().all(|t| t.as_bytes().strip_suffix(b":main") == Some(name))
+                });
+                if bundled && (reason[u] == ModeReason::NoEntryPoints || own_command) {
                     reason[u] = ModeReason::PublicApi(surface, count);
                 }
                 if ignored[u].0 == 0 {
