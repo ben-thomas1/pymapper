@@ -28,7 +28,7 @@
 //! application when its `pyproject.toml` declares commands (`[project.scripts]` /
 //! `gui-scripts`; plugin entry-point groups are roots but libraries declare them too) or one of
 //! its files is a *plausible* entry point: a `__main__` module or `__main__` guard outside test
-//! paths (`tests`, `test`, `testing`, `test_*`, `conftest.py`), private paths (a segment with a
+//! paths ([`crate::analysis::testfiles::is_test_file`]), private paths (a segment with a
 //! leading `_`) and helper directories (`scripts`, `tools`, `examples`, `docs`, `benchmarks`)
 //! ([`crate::reach::plausible_entry`]). Ignored guards are still roots (code under a real guard
 //! runs). The deciding evidence is kept per unit ([`crate::reach::ModeReason`],

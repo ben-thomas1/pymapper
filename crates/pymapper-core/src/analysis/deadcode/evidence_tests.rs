@@ -277,12 +277,17 @@ fn config_files_reference_defs_and_modules() {
 #[test]
 fn auto_mode_ignores_helper_guards_and_records_why() {
     let guard = "def run():\n    pass\n\nif __name__ == '__main__':\n    run()\n";
+    let test_guard = "def test_api(): pass\nif __name__ == '__main__': pass\n";
     let base: Vec<(&str, &str)> = vec![
         ("pkg/__init__.py", ""),
         ("pkg/core.py", "def api():\n    pass\n"),
         ("pkg/util/_doctools.py", guard),
         ("pkg/tests/io/generate_legacy.py", guard),
-        ("pkg/test_thing.py", guard),
+        ("pkg/test_thing.py", test_guard),
+        ("pkg/thing_test.py", test_guard),
+        ("pkg/testing/io/runner.py", test_guard),
+        ("test_apps/runner.py", guard),
+        ("conftest/runner.py", guard),
         ("pkg/conftest.py", guard),
         ("pkg/scripts/bump.py", guard),
         ("pkg/benchmarks/bench.py", guard),
@@ -294,17 +299,22 @@ fn auto_mode_ignores_helper_guards_and_records_why() {
     let modes = crate::reach::FileModes::resolve(&f.ix, Mode::Auto, &units, true);
     assert!(modes.unit_is_library(0));
     assert_eq!(modes.reason(0), ModeReason::NoEntryPoints);
-    assert_eq!(modes.ignored_guards(0).0, 6);
+    assert_eq!(modes.ignored_guards(0).0, 10);
     let mut line = String::new();
     modes.describe(&f.ix, &units, &dir, 0, &mut line);
-    assert!(line.starts_with("library (no [project.scripts] and no plausible __main__ guard; ignored 6 __main__ guards"), "{line}");
+    assert!(line.starts_with("library (no [project.scripts] and no plausible __main__ guard; ignored 10 __main__ guards"), "{line}");
     // Without units (module paths): the same decision.
     let single = crate::reach::FileModes::auto_single(&f.ix, false);
     assert!(single.unit_is_library(0));
-    assert_eq!(single.ignored_guards(0).0, 6);
+    assert_eq!(single.ignored_guards(0).0, 10);
     // Guards stay roots: code under them runs.
     let (dc, _) = f.run_with(&DeadCodeOptions { mode: Mode::Auto, ..DeadCodeOptions::default() });
     assert_eq!(dc.level(f.node("pkg.util._doctools:run")), level::LIVE);
+    assert_eq!(dc.level(f.node("pkg.core:api")), level::LIVE);
+    for module in ["pkg.test_thing", "pkg.thing_test", "pkg.testing.io.runner"] {
+        assert_ne!(dc.roots().kind(f.node(module)) & root_kind::MAIN, 0);
+        assert_ne!(dc.roots().kind(f.node(&format!("{module}:test_api"))) & root_kind::TEST, 0);
+    }
 
     // A real entry point (a public module's guard, or a package `__main__`) decides.
     write_files(&dir, &[("pkg/cli.py", "import sys\n\nif __name__ == '__main__':\n    sys.exit(0)\n")]);
@@ -316,7 +326,7 @@ fn auto_mode_ignores_helper_guards_and_records_why() {
     assert_eq!(line_no, 3);
     let mut line = String::new();
     modes.describe(&f.ix, &units, &dir, 0, &mut line);
-    assert!(line.starts_with("application (__main__ guard at pkg/cli.py:3; ignored 6"), "{line}");
+    assert!(line.starts_with("application (__main__ guard at pkg/cli.py:3; ignored 10"), "{line}");
     fs::remove_file(dir.join("pkg/cli.py")).expect("rm");
     write_files(&dir, &[("pkg/__main__.py", "print('hi')\n")]);
     let f = load_dir(&dir);
