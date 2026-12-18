@@ -109,8 +109,10 @@ pub(super) struct Level {
     bool_last: u8,
     /// A parenthesised group (`(` that is not a call).
     group: bool,
-    /// Group: start of the first token after its `(`.
+    /// Group: start of first token after `(`. Simple call: end of its callee.
     next_start: u32,
+    /// Start of a simple callee, retained while scanning nested arguments.
+    callee_start: u32,
     /// Start of the expression the bracket pair completes: the callee/subscripted
     /// expression for calls and subscripts, the opening bracket otherwise.
     expr_start: u32,
@@ -136,6 +138,7 @@ enum ChainBase {
     SelfName,
     ClsName,
     Super,
+    Result(Token),
     Unknown,
 }
 
@@ -145,7 +148,7 @@ enum Sh {
     Empty,
     Name,
     NameDot,
-    CallOpen,
+    CallOpen(u32),
     Call,
     SubOpen,
     Subscript,
@@ -386,7 +389,11 @@ impl<V: Visitor> Parser<'_, V> {
                         [name] if matches!(s.chain_base, ChainBase::Plain | ChainBase::SelfName | ChainBase::ClsName) => Some(*name),
                         _ => None,
                     };
-                    self.v.attribute_of(t, base);
+                    if let ChainBase::Result(callee) = s.chain_base && self.chain.is_empty() {
+                        self.v.result_attribute(t, callee);
+                    } else {
+                        self.v.attribute_of(t, base);
+                    }
                     self.chain.push(t);
                 } else {
                     let l = self.top();
@@ -426,7 +433,7 @@ impl<V: Visitor> Parser<'_, V> {
                         && self.chain[0].text(self.src) == b"super";
                     let receiver = match (s.chain_base, self.chain.len()) {
                         (ChainBase::Super, _) => Receiver::Super,
-                        (ChainBase::Unknown, _) => Receiver::Unknown,
+                        (ChainBase::Unknown | ChainBase::Result(_), _) => Receiver::Unknown,
                         (_, 0 | 1) => Receiver::None,
                         (ChainBase::Plain, _) => Receiver::Dotted,
                         (ChainBase::SelfName, _) => Receiver::SelfAttr,
@@ -439,7 +446,13 @@ impl<V: Visitor> Parser<'_, V> {
                     }
                 }
                 s.impure += call as u32;
-                let (next_start, expr_start) = if call { (0, s.chain_start) } else { (self.peek(1).start, t.start) };
+                let (next_start, expr_start, callee_start) = if !call {
+                    (self.peek(1).start, t.start, 0)
+                } else if s.chain_base == ChainBase::Plain && let (Some(first), Some(last)) = (self.chain.first(), self.chain.last()) {
+                    (last.end(), s.chain_start, first.start)
+                } else {
+                    (0, s.chain_start, 0)
+                };
                 self.levels.push(Level {
                     call,
                     super_call,
@@ -447,6 +460,7 @@ impl<V: Visitor> Parser<'_, V> {
                     group: !call,
                     next_start,
                     expr_start,
+                    callee_start,
                     outer: s.nesting,
                     start: s.ternaries,
                     ..Level::default()
@@ -469,8 +483,12 @@ impl<V: Visitor> Parser<'_, V> {
                     if l.group && t.kind == K::RPar && s.chain_start == l.next_start && matches!(post, Post::Names | Post::Atom) {
                         // `(expr)`: transparent, keeps the chain state of `expr`.
                         s.post = post;
+                    } else if l.super_call {
+                        s.chain_base = ChainBase::Super;
+                    } else if l.call && l.next_start > l.callee_start && l.next_start - l.callee_start <= 256 {
+                        s.chain_base = ChainBase::Result(Token { start: l.callee_start, len: l.next_start - l.callee_start, kind: K::Name });
                     } else {
-                        s.chain_base = if l.super_call { ChainBase::Super } else { ChainBase::Unknown };
+                        s.chain_base = ChainBase::Unknown;
                     }
                     s.chain_start = l.expr_start;
                 }
@@ -586,18 +604,25 @@ impl<V: Visitor> Parser<'_, V> {
             },
             Sh::Name => match k {
                 K::Dot => Sh::NameDot,
-                K::LPar => Sh::CallOpen,
+                K::LPar => Sh::CallOpen(depth as u32),
                 K::LSqb => Sh::SubOpen,
+                K::RPar if depth > 0 => Sh::Name,
                 _ => Sh::Other,
             },
             Sh::NameDot if k == K::Name => {
                 self.shape.push(t);
                 Sh::Name
             }
-            Sh::CallOpen if depth == 1 && is_close(k) => Sh::Call,
+            Sh::CallOpen(start) if depth == start as usize + 1 && is_close(k) => Sh::Call,
+            Sh::Call if k == K::RPar && depth > 0 => Sh::Call,
             Sh::SubOpen if depth == 1 && is_close(k) => Sh::Subscript,
-            st @ (Sh::CallOpen | Sh::SubOpen) => st,
+            st @ (Sh::CallOpen(_) | Sh::SubOpen) => st,
             Sh::StrOpen { expect, paren } => match k {
+                K::LPar if paren && expect && self.strings.is_empty() => *sh,
+                K::Name if paren && expect && self.strings.is_empty() => {
+                    self.shape.push(t);
+                    Sh::Name
+                }
                 K::String if expect => {
                     self.strings.push(t);
                     Sh::StrOpen { expect: false, paren }

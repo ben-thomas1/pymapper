@@ -190,6 +190,7 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_VALUE => "value",
             _ if d.kind[i] == super::DECL_ATTRIBUTE => "attribute",
             _ if d.kind[i] == super::DECL_RECEIVER => "receiver",
+            _ if d.kind[i] == super::DECL_RESULT_RECEIVER => "result_receiver",
             DeclKind::Global => "global",
             DeclKind::Nonlocal => "nonlocal",
         };

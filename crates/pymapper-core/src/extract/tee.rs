@@ -117,6 +117,11 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.attribute_of(tok, base);
     }
     #[inline(always)]
+    fn result_attribute(&mut self, tok: Token, callee: Token) {
+        self.0.result_attribute(tok, callee);
+        self.1.result_attribute(tok, callee);
+    }
+    #[inline(always)]
     fn string(&mut self, tok: Token) {
         self.0.string(tok);
         self.1.string(tok);

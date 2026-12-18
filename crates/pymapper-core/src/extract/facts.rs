@@ -208,6 +208,8 @@ pub mod dec_flags {
 
 /// Base flags.
 pub mod base_flags {
+    /// A `typing.Protocol` or `typing_extensions.Protocol` base.
+    pub const PROTOCOL: u8 = 1 << 2;
     pub const SUBSCRIPTED: u8 = 1 << 0;
     pub const STARRED: u8 = 1 << 1;
 }
@@ -272,6 +274,8 @@ pub mod call_flags {
     pub const TYPE_CHECKING: u8 = 1 << 1;
     /// Inside a lambda (scope is the lambda's enclosing def).
     pub const LAMBDA: u8 = 1 << 2;
+    /// First stored element is the call-result callee (Unknown) or parameter annotation (Dotted).
+    pub const RECEIVER_HINT: u8 = 1 << 4;
     /// The [`Receiver`](super::Receiver) is packed into the top bits of the flags column
     /// (see [`Calls::receiver`](super::Calls::receiver)); one byte per call row less.
     pub const RECEIVER_SHIFT: u32 = 5;
@@ -316,6 +320,8 @@ pub mod binding_flags {
     /// less.
     pub const VALUE_SHIFT: u32 = 4;
     pub const VALUE_MASK: u8 = 0b111 << VALUE_SHIFT;
+    /// This assignment or its alternate replaces all earlier bindings.
+    pub const REPLACES_PRIOR: u8 = 1 << 7;
 }
 
 #[inline]
@@ -333,7 +339,7 @@ pub(crate) fn assign_kind_u8(k: AssignKind) -> u8 {
 /// Inverse of the binding `kind` column.
 #[inline]
 pub fn assign_kind(v: u8) -> AssignKind {
-    match v {
+    match v & 7 {
         1 => AssignKind::Augmented,
         2 => AssignKind::Annotated,
         3 => AssignKind::Walrus,
@@ -447,6 +453,8 @@ pub const DECL_VALUE: u8 = 3;
 pub const DECL_ATTRIBUTE: u8 = 4;
 /// Known receiver name of the immediately following [`DECL_ATTRIBUTE`] row.
 pub const DECL_RECEIVER: u8 = 5;
+/// Dotted callee of the receiver of the next attribute read (`C().member`).
+pub const DECL_RESULT_RECEIVER: u8 = 6;
 
 // ---------------------------------------------------------------------------------------------
 // Tables
@@ -665,7 +673,8 @@ soa! {
         /// The target chain ([`ChainCol`] encoding).
         target: Sym,
         target_len: u8,
-        /// [`AssignKind`] as `u8` (see [`assign_kind`]).
+        /// [`AssignKind`] in the low three bits and calls since the start of the
+        /// target line up to assignment (saturating at 31) in the high five bits.
         kind: u8,
         /// [`binding_flags`], with the [`ValueKind`] in the high bits (see
         /// [`Bindings::value_kind`]).
@@ -678,6 +687,11 @@ soa! {
 }
 
 impl Bindings {
+    /// Whether a branch leaves an earlier binding possible.
+    pub fn retains_prior(&self, i: usize) -> bool {
+        self.flags[i] & (binding_flags::CONDITIONAL | binding_flags::REPLACES_PRIOR) == binding_flags::CONDITIONAL
+    }
+
     /// Value shape of binding `i` (store-absolute row).
     #[inline]
     pub fn value_kind(&self, i: usize) -> ValueKind {
@@ -1159,7 +1173,29 @@ impl<'a> FileView<'a> {
     /// Callee chain of call `row` (store-absolute).
     #[inline]
     pub fn call_chain(&self, row: usize) -> &'a [Sym] {
-        self.chain_at(&self.store.calls.chain, &self.store.calls.chain_len, row)
+        let calls = &self.store.calls;
+        let chain = self.chain_at(&calls.chain, &calls.chain_len, row);
+        if calls.flags[row] & call_flags::RECEIVER_HINT != 0 { chain.get(1..).unwrap_or_default() } else { chain }
+    }
+
+    /// Dotted constructor or annotation candidate of the call receiver.
+    #[inline]
+    pub fn receiver_hint(&self, row: usize) -> Option<Sym> {
+        let calls = &self.store.calls;
+        if calls.flags[row] & call_flags::RECEIVER_HINT == 0 {
+            return None;
+        }
+        self.chain_at(&calls.chain, &calls.chain_len, row).first().copied()
+    }
+
+    /// Compare an assignment with a call in the same file, including semicolon
+    /// lists. Calls evaluating the right-hand side precede the binding.
+    pub fn bound_before(&self, binding: usize, call: usize) -> bool {
+        let b = &self.store.bindings;
+        let calls = &self.store.calls;
+        let line = b.line[binding];
+        let prior = usize::from(b.kind[binding] >> 3);
+        call - self.ff.calls.start as usize >= prior && calls.line[call - prior] >= line
     }
 
     /// Dotted module of import `row`.

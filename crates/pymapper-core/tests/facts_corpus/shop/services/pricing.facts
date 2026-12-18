@@ -43,3 +43,5 @@ bind 2:receipt_lines L43 name = <expr> [conditional]
 bind 2:receipt_lines L44 qty = int() [conditional]
 bind 2:receipt_lines L45 price = float() [conditional]
 bind 2:receipt_lines L46 subtotal = <expr> [conditional]
+decl 1:calculate_price value total
+decl 3:legacy_discount value total

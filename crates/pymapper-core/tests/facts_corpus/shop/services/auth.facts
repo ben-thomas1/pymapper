@@ -30,3 +30,4 @@ bind 8:authenticate L38 token = request.get()
 bind 8:authenticate L41 decoded = decode_token()
 bind 8:authenticate L44 user_id = decoded.get()
 bind 8:authenticate L47 role = decoded.get()
+decl 6:classify_token value classify

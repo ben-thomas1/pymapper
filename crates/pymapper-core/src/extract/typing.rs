@@ -8,6 +8,7 @@ pub(super) enum Binding {
     Module,
     Flag,
     Overload,
+    Protocol,
     Other,
 }
 
@@ -15,6 +16,7 @@ fn member(name: &[u8]) -> Binding {
     match name {
         b"TYPE_CHECKING" => Binding::Flag,
         b"overload" => Binding::Overload,
+        b"Protocol" => Binding::Protocol,
         _ => Binding::Other,
     }
 }

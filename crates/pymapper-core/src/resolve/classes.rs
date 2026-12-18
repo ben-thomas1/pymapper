@@ -42,6 +42,8 @@ pub mod class_flags {
     /// The class or a base has a `metaclass=` keyword: class-level attributes may come from
     /// the metaclass.
     pub const METACLASS: u8 = 1 << 3;
+    /// This declaration explicitly lists a Protocol base.
+    pub const PROTOCOL: u8 = 1 << 4;
 }
 
 /// Every class of an index: struct of arrays indexed by [`ClassId`].
@@ -488,6 +490,7 @@ impl MethodIndex {
                     && fl & def_flags::METHOD != 0
                     && fl & def_flags::DUNDER == 0
                     && let Some(name) = st.defs.name[row]
+                    && (fl & def_flags::OVERLOAD == 0 || ix.dup(ix.def_node(f, (row - d0) as u32)) == 0)
                 {
                     out.push((name.to_raw(), ix.def_node(f, (row - d0) as u32)));
                 }

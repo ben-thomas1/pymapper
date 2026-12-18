@@ -133,10 +133,14 @@ pub enum Reason {
     UnresolvedImport = 32,
     /// `self` / `cls` / `super()` outside a method.
     NoClass = 33,
+    /// A structurally matching implementation of a method on a Protocol parameter.
+    ProtocolMethod = 34,
+    /// An implementation suggested by the receiver parameter's annotation.
+    ParameterHint = 35,
 }
 
 impl Reason {
-    pub const COUNT: usize = 34;
+    pub const COUNT: usize = 36;
 
     #[inline]
     pub fn from_u8(v: u8) -> Reason {
@@ -175,6 +179,8 @@ impl Reason {
             Reason::FunctionAttr,
             Reason::UnresolvedImport,
             Reason::NoClass,
+            Reason::ProtocolMethod,
+            Reason::ParameterHint,
         ];
         ALL[(v as usize).min(Reason::COUNT - 1)]
     }
@@ -215,6 +221,8 @@ impl Reason {
             Reason::FunctionAttr => "function-attr",
             Reason::UnresolvedImport => "unresolved-import",
             Reason::NoClass => "no-class",
+            Reason::ProtocolMethod => "protocol-method",
+            Reason::ParameterHint => "parameter-hint",
         }
     }
 }
@@ -330,7 +338,7 @@ impl ResolvedCalls {
     /// for bare names (including aliases and shadowing). A member read can
     /// refer to a matching attribute called elsewhere in this file.
     pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<(NodeId, NodeId)> {
-        use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, DECL_VALUE};
+        use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, DECL_RESULT_RECEIVER, DECL_VALUE};
         let tables = Tables::new(ix);
         let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
         let mut loc = Locals::default();
@@ -357,7 +365,7 @@ impl ResolvedCalls {
                         }
                     }
                     DECL_ATTRIBUTE => {
-                        if r > ff.decls.start as usize && d.kind[r - 1] == DECL_RECEIVER {
+                        if r > ff.decls.start as usize && matches!(d.kind[r - 1], DECL_RECEIVER | DECL_RESULT_RECEIVER) {
                             if scope != 0 && !loc.is_for(f) {
                                 loc.build(ix, f);
                             }
@@ -366,7 +374,9 @@ impl ResolvedCalls {
                                 b"self" | b"cls" => cx.self_class(f, scope),
                                 _ => None,
                             };
-                            let target = if let Some(c) = owner {
+                            let target = if d.kind[r - 1] == DECL_RESULT_RECEIVER {
+                                cx.result_attr(&loc, f, scope, base, &[name], None)
+                            } else if let Some(c) = owner {
                                 cx.class_attr(&loc, c, name, Some(base) == cx.names.self_, 0, 0)
                             } else {
                                 cx.chain(&loc, f, scope, &[base, name], 0)
@@ -601,6 +611,9 @@ pub(super) fn class_bases(cx: &Cx<'_>) -> (Vec<ClassId>, Vec<u32>, Vec<u8>) {
                     continue;
                 }
                 let chain = fv.base_chain(row);
+                if st.bases.flags[row] & base_flags::PROTOCOL != 0 {
+                    fl |= class_flags::PROTOCOL;
+                }
                 if chain.is_empty() || st.bases.flags[row] & base_flags::STARRED != 0 {
                     fl |= class_flags::INCOMPLETE;
                     continue;
@@ -736,6 +749,34 @@ fn resolve_site(
     decorator: bool,
 ) -> (Confidence, Reason) {
     let chain = s.chain;
+    if !decorator && matches!(s.recv, Receiver::None | Receiver::Dotted) && !chain.is_empty()
+        && let Some(vars) = loc.receiver_bindings(cx.ix, s.scope, chain[0], sink.site as usize)
+    {
+        let why = if s.scope == 0 { Reason::GlobalHint } else { Reason::LocalHint };
+        let mut best = (Confidence::Unresolved, Reason::Variable);
+        let start = sink.out.len();
+        for var in vars {
+            let row = var.r as usize;
+            let base = cx.binding(loc, s.f, row, 0, why);
+            let mut r = cx.attrs(loc, base, &chain[1..], 0);
+            if matches!(r.val, Val::Unknown(_)) {
+                continue;
+            }
+            if let Val::Def(v) = r.val && sink.out[start..].iter().any(|e| e.dst == v) {
+                continue;
+            }
+            if vars.len() > 1 || cx.ix.facts().bindings.retains_prior(row) {
+                r.conf = Confidence::Possible;
+            } else if s.lambda {
+                r.conf = r.conf.down();
+            }
+            let outcome = finish(cx, methods, loc, r, s, sink, false);
+            if outcome.0 < best.0 {
+                best = outcome;
+            }
+        }
+        return best;
+    }
     let r = match s.recv {
         Receiver::None | Receiver::Dotted => {
             let r = cx.chain(loc, s.f, s.scope, chain, 0);
@@ -781,8 +822,26 @@ fn resolve_site(
             (Some(_), None) => R::unknown(Reason::UnknownReceiver),
             (None, _) => R::unknown(Reason::NoClass),
         },
+        Receiver::Unknown if !decorator => match cx.ix.file_view(s.f).receiver_hint(sink.site as usize) {
+            Some(callee) => cx.result_attr(loc, s.f, s.scope, callee, chain, Some(sink.site as usize)),
+            None => R::unknown(Reason::UnknownReceiver),
+        },
         Receiver::Unknown => R::unknown(Reason::UnknownReceiver),
     };
+    if !decorator && s.recv == Receiver::Dotted && r.val == Val::Unknown(Reason::Parameter)
+        && let [_, method] = *chain
+        && let Some(hint) = cx.ix.file_view(s.f).receiver_hint(sink.site as usize)
+        && let Some((class, _)) = cx.hinted_class(loc, s.f, cx.parent(s.f, s.scope), hint, None)
+    {
+        if cx.classes.flags(class) & class_flags::PROTOCOL != 0 {
+            return protocol_edges(cx, methods, loc, class, method, sink);
+        }
+        if let Val::Def(dst) = cx.class_attr(loc, class, method, true, 0, 0).val {
+            sink.push(dst, Confidence::Possible, Reason::ParameterHint);
+            return (Confidence::Possible, Reason::ParameterHint);
+        }
+        return (Confidence::Unresolved, Reason::MissingAttr);
+    }
     // Lambda parameters and comprehension targets are not recorded: a name may be one. Calls
     // in a lambda are downgraded; comprehensions have no call flag yet (extractor), so
     // `[helper() for helper in xs]` next to a module-level `helper` is a wrong `certain` edge.
@@ -857,6 +916,77 @@ fn finish(
             }
         }
     }
+}
+
+/// Check a bounded set of potential implementations against the whole Protocol.
+/// A subclass can inherit the called method and supply a different required one.
+fn protocol_edges(cx: &Cx<'_>, methods: &MethodIndex, loc: &Locals, protocol: ClassId, name: Sym, sink: &mut Sink<'_>) -> (Confidence, Reason) {
+    let (ix, classes) = (cx.ix, cx.classes);
+    let unknown = (Confidence::Unresolved, Reason::Ambiguous);
+    let mut required = [name; 32];
+    let mut n = 0;
+    for &base in classes.mro(protocol) {
+        loc.touch_node(ix, classes.node(base));
+        if classes.flags(base) & class_flags::PROTOCOL == 0 {
+            continue;
+        }
+        for m in classes.all_members(base) {
+            if m.kind != mkind::DEF || required[..n].contains(&m.name) {
+                continue;
+            }
+            if n == required.len() {
+                return unknown;
+            }
+            required[n] = m.name;
+            n += 1;
+        }
+    }
+    let required = &required[..n];
+    if !required.contains(&name) {
+        return unknown;
+    }
+    let mut candidates = [NONE; MAX_SUBCLASS_CANDIDATES];
+    let mut count = 0;
+    for &member in required {
+        let matches = methods.candidates(member);
+        if matches.len() > candidates.len() {
+            continue;
+        }
+        for &(_, method) in matches {
+            loc.touch_node(ix, method);
+            let Some(class) = ix.parent(method).and_then(|v| classes.id(ix, v)) else { continue };
+            if classes.flags(class) & class_flags::PROTOCOL != 0 || candidates[..count].contains(&class) {
+                continue;
+            }
+            if count == candidates.len() {
+                return unknown;
+            }
+            candidates[count] = class;
+            count += 1;
+        }
+    }
+    // Class order, unlike interned spelling order, is independent of worker count.
+    candidates[..count].sort_unstable();
+    let start = sink.out.len();
+    'candidate: for &class in &candidates[..count] {
+        let mut dst = NONE;
+        for &member in required {
+            let Some(method) = classes.mro(class).iter().take(32).find_map(|&base| {
+                loc.touch_node(ix, classes.node(base));
+                if classes.flags(base) & class_flags::PROTOCOL != 0 {
+                    return None;
+                }
+                classes.members(base, member).iter().find(|m| m.kind == mkind::DEF)
+            }) else { continue 'candidate };
+            if member == name {
+                dst = method.r;
+            }
+        }
+        if !sink.out[start..].iter().any(|e| e.dst == dst) {
+            sink.push(dst, Confidence::Possible, Reason::ProtocolMethod);
+        }
+    }
+    if sink.out.len() == start { unknown } else { (Confidence::Possible, Reason::ProtocolMethod) }
 }
 
 /// `self.m()` where class `c` has no `m`: edges to the methods `m` of its subclasses (only

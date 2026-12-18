@@ -302,6 +302,18 @@ subtree of a package, module or class. Override with `--scope node` or
 targets, `--edges likely` also follows inferred calls, and `--edges possible`
 (the default) includes guesses. `--no-overrides` excludes dispatch edges.
 
+Calls on freshly constructed objects and straight-line reassignments use
+the inferred receiver. Branches can leave several possible targets. The
+resolver handles simple assignments in both arms of an `if`. It can still
+include an earlier value inside a branch or after an early return.
+Receiver hints are bounded to eight alternatives. Dense expressions with
+31 or more calls before an assignment on one line can remain unresolved.
+
+Simple class annotations on parameters can suggest possible targets.
+For a `Protocol`, Pymapper compares up to 32 required method names against
+up to 64 candidate classes, including inherited methods. This does not
+prove signature compatibility or establish which instance the caller passed.
+
 A missing path or zero resolved callers still leaves open the possibility
 of callbacks, runtime dispatch or external callers. Import cycles can include
 function-local and explicitly lazy imports. A cycle in the dependency graph
