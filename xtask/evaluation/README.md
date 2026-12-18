@@ -1,8 +1,8 @@
 # Evaluating Pymapper
 
-Run these from the repository root. The runner builds the release CLI once,
-checks each fixture in a fresh process with caching disabled and reads its JSON.
-It never executes the fixture's Python code.
+Run these from the repository root. The runner builds the release CLI once
+and runs each check or query in a fresh process with caching disabled. It
+never imports or executes the fixture's Python code.
 
 ```sh
 cargo xtask evaluate                         # all locally available projects
@@ -10,15 +10,18 @@ cargo xtask evaluate small                   # focused examples
 cargo xtask evaluate workspace               # a single named project
 cargo xtask evaluate requests --strict       # fail on a missed or incorrect label
 cargo xtask evaluate --bin target/release/pymapper
+cargo xtask evaluate --strict --snapshots /path/to/main/checkout/sample_python
 ```
 
 ## Where the files live
 
 These optional evaluations live outside the [Cargo test inputs](../../tests/).
 Small cases live alongside their labels in this directory.
-For external projects, Git tracks just the manifest, patch and labels.
+For external projects, Git tracks just the manifest, patch and expectations.
 Each package has one editable tree in the ignored `sample_python/` directory. Both layouts keep [expected.json](small/unused/expected.json)
-outside the scan so the annotations cannot affect config evidence.
+and optional `regressions.json` outside the scan so the annotations cannot
+affect config evidence. A linked worktree can use `--snapshots DIR` to share
+the five editable trees from another checkout.
 
 ```text
 xtask/evaluation/
@@ -51,20 +54,81 @@ pair count separately.
 
 ## Scoring
 
-Only the rules named by the project's labels run, at the default confidence
-threshold. Each positive label must match a finding at that location.
-A clean control fails if a matching finding appears. Each project runs once.
-Other diagnostics, including any pre-existing upstream findings, count as
+The original `expected.json` labels still run together at the project's
+normal confidence threshold, using just the rules in that file. A positive
+label requires an exact match on rule, path, line and symbol. A clean
+control fails if a matching finding appears. Other diagnostics count as
 **unlabelled**. They do not affect scoring or strict mode. These cases
 measure detection of specific annotated problems and controls. They cannot
 establish precision across an entire package.
 
-A normal run reports misses and false positives and exits 0. Add `--strict`
-to return 1 for either kind of disagreement. Runner errors, malformed inputs,
+A normal run reports disagreements and exits 0. Add `--strict` to return 1
+for any disagreement, including a wrong edge, score or explanation.
+Runner errors, malformed expectations,
 and requests for an unavailable snapshot return 2. An untargeted run skips
-absent snapshot directories. Reported per-project times cover the CLI run
-and reading the JSON. Use `check --stats`
-for phase timings.
+absent snapshot directories. Per-project times include validation and all
+CLI invocations. Use `check --stats` for phase timings.
+
+## Adding regression expectations
+
+Place `regressions.json` next to the original labels. It can also stand alone
+in a project with only graph checks. Include at least one of the following
+nonempty arrays. Every expectation needs a short `why`.
+
+| Array | What it verifies |
+|---|---|
+| `findings` | Extra `reported` and `clean` labels using the same fields as `expected.json`. They run separately to preserve the original rule selection and totals. |
+| `scores` | Exact location and symbol plus numeric `confidence` and the complete set of `reasons`. This check uses `--confidence 0` and requires the finding to exist. See [pandas](large/pandas/regressions.json). |
+| `queries` | Direct edges, shortest paths or specific evidence lines from `explain`. Each query runs once. |
+
+For example, [protocol](small/protocol/regressions.json) verifies the concrete
+method's caller and excludes it at the stricter threshold.
+
+```json
+{
+  "queries": [
+    {
+      "query": "callers",
+      "target": "app:Memory.read_row",
+      "results": [
+        {"symbol":"app:display", "edge":"call", "confidence":"possible", "file":"app.py", "line":14, "col":11, "sites":1}
+      ],
+      "why": "The annotated reader can be a Memory instance."
+    },
+    {
+      "query": "path",
+      "from": "app:display",
+      "to": "app:Memory.read_row",
+      "threshold": "likely",
+      "results": [],
+      "why": "A structural match alone cannot satisfy the likely threshold."
+    }
+  ]
+}
+```
+
+- `callers`, `callees` and `impact` use a qualified `target` and compare the full
+  direct result set in any order (`--scope node --depth 1 --limit 0`). Supply
+  the first site as a project-relative `file`, one-based `line` and one-based
+  byte `col`, plus the number of `sites`. An empty array requires zero results.
+- `edge` distinguishes `call` and `dispatch` using the JSON dispatch flag.
+  [Callback impact](small/callback/regressions.json) also includes every
+  `value` edge from the separate `references` array. Each value read is a
+  single site, so omit `sites`. Importers are outside these edge expectations.
+- `path` uses distinct qualified `from` and `to` endpoints with `--node`.
+  List each step's destination symbol and edge in order, omitting `sites`.
+  The final step must reach `to`. An empty list requires the no-path JSON
+  result and exit 1.
+- Every edge has a `confidence` of `certain`, `likely` or `possible`. Optional
+  `threshold` selects the same levels for traversal. Set `overrides` to
+  `false` to disable dispatch links. See [inheritance](small/inheritance/regressions.json).
+- `explain` takes a qualified `target`, one `rule` and a nonempty `evidence`
+  list. It uses `--confidence 0` and compares whole trimmed lines within the
+  human Evidence section. Quoted source and hints cannot satisfy it. Use the
+  typed JSON checks for locations, confidence, reasons and edge kinds.
+
+The runner rejects unknown fields, repeated labels within a set and paths
+outside the project. Fixtures cannot supply arbitrary commands or flags.
 
 ## Corpus size
 
@@ -138,30 +202,22 @@ The five real projects have manual edits documented in their patches.
 | [pandas](large/pandas/bugs.patch) | Private code, unused import and a changed sampling signature |
 | [CPython](large/cpython/bugs.patch) | Standard library with tests, including an unused explicit lazy import |
 
-## Measured results on 0.5.0
+## Regression coverage
 
-With all five snapshots available, the expanded suite found **59 of 61**
-labelled problem locations and left **47 of 50** clean controls unflagged.
-All 22 seeded locations and 12 controls in the external packages matched.
-These checks cover the named edits only. The ordinary libraries may have
-unrelated diagnostics.
+The original 31 projects keep their **61 labelled problem locations** and
+**50 clean controls** in separate totals from all additions. The corpus
+table counts only those original labels. The first 0.5.0 run found 59 of 61
+and passed 47 of 50 controls. Use `cargo xtask evaluate --strict` to compare
+the current checkout against the same inputs.
 
-The full strict run exits 1. It reproduces the missed transitive sibling
-violation [F14](../../ISSUES.md#f14-transitive-sibling-independence-violations-are-missed),
-the callback false positives [F3](../../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references)
-and an application-mode false positive [F1](../../ISSUES.md#f1-auto-mode-flips-libraries-to-application-mode).
-The original 15-project run found 34 of 35 labelled locations and passed
-17 of 20 controls.
-
-The expanded suite exposes a second miss in [class_factory](small/class_factory/source/app.py#L11).
-The factory returns only JsonWriter and CsvWriter. Pymapper gives XmlWriter
-confidence 10 even though its class name occurs only at the definition.
-Renaming only the unused class's `write` method to `render_xml` brings PM402
-above the default threshold. Inspect the unmodified reproduction with
-
-```sh
-target/release/pymapper -C xtask/evaluation/small/class_factory/source explain XmlWriter -n
-```
+The new [pandas checks](large/pandas/regressions.json) pair two unused methods
+with nearby real calls and dynamic lookups. The [CPython checks](large/cpython/regressions.json)
+exercise the fallback JSON encoder and the SQLite dump helper calls.
+The SQLite edges describe what the dump routine calls. They do not prove
+that native code enters the routine. [Requests](medium/requests/regressions.json),
+[Pluggy](medium/pluggy/regressions.json) and [Pathspec](medium/pathspec/regressions.json)
+also check actual caller or callee sites. These additions use the existing
+edited trees without new patches.
 
 ## Restoring third-party inputs
 

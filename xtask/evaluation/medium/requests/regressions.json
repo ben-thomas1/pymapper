@@ -1,0 +1,9 @@
+{
+  "queries": [
+    {
+      "query":"path", "from":"requests.models:PreparedRequest.prepare_url", "to":"requests._internal_utils:unicode_is_ascii",
+      "results":[{"symbol":"requests._internal_utils:unicode_is_ascii", "edge":"call", "confidence":"certain", "file":"requests/models.py", "line":526, "col":16}],
+      "why":"URL preparation calls the private helper through an imported binding."
+    }
+  ]
+}

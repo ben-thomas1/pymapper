@@ -1,0 +1,38 @@
+{
+  "scores": [
+    {"rule":"PM401", "file":"app.py", "line":1, "symbol":"app:helper", "confidence":10, "reasons":["value-reference"], "why":"The helper inherits the evidence that keeps increment live."},
+    {"rule":"PM401", "file":"app.py", "line":5, "symbol":"app:increment", "confidence":10, "reasons":["value-reference"], "why":"Passing increment to map contributes a live value reference."}
+  ],
+  "queries": [
+    {
+      "query":"callers", "target":"app:increment",
+      "results":[{"symbol":"app:obsolete", "edge":"call", "confidence":"certain", "file":"app.py", "line":10, "col":12, "sites":1}],
+      "why":"The only direct call is in the obsolete function."
+    },
+    {
+      "query":"impact", "target":"app:increment",
+      "results":[
+        {"symbol":"app", "edge":"value", "confidence":"certain", "file":"app.py", "line":14, "col":20},
+        {"symbol":"app:obsolete", "edge":"call", "confidence":"certain", "file":"app.py", "line":10, "col":12, "sites":1}
+      ],
+      "why":"Impact keeps the registration site distinct from the obsolete caller."
+    },
+    {
+      "query":"path", "from":"app:obsolete", "to":"app:helper",
+      "results":[
+        {"symbol":"app:increment", "edge":"call", "confidence":"certain", "file":"app.py", "line":10, "col":12},
+        {"symbol":"app:helper", "edge":"call", "confidence":"certain", "file":"app.py", "line":6, "col":12}
+      ],
+      "why":"A dead function still has a two-step call path through increment."
+    },
+    {
+      "query":"path", "from":"app", "to":"app:increment", "results":[],
+      "why":"Passing the function to map creates no direct call from the module body."
+    },
+    {
+      "query":"explain", "target":"app:helper", "rule":"PM401",
+      "evidence":["evidence inherited from app:increment at app.py:5"],
+      "why":"The helper explanation names the function which supplied the evidence."
+    }
+  ]
+}

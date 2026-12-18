@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {"rule":"PM401", "file":"json/encoder.py", "line":268, "symbol":"json.encoder:_make_iterencode", "expected":"clean", "why":"JSONEncoder.iterencode calls the fallback encoder factory on line 262."}
+  ],
+  "queries": [
+    {
+      "query":"callers", "target":"json.encoder:_make_iterencode",
+      "results":[{"symbol":"json.encoder:JSONEncoder.iterencode", "edge":"call", "confidence":"certain", "file":"json/encoder.py", "line":262, "col":27, "sites":1}],
+      "why":"The pure Python encoder path is reachable when the C accelerator is unavailable."
+    },
+    {
+      "query":"callers", "target":"sqlite3.dump:_quote_value",
+      "results":[{"symbol":"sqlite3.dump:_iterdump", "edge":"call", "confidence":"certain", "file":"sqlite3/dump.py", "line":63, "col":57, "sites":3}],
+      "why":"The dump routine quotes values three times, including one call inside an f-string."
+    },
+    {
+      "query":"path", "from":"sqlite3.dump:_iterdump", "to":"sqlite3.dump:_quote_name",
+      "results":[{"symbol":"sqlite3.dump:_quote_name", "edge":"call", "confidence":"certain", "file":"sqlite3/dump.py", "line":84, "col":28}],
+      "why":"The first name-quoting call is on the table name, before the generator expression."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "queries": [
+    {
+      "query":"impact", "target":"app:scale.apply",
+      "results":[{"symbol":"app:scale", "edge":"value", "confidence":"certain", "file":"app.py", "line":11, "col":12}],
+      "why":"Returning the closure exposes its factory to changes in the closure."
+    }
+  ]
+}

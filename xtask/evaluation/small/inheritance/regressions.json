@@ -1,0 +1,32 @@
+{
+  "queries": [
+    {
+      "query":"callers", "target":"app:Console.render",
+      "results":[
+        {"symbol":"app", "edge":"call", "confidence":"likely", "file":"app.py", "line":20, "col":11, "sites":1},
+        {"symbol":"app:Writer.render", "edge":"dispatch", "confidence":"likely", "file":"app.py", "line":10, "col":9, "sites":1}
+      ],
+      "why":"The override declaration is a dispatch link. The ordinary invocation is at line 20."
+    },
+    {
+      "query":"callers", "target":"app:Console.render", "overrides":false,
+      "results":[{"symbol":"app", "edge":"call", "confidence":"likely", "file":"app.py", "line":20, "col":11, "sites":1}],
+      "why":"Disabling overrides preserves the inferred caller."
+    },
+    {
+      "query":"path", "from":"app:Writer.render", "to":"app:Console.render",
+      "results":[{"symbol":"app:Console.render", "edge":"dispatch", "confidence":"likely", "file":"app.py", "line":10, "col":9}],
+      "why":"The route from the parent to the override needs dispatch."
+    },
+    {
+      "query":"path", "from":"app:Writer.render", "to":"app:Console.render", "overrides":false,
+      "results":[],
+      "why":"No call in the base implementation directly invokes the child."
+    },
+    {
+      "query":"path", "from":"app:Console.render", "to":"app:Writer.render", "overrides":false,
+      "results":[{"symbol":"app:Writer.render", "edge":"call", "confidence":"certain", "file":"app.py", "line":11, "col":24}],
+      "why":"The super call remains a real edge in the reverse direction."
+    }
+  ]
+}

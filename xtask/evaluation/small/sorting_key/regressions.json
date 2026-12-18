@@ -1,0 +1,9 @@
+{
+  "queries": [
+    {
+      "query":"impact", "target":"app:by_priority",
+      "results":[{"symbol":"app", "edge":"value", "confidence":"certain", "file":"app.py", "line":20, "col":29}],
+      "why":"The key argument of sorted is a callback read at module scope."
+    }
+  ]
+}
