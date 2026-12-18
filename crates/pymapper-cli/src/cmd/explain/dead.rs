@@ -32,9 +32,10 @@ pub fn reason_text(name: &str) -> &'static str {
         "name-in-importer" => "its name occurs in a file that imports it or its module",
         "name-elsewhere" => "its name occurs in some other file (attribute, identifier, string, config)",
         "possible-call-only" => "reached only through `possible` calls (a guess from a unique method name)",
-        "module-dynamic-access" => "its module uses dynamic access (getattr with a variable, globals(), __getattr__, ...)",
-        "dynamic-base" => "a loaded base class's module uses dynamic access (name-based dispatch)",
+        "module-dynamic-access" => "its module namespace or receiver is accessed dynamically",
+        "dynamic-base" => "a loaded base class performs name-based dispatch",
         "getattr-prefix" => "its name starts with the constant prefix of a dynamic getattr",
+        "getattr-suffix" => "its name ends with the constant suffix of a dynamic getattr",
         "unknown-decorator" => "it carries a decorator that may register it",
         "external-base" => "a method of a class whose base is not loaded (may override a framework method)",
         "exported" => "listed in __all__ or re-exported",
@@ -127,7 +128,7 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
     }
     let name = bare_name(cx, v);
     appearances(cx, doc, sources, v, &name);
-    if f.reasons & (reason::MODULE_DYNAMIC_ACCESS | reason::GETATTR_PREFIX | reason::DYNAMIC_BASE) != 0
+    if f.reasons & (reason::MODULE_DYNAMIC_ACCESS | reason::GETATTR_PREFIX | reason::GETATTR_SUFFIX | reason::DYNAMIC_BASE) != 0
         && let Some(path) = &path
     {
         dynamic_access(doc, sources, path);

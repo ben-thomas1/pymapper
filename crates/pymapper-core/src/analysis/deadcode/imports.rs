@@ -2,7 +2,7 @@
 
 use super::evidence::import_hit;
 use super::seeds::FileInfo;
-use crate::extract::facts::{file_flags, import_flags};
+use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, file_flags, import_flags};
 use crate::index::{FileId, Index, NONE, NodeKind};
 use crate::intern::Sym;
 use crate::reach::{BitSet, FileModes};
@@ -46,6 +46,16 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
     // Rows another import resolves through (re-exports), and files someone star-imports.
     let mut reexported = BitSet::new(rows);
     let mut starred = BitSet::new(files);
+    let decls = &ix.facts().decls;
+    for f in 0..files {
+        for r in ix.file_facts(f).decls.range().skip(1) {
+            if decls.kind[r] == DECL_ATTRIBUTE && decls.kind[r - 1] == DECL_RECEIVER
+                && let Some(row) = imp.member_import(ix, f, decls.name[r - 1], decls.name[r])
+            {
+                reexported.insert(row);
+            }
+        }
+    }
     for r in 0..rows as usize {
         if let Some(v) = imp.via(r) {
             reexported.insert(v);

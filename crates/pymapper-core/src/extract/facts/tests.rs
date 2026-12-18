@@ -984,15 +984,24 @@ hasattr(o, f'visit_{type(n).__name__}')
 ";
     assert!(!header(prefix).contains("dynamic_getattr"));
     check_lines(prefix, "decl", "
+        decl 1:f lookup self
         decl 1:f getattr_prefix _dt_
+        decl 1:f lookup_call self
         decl 1:f getattr_prefix _print_
+        decl 0:<module> lookup o
         decl 0:<module> getattr_prefix visit_
     ");
-    // Fully variable names: module-wide dynamic access (getattr only).
-    for src in ["getattr(x, name)\n", "getattr(x, f'{a}_b')\n", "getattr(x, n + 'suffix')\n", "getattr(*args)\n", "getattr(x, (name))\n"] {
+    for src in ["getattr(x, name)\n", "getattr(x, (name))\n"] {
         assert!(header(src).contains("dynamic_getattr"), "{src}");
-        assert_eq!(lines(src, "decl"), "", "{src}");
+        assert_eq!(lines(src, "decl"), "decl 0:<module> lookup x", "{src}");
     }
+    check_lines("getattr(x, f'{a}_b')\ngetattr(x, n + 'suffix')\n", "decl", "
+        decl 0:<module> lookup x
+        decl 0:<module> getattr_suffix _b
+        decl 0:<module> lookup x
+        decl 0:<module> getattr_suffix suffix
+    ");
+    assert!(header("getattr(*args)\n").contains("dynamic_getattr"));
     assert!(!header("hasattr(x, name)\n").contains("dynamic_getattr"));
     // Not the builtin: method calls and other names.
     assert!(!header("obj.getattr(x, name)\nmy_getattr(x, name)\n").contains("dynamic_getattr"));
@@ -1002,6 +1011,7 @@ hasattr(o, f'visit_{type(n).__name__}')
     // getattr prefix rows are not global/nonlocal declarations for resolution.
     check_lines("def g():\n    global G\n    getattr(m, 'x' + y)\n", "decl", "
         decl 1:g global G
+        decl 1:g lookup m
         decl 1:g getattr_prefix x
     ");
 }

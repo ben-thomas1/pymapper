@@ -145,6 +145,124 @@ fn string_references_by_dotted_path() {
 }
 
 #[test]
+fn computed_attributes_apply_only_to_the_receiver() {
+    let handlers = "def add_signature(): pass\ndef from_item(): pass\ndef _hidden(): pass\ndef escape(): pass\n";
+    for (key, expected) in [
+        ("op + '_signature'", "add_signature"),
+        ("((op + '_signature'))", "add_signature"),
+        ("f'{op}_signature'", "add_signature"),
+        ("'from_' + op", "from_item"),
+        ("prefix + op", "from_item"),
+        ("saved", "from_item"),
+        ("f'_{op}'", "_hidden"),
+    ] {
+        let app = format!("import handlers as h, unrelated\n\
+            def dispatch(op):\n    prefix = 'from_'\n    saved = 'from_' + op\n    return getattr(h, {key})()\n\
+            if __name__ == '__main__': dispatch('add')\n");
+        let f = fx(&[("app.py", &app), ("handlers.py", handlers), ("unrelated.py", handlers)]);
+        let (dc, _) = f.app();
+        for module in ["handlers", "unrelated"] {
+            for name in ["add_signature", "from_item", "_hidden", "escape"] {
+                let id = format!("{module}:{name}");
+                let want = if module == "handlers" && name == expected { level::DYNAMIC } else { 0 };
+                assert_eq!(dc.level(f.node(&id)), want, "{key} {id}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamic_method_patterns_follow_inheritance_without_spreading_by_name() {
+    let f = fx(&[
+        ("base.py", "class Printer:\n    def show(self, key): return getattr(self, f'get_{key}_ids')()\n"),
+        ("app.py", "from base import Printer\nclass User(Printer):\n    def get_user_ids(self): pass\n    def get_user(self): pass\n\
+            class Other:\n    def get_user_ids(self): pass\n\
+            def get_unused(): pass\nif __name__ == '__main__': User().show('user'); Other()\n"),
+        ("test_other.py", "def test_lookup(obj): getattr(obj, f'get_{key}_ids')()\n"),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("app:User.get_user_ids")), level::DYNAMIC);
+    for name in ["app:User.get_user", "app:Other.get_user_ids", "app:get_unused"] {
+        assert_eq!(dc.level(f.node(name)), level::DEAD, "{name}");
+    }
+}
+
+#[test]
+fn computed_method_reads_follow_simple_constructors_and_self_aliases() {
+    for receiver in ["C()", "(C(1))", "owner", "(self)"] {
+        let app = format!("class C:\n    def __init__(self, flag=False): pass\n    def route(self, key):\n        owner = self\n        return getattr({receiver}, ('load_' + key))()\n\
+            \x20   def load_png(self): pass\n    def unused(self): pass\n\
+            class Other:\n    def load_png(self): pass\n\
+            if __name__ == '__main__': C().route('png'); Other()\n");
+        let f = fx(&[("app.py", &app)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("app:C.load_png")), level::DYNAMIC, "{receiver}");
+        assert_eq!(dc.level(f.node("app:C.unused")), 0, "{receiver}");
+        assert_eq!(dc.level(f.node("app:Other.load_png")), 0, "{receiver}");
+    }
+}
+
+#[test]
+fn unrelated_reflection_does_not_protect_unreachable_functions() {
+    for expr in ["obj.__dict__", "getattr(obj, key)", "obj.__getattr__(key)", "vars(obj)", "locals()", "vars()"] {
+        let f = fx(&[("app.py", &format!("def unused(): pass\ndef show(obj, key): print({expr})\nshow(None, '')\n"))]);
+        assert_eq!(f.app().0.level(f.node("app:unused")), level::DEAD, "{expr}");
+    }
+}
+
+#[test]
+fn saved_attribute_keys_inside_a_guard_keep_their_receiver() {
+    for expr in [
+        "suffix = '_signature'; getattr(h, op + suffix)()",
+        "name = op + '_signature'; getattr(h, name)()",
+        "name = f'{op}_signature'; getattr(h, name)()",
+        "name = 'add_' + op; getattr(h, name)()",
+        "getattr(h, 'add_signature')()",
+    ] {
+        let src = format!("import handlers as h, other\nif __name__ == '__main__':\n    op = 'add'\n    {expr}\n");
+        let body = "def add_signature(): pass\ndef unused(): pass\n";
+        let f = fx(&[("app.py", &src), ("handlers.py", body), ("other.py", body)]);
+        let (dc, _) = f.app();
+        assert!(dc.level(f.node("handlers:add_signature")) >= level::DYNAMIC, "{expr}");
+        assert_eq!(dc.level(f.node("handlers:unused")), 0, "{expr}");
+        assert_eq!(dc.level(f.node("other:add_signature")), 0, "{expr}");
+    }
+    let f = fx(&[
+        ("app.py", "import api as h\nif __name__ == '__main__': getattr(h, 'callback')()\n"),
+        ("api.py", "from impl import callback\n"),
+        ("impl.py", "def callback(): pass\n"),
+    ]);
+    let (dc, rows) = collect(&f, &app_opts());
+    assert!(find(&rows, "api:callback").is_none());
+    assert_eq!(dc.level(f.node("impl:callback")), level::LINKED);
+}
+
+#[test]
+fn class_creation_can_be_the_subject_of_an_exception_test() {
+    let f = fx(&[("test_model.py", "import pytest\nclass TestModel:\n    def test_schema(self):\n        with self.assertRaisesRegex(ValueError, 'bad'):\n            class Broken: pass\n        with pytest.raises(TypeError):\n            class Invalid: pass\n        class Leftover: pass\n")]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("test_model:TestModel.test_schema.Broken")), level::LIVE);
+    assert_eq!(dc.level(f.node("test_model:TestModel.test_schema.Invalid")), level::LIVE);
+    assert_eq!(dc.level(f.node("test_model:TestModel.test_schema.Leftover")), level::DEAD);
+}
+
+#[test]
+fn dynamic_dispatch_sees_sibling_mixins_but_not_unrelated_classes() {
+    let f = fx(&[
+        ("app.py", "class Dispatcher:\n    def call(self, name): return getattr(self, 'op_' + name)()\n\
+            class Mixin:\n    def op_run(self): pass\n\
+            class Worker(Dispatcher, Mixin): pass\n\
+            class Other:\n    def op_run(self): pass\n    def _retired(self): pass\n\
+            if __name__ == '__main__': Worker().call('run'); Other()\n"),
+        ("test_app.py", "from app import Other\ndef test_other(key):\n    obj = Other()\n    getattr(obj, key)()\n"),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("app:Mixin.op_run")), level::DYNAMIC);
+    assert_eq!(dc.level(f.node("app:Other.op_run")), level::DEAD);
+    assert_eq!(dc.level(f.node("app:Other._retired")), level::DEAD);
+}
+
+#[test]
 fn quoted_types_use_imports() {
     let f = fx(&[
         ("a.py", "class CursorResult:\n    pass\n\nclass Opt:\n    pass\n\nclass Unused:\n    pass\n"),

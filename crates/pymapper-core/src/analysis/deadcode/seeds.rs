@@ -3,8 +3,8 @@
 use super::Why;
 use super::prop::DefGraph;
 use crate::config::EntrypointMatcher;
-use crate::extract::facts::{DECL_GETATTR_PREFIX, DefKind, FileView, def_flags, evidence_hash, file_flags, import_flags};
-use crate::intern::FxHashSet;
+use crate::extract::facts::{DECL_GETATTR_PREFIX, DefKind, FileView, def_flags, file_flags, import_flags};
+use crate::intern::{FxHashMap, FxHashSet};
 use crate::roots::Origin;
 use crate::index::{FileId, Index, NONE, NodeId};
 use crate::reach::FileModes;
@@ -33,22 +33,11 @@ pub const WRAPPERS: &[&[u8]] = &[
     b"njit",
 ];
 
-/// Names whose presence in a file's evidence means dynamic access to its namespace or its
-/// objects' attributes. `getattr` is not among them: the extractor classifies its attribute
-/// name ([`file_flags::DYNAMIC_GETATTR`] for a variable one, [`DECL_GETATTR_PREFIX`] rows for a
-/// constant prefix, nothing for a constant).
-const DYNAMIC_NAMES: &[&[u8]] = &[b"globals", b"locals", b"vars", b"__dict__", b"__getattr__"];
-
-/// `getattr` prefixes at least this long apply to matching defs in every file; shorter ones
-/// (`f"_{x}"`) only to the defs of their own file.
-const GLOBAL_PREFIX: usize = 3;
-
 /// Per-file facts shared by the def and import passes.
 pub(super) struct FileInfo {
     /// The file contributes (origin selected, runtime `.py` file).
     pub included: Vec<bool>,
-    /// The file uses dynamic access ([`DYNAMIC_NAMES`], a module-level `__getattr__`, a
-    /// variable `getattr`).
+    /// The module namespace is inspected dynamically.
     pub dynamic: Vec<bool>,
 }
 
@@ -58,9 +47,7 @@ struct Names<'a> {
     members: Option<&'a EntrypointMatcher>,
     protocol: Option<Sym>,
     override_: Option<Sym>,
-    getattr: Option<Sym>,
     wrappers: Vec<Sym>,
-    dynamic: Vec<u32>,
 }
 
 impl<'a> Names<'a> {
@@ -72,9 +59,7 @@ impl<'a> Names<'a> {
             members: members.filter(|m| m.has_members()),
             protocol: g(b"Protocol"),
             override_: g(b"override"),
-            getattr: g(b"__getattr__"),
             wrappers,
-            dynamic: DYNAMIC_NAMES.iter().map(|n| evidence_hash(n)).collect(),
         }
     }
 }
@@ -101,57 +86,127 @@ struct Scratch {
 const PROTOCOL: u8 = 1;
 const INCOMPLETE: u8 = 2;
 const PUBLIC: u8 = 4;
-/// A class with a loaded ancestor defined in a module that uses dynamic access (name-based
-/// dispatch such as `getattr(self, "_print_" + name)` in a base printer or visitor).
-const DYNAMIC_BASE: u8 = 8;
 
-/// Constant `getattr` name prefixes ([`DECL_GETATTR_PREFIX`]) of the included files.
-struct Prefixes<'a> {
-    /// Prefixes of [`GLOBAL_PREFIX`] bytes or more, from any included file.
-    global: FxHashSet<&'a [u8]>,
-    /// Their distinct lengths, ascending.
-    lens: Vec<usize>,
-    /// Shorter prefixes of the current file.
-    local: Vec<&'a [u8]>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Lookup<'a> {
+    prefix: &'a [u8],
+    suffix: &'a [u8],
+    called: bool,
+    test: bool,
 }
 
-impl<'a> Prefixes<'a> {
-    fn new(ix: &'a Index, included: &[bool]) -> Prefixes<'a> {
-        let mut p = Prefixes { global: FxHashSet::default(), lens: Vec::new(), local: Vec::new() };
-        let decls = &ix.facts().decls;
-        for f in 0..ix.file_count() {
-            if !included[f as usize] {
-                continue;
+/// A computed attribute applies to its receiver and, for methods, its subclasses.
+/// Unknown receivers never turn a name pattern into a project-wide exemption.
+fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[bool]) {
+    use crate::extract::facts::{DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN, DECL_GETATTR_SUFFIX};
+    let mut lookups: FxHashMap<NodeId, Vec<Lookup<'_>>> = FxHashMap::default();
+    let d = &ix.facts().decls;
+    g.resolved.lookup_targets(ix, imp, |f, row, owner| {
+        if !included[f as usize] {
+            return;
+        }
+        let end = ix.file_facts(f).decls.range().end;
+        let mut i = row + 1;
+        let mut part = |kind| {
+            if i < end && d.kind[i] == kind {
+                i += 1;
+                ix.str(d.name[i - 1])
+            } else {
+                &[][..]
             }
-            for r in ix.file_facts(f).decls.range() {
-                let pre = ix.str(decls.name[r]);
-                if decls.kind[r] == DECL_GETATTR_PREFIX && pre.len() >= GLOBAL_PREFIX && p.global.insert(pre) {
-                    p.lens.push(pre.len());
+        };
+        let pattern = Lookup {
+            prefix: part(DECL_GETATTR_PREFIX),
+            suffix: part(DECL_GETATTR_SUFFIX),
+            called: d.kind[row] == DECL_LOOKUP_CALL,
+            test: crate::analysis::testfiles::is_test_file(ix, f),
+        };
+        // An unconstrained test parameter can denote any attribute. It is
+        // not evidence for every method in the production hierarchy.
+        if pattern.test && pattern.prefix.is_empty() && pattern.suffix.is_empty() {
+            return;
+        }
+        let mut record = |target| {
+            let list = lookups.entry(target).or_default();
+            if !list.contains(&pattern) {
+                list.push(pattern);
+            }
+        };
+        if let Some(target) = owner {
+            record(target);
+        } else if d.kind[row] == DECL_LOOKUP_CHAIN && !pattern.test
+            && pattern.prefix.len().max(pattern.suffix.len()) >= 3
+        {
+            // For a delegate such as self.array, consider only classes the
+            // caller explicitly imports and references.
+            let view = ix.file_view(f);
+            for r in ix.file_facts(f).imports.range() {
+                if let Some(t) = imp.target(r)
+                    && ix.kind(t) == crate::index::NodeKind::Class
+                    && view.has_evidence(ix.name(t))
+                {
+                    record(t);
                 }
             }
         }
-        p.lens.sort_unstable();
-        p.lens.dedup();
-        p
+    });
+    if lookups.is_empty() {
+        return;
     }
-
-    /// Loads the short prefixes of file `f`.
-    fn load_local(&mut self, ix: &'a Index, f: FileId) {
-        self.local.clear();
-        let decls = &ix.facts().decls;
-        for r in ix.file_facts(f).decls.range() {
-            let pre = ix.str(decls.name[r]);
-            if decls.kind[r] == DECL_GETATTR_PREFIX && pre.len() < GLOBAL_PREFIX {
-                self.local.push(pre);
+    let classes = g.resolved.classes();
+    let mut shared = FxHashSet::default();
+    for f in 0..ix.file_count() {
+        if !included[f as usize] {
+            continue;
+        }
+        let module = ix.file_node(f);
+        if let Some(list) = lookups.get(&module) {
+            seed_matches(ix, &mut g.seed, module, list, false);
+        }
+        for c in classes.file_classes(f) {
+            for &base in classes.mro(c) {
+                if let Some(list) = lookups.get(&classes.node(base)) {
+                    seed_matches(ix, &mut g.seed, classes.node(c), list, c != base);
+                    // A dispatcher and its implementations can be supplied
+                    // by different bases of the same concrete class.
+                    if classes.bases(c).len() > 1 {
+                        for &mixin in classes.mro(c).iter().skip(1) {
+                            if mixin != base && !classes.inherits(base, mixin) && shared.insert((base, mixin)) {
+                                seed_matches(ix, &mut g.seed, classes.node(mixin), list, true);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
 
-    /// Whether `name` starts with a global prefix or a local one of the loaded file.
-    #[inline]
-    fn matches(&self, name: &[u8]) -> bool {
-        self.local.iter().any(|p| name.starts_with(p))
-            || self.lens.iter().take_while(|&&l| l <= name.len()).any(|&l| self.global.contains(&name[..l]))
+fn seed_matches(ix: &Index, seeds: &mut [u8], owner: NodeId, list: &[Lookup<'_>], inherited: bool) {
+    let class = ix.kind(owner) == crate::index::NodeKind::Class;
+    for v in ix.children(owner) {
+        if !ix.kind(v).is_def() {
+            continue;
+        }
+        let name = ix.name(v);
+        for p in list {
+            if !name.starts_with(p.prefix) || !name.ends_with(p.suffix) || name.len() < p.prefix.len() + p.suffix.len() {
+                continue;
+            }
+            let why = if !p.prefix.is_empty() {
+                Why::DynamicPrefix
+            } else if !p.suffix.is_empty() {
+                Why::DynamicSuffix
+            } else {
+                // Reading an arbitrary attribute can execute a property. It
+                // does not by itself imply dispatch to every ordinary method.
+                if class && !p.called && !ix.def_row(v).is_some_and(|r| ix.facts().defs.flags[r] & def_flags::PROPERTY != 0) {
+                    continue;
+                }
+                if inherited { Why::DynamicBase } else { Why::Dynamic }
+            };
+            put(&mut seeds[v as usize], if p.test { Why::TestEvidence } else { why });
+        }
     }
 }
 
@@ -174,13 +229,12 @@ pub(super) fn fill(
     for f in 0..files {
         let inc = include(f);
         info.included.push(inc);
-        info.dynamic.push(inc && is_dynamic(ix, f, &names));
+        info.dynamic.push(inc && ix.file_facts(f).has(file_flags::OPEN_NAMESPACE));
     }
-    let mut prefixes = Prefixes::new(ix, &info.included);
+    dynamic_lookups(ix, imp, g, &info.included);
     for f in 0..files {
         if info.included[f as usize] {
-            prefixes.load_local(ix, f);
-            file_seeds(ix, imp, g, f, modes.library(f), &info.dynamic, &names, &prefixes, &mut sc);
+            file_seeds(ix, imp, g, f, modes.library(f), info.dynamic[f as usize], &names, &mut sc);
         }
     }
     external_overrides(ix, g, &info.included);
@@ -313,22 +367,6 @@ fn external_overrides(ix: &Index, g: &mut DefGraph<'_>, included: &[bool]) {
     }
 }
 
-/// Whether file `f` uses dynamic access: a variable `getattr`, a [`DYNAMIC_NAMES`] name or a
-/// module-level `__getattr__`.
-fn is_dynamic(ix: &Index, f: FileId, names: &Names<'_>) -> bool {
-    if ix.file_facts(f).has(file_flags::DYNAMIC_GETATTR) {
-        return true;
-    }
-    let view = ix.file_view(f);
-    let ev = view.evidence();
-    if names.dynamic.iter().any(|h| ev.binary_search(h).is_ok()) {
-        return true;
-    }
-    let Some(ga) = names.getattr else { return false };
-    let defs = &ix.facts().defs;
-    ix.file_facts(f).defs.range().skip(1).any(|r| defs.parent[r] == 0 && defs.name[r] == Some(ga))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn file_seeds(
     ix: &Index,
@@ -336,12 +374,10 @@ fn file_seeds(
     g: &mut DefGraph<'_>,
     f: FileId,
     library: bool,
-    dynamic_files: &[bool],
+    dynamic: bool,
     names: &Names<'_>,
-    prefixes: &Prefixes<'_>,
     sc: &mut Scratch,
 ) {
-    let dynamic = dynamic_files[f as usize];
     let m = ix.file_node(f);
     if m == NONE {
         return;
@@ -376,10 +412,6 @@ fn file_seeds(
                 if cl.flags(c) & class_flags::INCOMPLETE != 0 {
                     mark |= INCOMPLETE;
                 }
-                let dyn_ancestor = cl.mro(c).iter().skip(1).any(|&a| ix.file(cl.node(a)).is_some_and(|af| dynamic_files[af as usize]));
-                if dyn_ancestor {
-                    mark |= DYNAMIC_BASE;
-                }
             }
         }
         if flags & def_flags::PRIVATE == 0 && (parent == 0 || (in_class && pmark & PUBLIC != 0)) {
@@ -387,6 +419,9 @@ fn file_seeds(
         }
         sc.marks[d] = mark;
         let seed = &mut g.seed[v as usize];
+        if flags & def_flags::EXPECTED_EXCEPTION != 0 && crate::analysis::testfiles::is_test_file(ix, f) {
+            put(seed, Why::Member);
+        }
         if in_class {
             if kind == DefKind::Class
                 || flags & (def_flags::DUNDER | def_flags::ABSTRACT) != 0
@@ -415,14 +450,8 @@ fn file_seeds(
                 }
             }
         }
-        if dynamic {
+        if dynamic && parent == 0 {
             put(seed, Why::Dynamic);
-        } else if in_class && pmark & DYNAMIC_BASE != 0 {
-            put(seed, Why::DynamicBase);
-        } else if let Some(s) = defs.name[row]
-            && prefixes.matches(ix.str(s))
-        {
-            put(seed, Why::DynamicPrefix);
         }
         if library {
             if mark & PUBLIC != 0 {

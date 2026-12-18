@@ -14,6 +14,7 @@ const B_TC: u8 = 1 << 0;
 const B_COND: u8 = 1 << 1;
 const B_MAIN: u8 = 1 << 2;
 const B_TRY_IE: u8 = 1 << 3;
+const B_EXPECT_EXCEPTION: u8 = 1 << 4;
 
 #[derive(Clone, Copy, Debug)]
 struct Frame {
@@ -61,7 +62,9 @@ pub(super) struct Scratch {
     aliases: Vec<[(u32, Sym); 2]>,
     /// Definite lexical bindings. A local read is not evidence for an
     /// unrelated definition or a shadowed import.
-    bound: FxHashMap<(Scope, u32), bool>,
+    bound: FxHashMap<(Scope, u32), Binding>,
+    /// Assignment hints local to a conditional block: depth, scope, name, RHS.
+    conditional: Vec<(usize, Scope, u32, u32)>,
     /// (lambda depth, name, active in the body). Defaults read the outer scope.
     lambda_params: Vec<(u32, Token, bool)>,
     /// Loop targets take effect after the iterable, for the body only.
@@ -76,6 +79,14 @@ pub(super) struct Scratch {
     split_imports: Vec<(u32, u32)>,
     /// Line of each suppression comment of the current file.
     sup_lines: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Binding {
+    Visible,
+    Local,
+    /// Offset of the value, consulted only by computed attribute lookups.
+    Assigned(u32),
 }
 
 /// Slots of the evidence dedup filter (power of two).
@@ -156,12 +167,20 @@ struct Getattr {
     after: u32,
     /// Bracket depth inside the call's parentheses.
     depth: u32,
+    /// Redundant parentheses around an operand of the lookup.
+    groups: u32,
     /// Top-level argument index (0 = object, 1 = name).
     arg: u8,
-    /// Receiver when the first argument is a single name.
+    /// Receiver when the first argument is a single name or its construction.
     receiver: Option<Token>,
+    head: Option<Token>,
     seen_object: bool,
+    constructed: bool,
     shape: NameShape,
+    plus: bool,
+    suffix: Option<(u32, u32)>,
+    called: bool,
+    qualified: bool,
 }
 
 const GA_GETATTR: u8 = 1;
@@ -187,6 +206,8 @@ struct Builder<'a, S: StrSink> {
     last_try: Option<(usize, u32, u32)>,
     /// Keyword offset distinguishes comma lists from statements separated by semicolons.
     last_import: u32,
+    /// Offset of the last exception assertion, compared with a with-header.
+    last_exception: u32,
     /// Two most recent chains (dedup of repeated chains by token position).
     cache: [ChainKey; 2],
     /// Slot of `cache` to overwrite next.
@@ -216,6 +237,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
     sc.callees.clear();
     sc.aliases.clear();
     sc.bound.clear();
+    sc.conditional.clear();
     sc.lambda_params.clear();
     sc.for_names.clear();
     sc.comprehensions.clear();
@@ -252,6 +274,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         pending_bases: 0,
         last_try: None,
         last_import: u32::MAX,
+        last_exception: 0,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
         main_line: 0,
@@ -336,11 +359,11 @@ impl<S: StrSink> Builder<'_, S> {
         DefKind::from_u8(self.st.defs.kind[(self.base.defs + d) as usize])
     }
 
-    fn shadowed(&self, hash: u32) -> bool {
+    fn binding(&self, hash: u32) -> Binding {
         if self.sc.for_names.iter().rev().any(|&(at, s, h)| h == hash && s == self.scope() && self.sc.blocks.len() > at)
             || self.sc.comprehensions.iter().rev().any(|&(_, h, active)| h == hash && active)
         {
-            return true;
+            return Binding::Local;
         }
         let bit = 1u64 << (hash & 63);
         for frame in self.sc.scopes.iter().rev() {
@@ -351,17 +374,17 @@ impl<S: StrSink> Builder<'_, S> {
                 return local;
             }
         }
-        false
+        Binding::Visible
     }
 
-    fn bind(&mut self, hash: u32, local: bool) {
-        if local || self.shadowed(hash) {
+    fn bind(&mut self, hash: u32, binding: Binding) {
+        if binding != Binding::Visible || self.binding(hash) != Binding::Visible {
             let frame = self.sc.scopes.last_mut().expect("module scope");
-            if !local {
+            if binding == Binding::Visible {
                 self.sc.for_names.retain(|&(_, s, h)| s != frame.def || h != hash);
             }
             frame.bound |= 1u64 << (hash & 63);
-            self.sc.bound.insert((frame.def, hash), local);
+            self.sc.bound.insert((frame.def, hash), binding);
         }
     }
 
@@ -532,7 +555,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     fn def_enter(&mut self, def: &Def<'_>) {
         use def_flags::*;
-        self.bind(identifier_hash(def.name.text(self.src)), false);
+        self.bind(identifier_hash(def.name.text(self.src)), Binding::Visible);
         let parent = self.scope();
         let mut flags = 0;
         let n = self.sc.decs.len();
@@ -566,6 +589,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if self.cur & B_COND != 0 {
             flags |= CONDITIONAL;
         }
+        if kind == DefKind::Class && self.cur & B_EXPECT_EXCEPTION != 0 {
+            flags |= EXPECTED_EXCEPTION;
+        }
         let (ndec, nbase) = self.claim_header_rows(def.decorators, def.bases);
         let pstart = self.st.params.len() - self.base.params;
         let scope = self.st.defs.len() - self.base.defs;
@@ -573,7 +599,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         for p in def.params {
             let h = identifier_hash(p.name.text(self.src));
             bound |= 1u64 << (h & 63);
-            self.sc.bound.insert((scope, h), true);
+            self.sc.bound.insert((scope, h), Binding::Local);
             let s = self.sym(p.name);
             let mut f = param_kind_u8(p.kind);
             if p.has_default {
@@ -661,6 +687,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             | BlockKind::TryElse
             | BlockKind::Finally
             | BlockKind::Case => flags |= B_COND,
+            BlockKind::With if self.last_exception > b.keyword.start => flags |= B_EXPECT_EXCEPTION,
             BlockKind::With | BlockKind::Match => {}
         }
         self.sc.blocks.push(Frame { kind: b.kind, flags, imp_start });
@@ -670,6 +697,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn block_exit(&mut self, kind: BlockKind, _end: End, _last_case: bool) {
         if let Some(f) = self.sc.blocks.pop() && f.kind == BlockKind::Try {
             self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
+        }
+        while self.sc.conditional.last().is_some_and(|v| v.0 > self.sc.blocks.len()) {
+            self.sc.conditional.pop();
         }
         if kind == BlockKind::For {
             while self.sc.for_names.last().is_some_and(|p| p.0 == self.sc.blocks.len()) {
@@ -781,11 +811,23 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if scope == 0 && c.names.len() == 2 && self.text(c.names[0]) == b"__all__" {
             self.file_flags |= file_flags::ALL_DYNAMIC;
         }
+        if let [base, name] = c.names
+            && matches!((self.text(*base), self.text(*name)), (b"self", b"assertRaises" | b"assertRaisesRegex") | (b"pytest", b"raises"))
+        {
+            self.last_exception = c.lpar.start;
+        }
         self.st.calls.push(scope, chain.c, chain.len, flags, c.pos.line, c.pos.col);
         if c.receiver == Receiver::None && c.names.len() == 1 {
             let func = match self.text(c.names[0]) {
                 b"getattr" => GA_GETATTR,
                 b"hasattr" => GA_HASATTR,
+                b"globals" | b"locals" | b"vars" => {
+                    let after = &self.src[(c.lpar.start + c.lpar.len) as usize..];
+                    if (scope == 0 || self.text(c.names[0]) == b"globals") && after.trim_ascii_start().starts_with(b")") {
+                        self.file_flags |= file_flags::OPEN_NAMESPACE;
+                    }
+                    0
+                }
                 _ => 0,
             };
             if func != 0 {
@@ -804,7 +846,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn import(&mut self, i: &Import<'_>) {
         if !i.star && let Some(t) = i.alias.or(i.name).or_else(|| i.module.first().copied()) {
             let h = identifier_hash(t.text(self.src));
-            self.bind(h, false);
+            self.bind(h, Binding::Visible);
             self.sc.import_names.push((self.st.imports.len() as usize, h, t));
         }
         let module = self.chain(i.module);
@@ -879,13 +921,17 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         }
         if let [name] = a.target
             && matches!(a.kind, crate::extract::events::AssignKind::Plain | crate::extract::events::AssignKind::Annotated)
-            && self.cur & (B_COND | B_TC) == 0
+            && self.cur & B_TC == 0
             && !matches!(a.value, Value::None)
         {
             let h = identifier_hash(name.text(self.src));
-            self.bind(h, true);
-            if let Value::Name([v]) = a.value {
-                self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
+            if self.cur & B_COND != 0 {
+                self.sc.conditional.push((self.sc.blocks.len(), scope, h, a.op.start + a.op.len));
+            } else {
+                self.bind(h, Binding::Assigned(a.op.start + a.op.len));
+                if let Value::Name([v]) = a.value {
+                    self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
+                }
             }
         }
         self.st.bindings.push(
@@ -904,7 +950,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let scope = self.scope();
         for &t in names {
             if kind == crate::extract::events::DeclKind::Global {
-                self.bind(identifier_hash(t.text(self.src)), false);
+                self.bind(identifier_hash(t.text(self.src)), Binding::Visible);
             }
             let s = self.sym(t);
             self.st.decls.push(scope, decl_kind_u8(kind), s);
@@ -914,7 +960,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     #[inline]
     fn name(&mut self, tok: Token) {
         let h = identifier_hash(self.text(tok));
-        if self.shadowed(h) || self.lambda_local(tok) {
+        if self.binding(h) != Binding::Visible || self.lambda_local(tok) {
             return;
         }
         self.last_read = (tok.start, DECL_VALUE);
@@ -938,8 +984,28 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let Some((s, l)) = string_content(self.src, tok) else { return };
         let src = self.src;
         let scope = self.scope();
-        let (ev, out) = (&mut self.sc.evidence, &mut self.st.evidence);
         let text = &src[s as usize..(s + l) as usize];
+        // A literal read from an imported receiver has an owner. Recording
+        // it as free text would also grant every unrelated module a hit.
+        if self.ga_len > 0 {
+            let i = self.ga_len - 1;
+            let ga = self.ga[i];
+            if ga.arg == 1 && ga.depth == 0 && ga.shape == NameShape::Start
+                && let Some(receiver) = ga.receiver
+                && matches!(src[(tok.start + tok.len) as usize..].trim_ascii_start().first(), Some(b',' | b')'))
+                && !text.is_empty() && text.iter().all(|&b| is_ident_byte(b))
+                && self.binding(identifier_hash(receiver.text(src))) == Binding::Visible
+                && self.sc.import_names.iter().any(|&(row, _, t)| self.st.imports.scope[row] == 0 && t.text(src) == receiver.text(src))
+            {
+                let owner = self.sym(receiver);
+                let name = self.strs.sym(src, s, l);
+                self.st.decls.push(scope, DECL_RECEIVER, owner);
+                self.st.decls.push(scope, DECL_ATTRIBUTE, name);
+                self.ga[i].qualified = true;
+                return;
+            }
+        }
+        let (ev, out) = (&mut self.sc.evidence, &mut self.st.evidence);
         if role == StringRole::Code && text.len() <= 4096 {
             // Lex a short literal without evaluating it or following imports.
             let mut lx = crate::lex::Lexer::new(text);
@@ -1000,11 +1066,30 @@ impl<S: StrSink> Builder<'_, S> {
     /// Feeds a token to the open `getattr` / `hasattr` calls (see [`NameShape`]), innermost
     /// first, and ends those it closes.
     fn getattr_token(&mut self, t: Token) {
+        use crate::lex::TokenKind as K;
         let mut i = self.ga_len;
         while i > 0 {
             i -= 1;
-            if t.start >= self.ga[i].after && step_getattr(&mut self.ga[i], self.src, t) {
-                let done = self.ga[i];
+            let ga = self.ga[i];
+            if t.start < ga.after {
+                continue;
+            }
+            if t.kind == K::Name && ga.arg == 1 && ga.depth == 0
+                && (ga.shape == NameShape::Start || ga.plus)
+                && let Some((shape, suffix)) = self.saved_pattern(t)
+            {
+                if ga.shape == NameShape::Start {
+                    self.ga[i].shape = shape;
+                    self.ga[i].suffix = suffix;
+                } else if let NameShape::Const(s, l) = shape {
+                    self.ga[i].suffix = Some((s, l));
+                }
+                self.ga[i].plus = false;
+                continue;
+            }
+            if step_getattr(&mut self.ga[i], self.src, t) {
+                let mut done = self.ga[i];
+                done.called = t.kind == K::RPar && self.src[(t.start + t.len) as usize..].trim_ascii_start().starts_with(b"(");
                 self.ga.copy_within(i + 1..self.ga_len, i);
                 self.ga_len -= 1;
                 self.getattr_end(done);
@@ -1012,25 +1097,88 @@ impl<S: StrSink> Builder<'_, S> {
         }
     }
 
-    /// Ends a `getattr` / `hasattr` call: a variable name sets
-    /// [`file_flags::DYNAMIC_GETATTR`] (`getattr` only), a constant prefix records a
-    /// [`DECL_GETATTR_PREFIX`] row, a constant name acts like an attribute read.
+    /// Start of the last simple assignment visible from this lookup.
+    fn assigned_value(&self, t: Token) -> Option<&[u8]> {
+        let hash = identifier_hash(t.text(self.src));
+        let at = self.sc.conditional.iter().rev()
+            .find(|&&(_, scope, h, _)| scope == self.scope() && h == hash)
+            .map(|&(_, _, _, at)| at)
+            .or_else(|| match self.binding(hash) {
+                Binding::Assigned(at) => Some(at),
+                _ => None,
+            })?;
+        Some(self.src[at as usize..].trim_ascii_start())
+    }
+
+    /// Reuse the ordinary lookup classifier for saved prefixes and suffixes.
+    fn saved_pattern(&self, t: Token) -> Option<(NameShape, Option<(u32, u32)>)> {
+        use crate::lex::TokenKind as K;
+        let rhs = self.assigned_value(t)?;
+        let offset = (self.src.len() - rhs.len()) as u32;
+        let mut lx = crate::lex::Lexer::new(rhs);
+        let mut ga = Getattr { arg: 1, ..Getattr::default() };
+        for _ in 0..24 {
+            let mut tok = lx.next_token();
+            if matches!(tok.kind, K::Newline | K::EndOfFile | K::Semi) {
+                return (matches!(ga.shape, NameShape::Const(..) | NameShape::Prefix(..)) || ga.suffix.is_some())
+                    .then_some((ga.shape, ga.suffix));
+            }
+            tok.start += offset;
+            if step_getattr(&mut ga, self.src, tok) {
+                break;
+            }
+        }
+        None
+    }
+
+    /// A receiver alias such as `owner = self` still dispatches on this class.
+    fn receiver_alias(&self, t: Token) -> Option<Token> {
+        use crate::lex::TokenKind as K;
+        let rhs = self.assigned_value(t)?;
+        if !rhs.starts_with(b"self") && !rhs.starts_with(b"cls") {
+            return None;
+        }
+        let mut lx = crate::lex::Lexer::new(rhs);
+        let mut alias = lx.next_token();
+        if !matches!(alias.text(rhs), b"self" | b"cls") || !matches!(lx.next_token().kind, K::Newline | K::Semi | K::EndOfFile) {
+            return None;
+        }
+        alias.start += (self.src.len() - rhs.len()) as u32;
+        Some(alias)
+    }
+
+    /// Record the receiver together with the known parts of the attribute.
+    /// Constant names are ordinary attribute reads.
     fn getattr_end(&mut self, ga: Getattr) {
         let shape = if ga.arg == 0 { NameShape::Variable } else { ga.shape };
-        match shape {
-            NameShape::Const(s, l) => {
-                if l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
-                    let name = &self.src[s as usize..(s + l) as usize];
-                    self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver));
-                }
+        if let NameShape::Const(s, l) = shape {
+            if !ga.qualified && l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
+                let name = &self.src[s as usize..(s + l) as usize];
+                self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver));
             }
-            NameShape::Prefix(s, l) if l > 0 => {
+            return;
+        }
+        let prefix = match shape {
+            NameShape::Prefix(s, l) if l > 0 => Some((s, l)),
+            _ => None,
+        };
+        if prefix.is_none() && ga.suffix.is_none() {
+            if ga.func != GA_GETATTR {
+                return;
+            }
+            self.file_flags |= file_flags::DYNAMIC_GETATTR;
+        }
+        let Some(target) = ga.head else { return };
+        let receiver = ga.receiver.and_then(|t| self.receiver_alias(t)).unwrap_or(target);
+        let owner = self.sym(receiver);
+        let scope = self.scope();
+        let kind = if ga.receiver.is_none() { DECL_LOOKUP_CHAIN } else if ga.called { DECL_LOOKUP_CALL } else { DECL_LOOKUP };
+        self.st.decls.push(scope, kind, owner);
+        for (kind, span) in [(DECL_GETATTR_PREFIX, prefix), (DECL_GETATTR_SUFFIX, ga.suffix)] {
+            if let Some((s, l)) = span {
                 let sym = self.strs.sym(self.src, s, l);
-                let scope = self.scope();
-                self.st.decls.push(scope, DECL_GETATTR_PREFIX, sym);
+                self.st.decls.push(scope, kind, sym);
             }
-            _ if ga.func == GA_GETATTR => self.file_flags |= file_flags::DYNAMIC_GETATTR,
-            _ => {}
         }
     }
 
@@ -1090,7 +1238,7 @@ impl<S: StrSink> Builder<'_, S> {
                 // Names introduced later cannot be in this snapshot.
                 self.file_flags |= file_flags::ALL_DYNAMIC | file_flags::ALL_PUBLIC;
                 for &(row, h, t) in &self.sc.import_names {
-                    if self.st.imports.scope[row] == 0 && !self.shadowed(h) && !t.text(self.src).starts_with(b"_") {
+                    if self.st.imports.scope[row] == 0 && self.binding(h) == Binding::Visible && !t.text(self.src).starts_with(b"_") {
                         self.sc.exports.push(self.strs.ident(self.src, t.start, t.len));
                     }
                 }
@@ -1204,18 +1352,43 @@ const MAX_EVIDENCE_STR: usize = 200;
 fn step_getattr(ga: &mut Getattr, src: &[u8], t: Token) -> bool {
     use crate::lex::TokenKind as K;
     match t.kind {
+        K::LPar if ga.depth == 0 && ((ga.arg == 0 && !ga.seen_object)
+            || (ga.arg == 1 && (ga.shape == NameShape::Start || ga.plus))) =>
+        {
+            ga.groups += 1;
+            return false;
+        }
+        K::RPar if ga.depth == 0 && ga.groups != 0 => {
+            ga.groups -= 1;
+            return false;
+        }
         K::RPar | K::RSqb | K::RBrace if ga.depth == 0 => return true,
-        K::Comma if ga.depth == 0 => {
+        K::Comma if ga.depth == 0 && ga.groups == 0 => {
             ga.arg += 1;
             return ga.arg >= 2;
         }
         _ => {}
     }
     if ga.arg == 0 && ga.depth == 0 {
-        ga.receiver = (!ga.seen_object && t.kind == K::Name).then_some(t);
+        if t.kind == K::LPar && ga.receiver.is_some() && !ga.constructed {
+            // The resolver will check whether this callee is a class.
+            ga.constructed = true;
+        } else if !ga.seen_object {
+            ga.receiver = (t.kind == K::Name).then_some(t);
+            ga.head = ga.receiver;
+        } else {
+            ga.receiver = None;
+        }
         ga.seen_object = true;
     }
     if ga.arg == 1 && ga.depth == 0 {
+        ga.suffix = match t.kind {
+            K::String if ga.plus => string_content(src, t),
+            K::FStringMiddle | K::TStringMiddle if ga.shape != NameShape::FStart => Some((t.start, t.len)),
+            K::FStringEnd | K::TStringEnd => ga.suffix,
+            _ => None,
+        };
+        ga.plus = t.kind == K::Plus;
         ga.shape = match (ga.shape, t.kind) {
             (NameShape::Start, K::String) => match string_content(src, t) {
                 Some((s, l)) => NameShape::Const(s, l),

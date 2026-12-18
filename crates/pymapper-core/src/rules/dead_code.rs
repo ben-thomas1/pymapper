@@ -25,9 +25,9 @@ pub mod codes {
 const REACH_CONFIDENCE: &str = "100 minus how live the definition looks. 100 when nothing \
 reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 \
 when it carries an unknown decorator that may register it; 50 for a method of a class with a base \
-that is not loaded (it may override a framework method); 70 when the defining module uses \
-dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module \
-of a base class does (name-based dispatch); in application mode 30 when \
+that is not loaded (it may override a framework method); 70 for open namespace access or a \
+matching computed attribute on a module or class. Known prefixes and suffixes restrict matches \
+to plausible receivers, including inherited methods. In application mode 30 when \
 listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API \
 and 50 for a public method of a class that is not part of it (its instances may reach callers). \
 With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports \
@@ -64,7 +64,7 @@ const USE: &[&str] = &[
     "has no resolved callers (an unknown decorator may register it)",
     "has no resolved callers (may override a method of an unloaded base class)",
     "has no resolved callers (dynamic attribute access may reach it)",
-    "has no resolved callers (matches a dynamic `getattr` prefix)",
+    "has no resolved callers (matches a computed attribute lookup)",
     "is only exported (`__all__` or a re-export), never used",
     "is never used (public name outside the public API)",
     "is never used (public method; instances may reach callers)",
@@ -135,9 +135,9 @@ pub mod reason {
     pub const NAME_ELSEWHERE: u32 = 1 << 4;
     /// Reached only through `possible` calls (unique-method fallback).
     pub const POSSIBLE_CALL_ONLY: u32 = 1 << 5;
-    /// Its module uses dynamic access (variable `getattr`, `globals()`, `__getattr__`, ...).
+    /// Its module namespace or receiver is accessed dynamically.
     pub const MODULE_DYNAMIC_ACCESS: u32 = 1 << 6;
-    /// A loaded base class's module uses dynamic access (name-based dispatch).
+    /// A loaded base class performs name-based dispatch.
     pub const DYNAMIC_BASE: u32 = 1 << 7;
     /// Its name starts with the constant prefix of a dynamic `getattr` (`f"_dt_{x}"`).
     pub const GETATTR_PREFIX: u32 = 1 << 8;
@@ -179,6 +179,8 @@ pub mod reason {
     pub const VALUE_REFERENCE: u32 = 1 << 26;
     /// Module-level public name which a computed `__all__` may export.
     pub const DYNAMIC_EXPORTS: u32 = 1 << 27;
+    /// Its name ends with the literal suffix of a computed attribute lookup.
+    pub const GETATTR_SUFFIX: u32 = 1 << 28;
 
     /// Names of the bits, lowest first (as rendered in output).
     pub const NAMES: &[&str] = &[
@@ -210,6 +212,7 @@ pub mod reason {
         "never-executed",
         "value-reference",
         "dynamic-exports",
+        "getattr-suffix",
     ];
 }
 

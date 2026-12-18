@@ -213,7 +213,7 @@ fn external_bases_and_dynamic_modules() {
              def main():\n    Worker().start()\n    dyn.entry()\n\n\
              if __name__ == '__main__':\n    main()\n",
         ),
-        ("dyn.py", "def entry(name='x'):\n    return getattr(dyn_self, name)()\n\ndef handler_a():\n    pass\n"),
+        ("dyn.py", "import dyn as dyn_self\n\ndef entry(name='x'):\n    return getattr(dyn_self, name)()\n\ndef handler_a():\n    pass\n"),
     ]);
     let (dc, lines) = f.app();
     assert_eq!(lines, [
@@ -258,7 +258,7 @@ def inject_text():
 def dead_b():
     pass
 "),
-        // A constant prefix: only defs whose name starts with it, in any file.
+        // A constant prefix on self: only methods on this class and its subclasses.
         (
             "c.py",
             "class Arr:
@@ -276,7 +276,7 @@ def dead_b():
         ("e.py", "def _dt_month():
     pass
 "),
-        // A fully variable name: the whole module, as before.
+        // An unresolved object has no established relationship to dead_d.
         ("d.py", "def run(n):
     return getattr(obj, n)
 
@@ -288,12 +288,11 @@ def dead_d():
     assert!(lines.contains(&"PM401 a:inject_text 100".to_owned()), "{lines:?}");
     assert!(lines.contains(&"PM401 b:dead_b 100".to_owned()), "{lines:?}");
     assert!(lines.contains(&"PM403 c:Arr._other 100".to_owned()), "{lines:?}");
-    assert!(lines.contains(&"PM401 d:dead_d 70".to_owned()), "{lines:?}");
+    assert!(lines.contains(&"PM401 d:dead_d 100".to_owned()), "{lines:?}");
     let y = f.node("c:Arr._dt_year");
     assert_eq!((dc.level(y), dc.why(y)), (level::DYNAMIC, Why::DynamicPrefix));
-    // Global prefix: a module-level def elsewhere (its module is unused, so it is contained).
-    assert_eq!(dc.why(f.node("e:_dt_month")), Why::DynamicPrefix);
-    assert_eq!(dc.why(f.node("d:dead_d")), Why::Dynamic);
+    assert_eq!(dc.why(f.node("e:_dt_month")), Why::Dead);
+    assert_eq!(dc.why(f.node("d:dead_d")), Why::Dead);
 
     // A short prefix (`f"_{x}"`) applies only to its own file.
     let f = fx(&[
@@ -302,7 +301,8 @@ def dead_d():
 if __name__ == '__main__':
     a.run(1); b.go()
 "),
-        ("a.py", "def run(n):
+        ("a.py", "import a as obj
+def run(n):
     return getattr(obj, f'_{n}')
 
 def _hidden():

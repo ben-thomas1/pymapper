@@ -313,6 +313,44 @@ impl ResolvedCalls {
         self.methods.candidates(name).len() > 1
     }
 
+    /// Resolve the receiver of sparse dynamic attribute lookups on demand,
+    /// using the same lexical bindings and constructor hints as normal calls.
+    pub(crate) fn lookup_targets(&self, ix: &Index, imp: &Imports, mut visit: impl FnMut(FileId, usize, Option<NodeId>)) {
+        use crate::extract::facts::{DECL_LOOKUP, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN};
+        let tables = Tables::new(ix);
+        let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
+        let mut loc = Locals::default();
+        let d = &ix.facts().decls;
+        for f in 0..ix.file_count() {
+            for row in ix.file_facts(f).decls.range() {
+                match d.kind[row] {
+                    DECL_LOOKUP | DECL_LOOKUP_CALL => {}
+                    DECL_LOOKUP_CHAIN => {
+                        visit(f, row, None);
+                        continue;
+                    }
+                    _ => continue,
+                }
+                let scope = d.scope[row];
+                if scope != 0 && !loc.is_for(f) {
+                    loc.build(ix, f);
+                }
+                let name = d.name[row];
+                let receiver = if matches!(ix.str(name), b"self" | b"cls") {
+                    cx.self_class(f, scope).map(|c| self.classes.node(c))
+                } else {
+                    match cx.name(&loc, f, scope, name, 0).val {
+                        Val::Module(m) => imp.modules().node(m),
+                        Val::Def(v) if ix.kind(v) == NodeKind::Class => Some(v),
+                        Val::Instance(c) => Some(self.classes.node(c)),
+                        _ => None,
+                    }
+                };
+                visit(f, row, receiver);
+            }
+        }
+    }
+
     /// Every edge, files in FileId order; per file: call edges in call row order, then
     /// decorator edges, then override edges.
     #[inline]
