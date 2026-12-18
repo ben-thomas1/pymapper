@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 fn framed_requests_publish_utf16_diagnostics_and_shutdown() {
     let root = std::env::temp_dir().join(format!("pymapper-editor-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("test directory");
-    std::fs::write(root.join("test #1.py"), "π='🐍'; import math\n").expect("test file");
+    std::fs::write(root.join("test #1.py"), "\u{feff}π='🐍'; import math\n").expect("test file");
     let mut child = Command::new(env!("CARGO_BIN_EXE_pymapper"))
         .current_dir(&root).env_remove("VIRTUAL_ENV")
         .args(["server", "--isolated", "--no-cache", "--select", "PM405"])

@@ -478,7 +478,7 @@ impl Setup {
             }
             warn(format_args!("no first-party Python files found under {}", DisplayPaths(under)));
         }
-        if save.is_some() && (incomplete.skipped_targets > 0 || incomplete.read_errors > 0 || incomplete.walk_errors > 0) {
+        if save.is_some() && incomplete.any() {
             anyhow::bail!("some requested inputs could not be analysed, leaving the baseline unchanged");
         }
         let mut closed = false;

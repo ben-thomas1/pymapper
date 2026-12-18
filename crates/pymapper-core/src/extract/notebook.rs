@@ -142,6 +142,14 @@ fn read_cells(r: &mut Reader<'_>, notebook: &mut Notebook) -> Result<()> {
             notebook.problem.get_or_insert((DiagKind::InvalidNotebook, line.saturating_sub(1).max(1)));
             continue;
         }
+        // Joined source and the cell map must count CR, LF and CRLF alike.
+        if source.contains(&b'\r') {
+            for i in 0..source.len() {
+                if source[i] == b'\r' && source.get(i + 1) != Some(&b'\n') {
+                    source[i] = b'\n';
+                }
+            }
+        }
         let magic = source.trim_ascii_start().starts_with(b"%%");
         if source.is_empty() {
             continue;

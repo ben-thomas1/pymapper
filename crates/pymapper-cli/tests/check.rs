@@ -895,8 +895,7 @@ fn third_party_code_is_loaded_with_deps_but_never_reported() {
 }
 
 /// A varied (non-periodic) function body, long enough to be a clone with default thresholds.
-const DUPLICATED_BODY: &str = "\
-    result = []
+const DUPLICATED_BODY: &str = "    result = []
     seen = {}
     for index, item in enumerate(value):
         if item in seen:
@@ -1352,6 +1351,20 @@ fn explicit_empty_checks_cannot_replace_a_baseline() {
     let r = p.check(&["app.py", "notes.txt", "--format", "json"]);
     assert!(r.expect_code(1).stdout.contains("\"skipped_targets\":1"), "{}", r.stdout);
     assert!(r.stderr.contains("notes.txt"));
+}
+
+#[test]
+fn partial_input_cannot_replace_saved_findings() {
+    let p = Project::new("partial-baseline");
+    let save = || p.check(&["--select", "PM405", "--update-baseline", "--baseline", "debt.json"]);
+    p.file("app.py", "import math\n");
+    save().expect_code(0);
+    let saved = std::fs::read(p.path("debt.json")).unwrap();
+    p.file("app.py", "def broken(:\n");
+    save().expect_code(2);
+    p.file("app.py", "pass\n").file("notes.ipynb", "{\"cells\":[");
+    save().expect_code(2);
+    assert_eq!(std::fs::read(p.path("debt.json")).unwrap(), saved);
 }
 
 #[test]

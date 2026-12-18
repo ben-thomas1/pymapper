@@ -463,7 +463,9 @@ The first command atomically replaces the baseline with the current findings
 and exits 0 on success. With no CLI or configured baseline path, the update
 writes `.pymapper-baseline.json` at the project root. To apply it, pass
 `--baseline FILE` or set `baseline` in TOML. Use the same scope and rules when
-updating the file. A partial run can replace entries from other checks.
+updating the file. An intentional path or rule filter can replace entries
+from other checks. An update with skipped, unreadable or partially parsed
+inputs exits 2 and leaves the baseline unchanged.
 
 Baseline keys include the rule, qualified symbol or path, and stable message
 arguments. Moving a function or changing the value of an existing metric
@@ -515,8 +517,9 @@ The client must send `textDocument/didSave`. Changes to other files, including
 renames and deletions, can be sent via `workspace/didChangeWatchedFiles`.
 A `workspace/didChangeConfiguration` notification reloads the project.
 A save can update findings in other modules. The server sends empty lists
-to clear resolved diagnostics. It reports errors through `window/showMessage`
-and retries on the next update.
+to clear resolved diagnostics. It signals incomplete checks and invalid settings
+through `window/showMessage` and retries after the next update. A deletion
+notification refreshes the project because a deleted path can be a directory.
 
 Pymapper implements saved-workspace diagnostics using the
 [Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).

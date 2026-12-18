@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use anyhow::{Context, ensure};
 use pymapper_core::config::{Overrides, normalize};
 use pymapper_core::extract::{line_starts, notebook};
-use pymapper_core::output::Report;
+use pymapper_core::output::{Incomplete, Report};
 use pymapper_core::rules::{Rule, Severity};
 use pymapper_core::watch::{Batch, ProjectWatch};
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn check(&mut self, files: &mut [PathBuf]) -> anyhow::Result<Option<Diagnostics>> {
+    fn check(&mut self, files: &mut [PathBuf]) -> anyhow::Result<Option<(Diagnostics, Incomplete)>> {
         let mut reload = files.is_empty() || self.active.is_none();
         if !reload && let Some((setup, session, paths)) = &mut self.active {
             for file in files.iter_mut() {
@@ -47,7 +47,9 @@ impl Workspace {
             files.sort_unstable();
             let batch = Batch::files(files.iter().map(PathBuf::as_path));
             let changes = session.classify(paths, &batch, None);
-            reload = changes.reload;
+            // A stale baseline would hide fresh diagnostics. Validate it with
+            // the rest of the settings and surface errors to the editor.
+            reload = changes.reload || changes.baseline;
             if !reload && session.update(setup, &changes, None).is_none() {
                 return Ok(None);
             }
@@ -66,6 +68,7 @@ impl Workspace {
         let (setup, session, _) = self.active.as_ref().expect("loaded");
         let input = session.input();
         let a = setup.analyse(&input, None, false, Keep::default())?;
+        let status = setup.incomplete(&input, a.files_checked, a.hygiene.as_ref());
         let ctx = setup.context(input.ix, a.hygiene.as_ref(), false);
         let mut report = Report::new(&a.findings, &*ctx);
         if let Some(baseline) = &setup.baseline {
@@ -79,7 +82,7 @@ impl Workspace {
             report.message(f, &mut message);
             out.entry(path.to_owned()).or_default().push(Issue { rule: f.rule, line: f.loc.line, col: f.loc.col, message });
         }
-        Ok(Some(out))
+        Ok(Some((out, status)))
     }
 }
 
@@ -160,9 +163,10 @@ fn publish(output: &mut impl Write, file: &Path, issues: &[Issue]) -> io::Result
             let Some(&start) = starts.get(line as usize) else { continue };
             let end = starts.get(line as usize + 1).map_or(src.len(), |&n| n as usize);
             let text = &src[start as usize..end];
-            let text = if line == 0 { text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text) } else { text };
             let byte = (issue.col.saturating_sub(1) as usize).min(text.len());
-            let col = String::from_utf8_lossy(&text[..byte]).encode_utf16().count();
+            let prefix = &text[..byte];
+            let prefix = if line == 0 { prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix) } else { prefix };
+            let col = String::from_utf8_lossy(prefix).encode_utf16().count();
             let suffix = String::from_utf8_lossy(&text[byte..]);
             let mut width: usize = suffix.chars().take_while(|c| *c == '_' || c.is_alphanumeric()).map(char::len_utf16).sum();
             if width == 0 {
@@ -186,6 +190,7 @@ pub fn run(args: AnalysisArgs) -> anyhow::Result<ExitCode> {
         root: std::env::current_dir()?, options: args.overrides(Vec::new()), threads_started: false, active: None,
     };
     let mut previous = Diagnostics::new();
+    let mut last_status = Incomplete::default();
     let mut initialized = false;
     let mut shutdown = false;
     let mut buf = Vec::new();
@@ -265,23 +270,37 @@ pub fn run(args: AnalysisArgs) -> anyhow::Result<ExitCode> {
                 files.push(saved);
             }
             "workspace/didChangeWatchedFiles" => {
-                if let Some(changes) = params["changes"].as_array() {
-                    files.extend(changes.iter().filter_map(|c| c["uri"].as_str().and_then(path)));
-                }
+                let Some(changes) = params["changes"].as_array() else { continue };
+                files.extend(changes.iter().filter_map(|c| c["uri"].as_str().and_then(path)));
                 if files.is_empty() { continue; }
+                // LSP does not identify deleted directories. A deletion may
+                // remove several sources and project manifests at once.
+                if changes.iter().any(|c| c["type"] == 3) {
+                    files.clear();
+                }
             }
             _ => continue,
         }
-        let current = match workspace.check(&mut files) {
+        let (current, status) = match workspace.check(&mut files) {
             Ok(Some(rows)) => rows,
             Ok(None) => continue,
             Err(e) => {
                 workspace.active = None;
                 send(&mut output, json!({"jsonrpc":"2.0","method":"window/showMessage",
                                          "params":{"type":1,"message":format!("pymapper: {e:#}")}}))?;
-                Diagnostics::new()
+                (Diagnostics::new(), Incomplete::default())
             }
         };
+        if status.any() && status != last_status {
+            let message = if status.empty {
+                "No Python files checked.".to_owned()
+            } else {
+                format!("Partial analysis. Files with syntax or notebook issues: {}. Read errors: {}. Walk errors: {}. Skipped targets: {}.",
+                    status.parse_files, status.read_errors, status.walk_errors, status.skipped_targets)
+            };
+            send(&mut output, json!({"jsonrpc":"2.0","method":"window/showMessage","params":{"type":2,"message":message}}))?;
+        }
+        last_status = status;
         for file in previous.keys().filter(|p| !current.contains_key(*p)) {
             publish(&mut output, file, &[])?;
         }

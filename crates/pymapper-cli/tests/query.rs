@@ -461,7 +461,7 @@ fn notebook_imports_locate_missing_children_and_mark_incomplete_input() {
     let p = Project::new("notebook");
     p.file("pkg/__init__.py", "").file("notes.ipynb", r#"{"cells":[
         {"cell_type":"raw","source":"import pkg.fake"},
-        {"cell_type":"code","source":["x=1\n","import pkg.gone"]}
+        {"cell_type":"code","source":["x=1\r","import pkg.gone"]}
     ]}"#);
     let imports = || p.run(&["imports", "notes.ipynb", "--direction", "out", "--format", "json"]);
     let r = imports();
