@@ -1,5 +1,7 @@
 //! The fact-building visitor.
 
+mod namespace;
+
 use super::*;
 use crate::extract::events::{
     Assign, Base, Block, BlockKind, Call, Decorator, Def, Diagnostic, End, IfCond, Import, LoadSource, Pos, StringRole, Value, Visitor,
@@ -83,6 +85,7 @@ pub(super) struct Scratch {
     lambda_params: Vec<(u32, Token, bool)>,
     /// Loop targets take effect after the iterable, for the body only.
     for_names: Vec<(usize, Scope, u32)>,
+    scans: Vec<namespace::Scan>,
     /// Comprehension start, target hash, visible in filters.
     comprehensions: Vec<(u32, u32, bool)>,
     exports: Vec<Sym>,
@@ -243,6 +246,8 @@ struct Builder<'a, S: StrSink, const FULL: bool> {
     /// Open `getattr` / `hasattr` calls, outermost first (`ga_len` of them).
     ga: [Getattr; GA_NEST],
     ga_len: usize,
+    /// A dictionary key already recorded with its owning namespace.
+    namespace_key: u32,
 }
 
 pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: &mut FactStore, strs: &mut S, extra: V) -> (FileFacts, V) {
@@ -265,6 +270,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     sc.conditional.clear();
     sc.lambda_params.clear();
     sc.for_names.clear();
+    sc.scans.clear();
     sc.comprehensions.clear();
     sc.export_strings.clear();
     sc.exports.clear();
@@ -312,6 +318,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
         loaded: None,
         ga: [Getattr::default(); GA_NEST],
         ga_len: 0,
+        namespace_key: u32::MAX,
     };
     let mut p = Parser::new(src, Tee(b, extra));
     p.parse_file();
@@ -812,6 +819,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             self.getattr_guard = None;
         }
         if kind == BlockKind::For {
+            if FULL {
+                self.finish_scan();
+            }
             while self.sc.for_names.last().is_some_and(|p| p.0 == self.sc.blocks.len()) {
                 self.sc.for_names.pop();
             }
@@ -971,15 +981,20 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             self.last_exception = c.lpar.start;
         }
         self.st.calls.push(scope, chain.c, chain.len, flags, c.pos.line, c.pos.col);
+        if let [base, method] = c.names && scope != 0
+            && matches!((self.text(*base), self.text(*method)), (b"inspect", b"currentframe") | (b"sys", b"_getframe"))
+        {
+            self.caller_lookup(c.lpar);
+        }
+        if !self.sc.scans.is_empty() {
+            self.scan_call(c);
+        }
         if c.receiver == Receiver::None && c.names.len() == 1 {
             let func = match self.text(c.names[0]) {
                 b"getattr" => GA_GETATTR,
                 b"hasattr" => GA_HASATTR,
                 b"globals" | b"locals" | b"vars" => {
-                    let after = &self.src[(c.lpar.start + c.lpar.len) as usize..];
-                    if (scope == 0 || self.text(c.names[0]) == b"globals") && after.trim_ascii_start().starts_with(b")") {
-                        self.file_flags |= file_flags::OPEN_NAMESPACE;
-                    }
+                    self.namespace(c.names[0], c.lpar);
                     0
                 }
                 _ => 0,
@@ -1202,6 +1217,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     #[inline]
     fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
         if !FULL { return; }
+        if tok.len == 8 && self.text(tok) == b"__dict__" && let Some(owner) = base {
+            self.namespace(owner, tok);
+        }
         let h = identifier_hash(self.text(tok));
         self.sc.member_hashes.push(h);
         self.last_read = (tok.start, DECL_ATTRIBUTE);
@@ -1218,7 +1236,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
 
     fn string_in(&mut self, tok: Token, role: StringRole) {
         if !FULL { return; }
-        if role == StringRole::Literal {
+        if role == StringRole::Literal || tok.start == self.namespace_key {
             return;
         }
         let Some((s, l)) = string_content(self.src, tok) else { return };
@@ -1415,7 +1433,11 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         let scope = self.scope();
         let kind = if ga.receiver.is_none() { DECL_LOOKUP_CHAIN } else if ga.called { DECL_LOOKUP_CALL } else { DECL_LOOKUP };
         self.st.decls.push(scope, kind, owner);
-        for (kind, span) in [(DECL_GETATTR_PREFIX, prefix), (DECL_GETATTR_SUFFIX, ga.suffix)] {
+        self.lookup_affixes(scope, prefix, ga.suffix);
+    }
+
+    fn lookup_affixes(&mut self, scope: Scope, prefix: Option<(u32, u32)>, suffix: Option<(u32, u32)>) {
+        for (kind, span) in [(DECL_GETATTR_PREFIX, prefix), (DECL_GETATTR_SUFFIX, suffix)] {
             if let Some((s, l)) = span {
                 let sym = self.strs.sym(self.src, s, l);
                 self.st.decls.push(scope, kind, sym);

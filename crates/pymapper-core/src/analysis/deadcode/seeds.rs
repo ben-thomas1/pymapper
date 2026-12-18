@@ -39,6 +39,8 @@ pub(super) struct FileInfo {
     pub included: Vec<bool>,
     /// The module namespace is inspected dynamically.
     pub dynamic: Vec<bool>,
+    /// Re-exported imports selected through an exact module dictionary key.
+    pub dict_imports: Vec<u32>,
 }
 
 /// Interned names the seed pass compares against.
@@ -97,16 +99,37 @@ struct Lookup<'a> {
 
 /// A computed attribute applies to its receiver and, for methods, its subclasses.
 /// Unknown receivers never turn a name pattern into a project-wide exemption.
-fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[bool]) {
-    use crate::extract::facts::{DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN, DECL_GETATTR_SUFFIX};
+fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut FileInfo) {
+    use crate::extract::facts::{DECL_DICT_KEY, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN, DECL_GETATTR_SUFFIX, DECL_SCAN_BASE};
+    use crate::resolve::Global;
     let mut lookups: FxHashMap<NodeId, Vec<Lookup<'_>>> = FxHashMap::default();
     let d = &ix.facts().decls;
+    let classes = g.resolved.classes();
+    let included = &info.included;
     g.resolved.lookup_targets(ix, imp, |f, row, owner| {
         if !included[f as usize] {
             return;
         }
         let end = ix.file_facts(f).decls.range().end;
         let mut i = row + 1;
+        if i < end && d.kind[i] == DECL_DICT_KEY {
+            if let Some(import) = owner.and_then(|v| ix.file(v)).and_then(|file| imp.global_import(file, d.name[i])) {
+                info.dict_imports.push(import);
+            }
+            return;
+        }
+        if i < end && d.kind[i] == DECL_SCAN_BASE {
+            let Some(module) = owner else { return };
+            let base = imp.global(ix, f, d.name[i]).or_else(|| imp.global(ix, ix.file(module)?, d.name[i]));
+            let Some(Global::Def(v)) = base else { return };
+            let Some(base) = classes.id(ix, v) else { return };
+            for child in ix.children(module) {
+                if let Some(c) = classes.id(ix, child) && classes.inherits(c, base) {
+                    put(&mut g.seed[child as usize], Why::Dynamic);
+                }
+            }
+            return;
+        }
         let mut part = |kind| {
             if i < end && d.kind[i] == kind {
                 i += 1;
@@ -153,7 +176,6 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[
     if lookups.is_empty() {
         return;
     }
-    let classes = g.resolved.classes();
     let mut shared = FxHashSet::default();
     for f in 0..ix.file_count() {
         if !included[f as usize] {
@@ -224,14 +246,14 @@ pub(super) fn fill(
 ) -> FileInfo {
     let names = Names::new(ix, members);
     let files = ix.file_count();
-    let mut info = FileInfo { included: Vec::with_capacity(files as usize), dynamic: Vec::with_capacity(files as usize) };
+    let mut info = FileInfo { included: Vec::with_capacity(files as usize), dynamic: Vec::with_capacity(files as usize), dict_imports: Vec::new() };
     let mut sc = Scratch::default();
     for f in 0..files {
         let inc = include(f);
         info.included.push(inc);
         info.dynamic.push(inc && ix.file_facts(f).has(file_flags::OPEN_NAMESPACE));
     }
-    dynamic_lookups(ix, imp, g, &info.included);
+    dynamic_lookups(ix, imp, g, &mut info);
     for f in 0..files {
         if info.included[f as usize] {
             file_seeds(ix, imp, g, f, modes.library(f), info.dynamic[f as usize], &names, &mut sc);

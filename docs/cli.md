@@ -163,6 +163,22 @@ reference through a callback, reordered notebook cells, plugin or native extensi
   or excluded lines are ignored with a warning. Other entries still apply.
   `--no-coverage` ignores a configured report.
 
+### Dictionary lookups and registration
+
+Literal dictionary keys supply evidence for their own namespace. For
+example, `vars(handlers)["run"]` can keep `handlers.run` live while leaving
+`other.run` eligible for a finding. If the key is stored separately
+(`key = "run"`, then `vars(handlers)[key]`), the assigned string can also
+provide weak evidence for other definitions named `run`. A separate
+`handlers.run()` call can likewise contribute its attribute spelling.
+Use `check --select deadcode --confidence 0` to inspect low scores.
+
+A loop over `vars(module).values()` can provide registration evidence when
+it calls the values or tests for subclasses of a loaded base. For decorators
+that inspect the caller's locals by function name, the imported binding must
+match the decorated name in the same scope. These checks rely on the scanned
+Python sources and do not execute decorators or callbacks.
+
 ### Jupyter notebooks
 
 The first-party walk includes `.ipynb` files. Python code cells share one

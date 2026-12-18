@@ -203,6 +203,114 @@ fn computed_method_reads_follow_simple_constructors_and_self_aliases() {
 }
 
 #[test]
+fn dictionary_keys_protect_only_the_selected_namespace_and_name() {
+    let callbacks = "def callback(): pass\ndef unused(): pass\n";
+    for expr in ["m.__dict__['callback']()", "vars(m)['callback']()", "vars(m).get('callback')()"] {
+        let app = format!("import handlers as m, other\nif __name__ == '__main__': {expr}\n");
+        let f = fx(&[("app.py", &app), ("handlers.py", callbacks), ("other.py", callbacks)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("handlers:callback")), level::LINKED, "{expr}");
+        for name in ["handlers:unused", "other:callback", "other:unused"] {
+            assert_eq!(dc.level(f.node(name)), level::DEAD, "{expr} {name}");
+        }
+        let app = format!("import api as m\ndef old(): m.callback()\nif __name__ == '__main__': {expr}\n");
+        let f = fx(&[("app.py", &app), ("api.py", "from handlers import callback\n"), ("handlers.py", callbacks)]);
+        let (dc, rows) = collect(&f, &app_opts());
+        assert_eq!(dc.level(f.node("handlers:callback")), level::LINKED, "{expr}");
+        assert_eq!(dc.level(f.node("app:old")), level::DEAD, "{expr}");
+        assert!(find(&rows, "api:callback").is_none(), "{rows:?}");
+    }
+    let f = fx(&[("app.py", "def callback(): pass\ndef old(): callback()\ndef stale(): pass\n\
+        def invoke(callback): return globals()['callback']()\nif __name__ == '__main__': invoke(None)\n")]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("app:callback")), level::LINKED);
+    assert_eq!(dc.level(f.node("app:old")), level::DEAD);
+    assert_eq!(dc.level(f.node("app:stale")), level::DEAD);
+    let f = fx(&[
+        ("pkg/__init__.py", ""), ("pkg/names.py", "from .data import Ack, Spare\n"),
+        ("pkg/data.py", "Ack = 1\nSpare = 2\n"),
+        ("app.py", "def use():\n    from pkg import names\n    return names.__dict__['Ack']\nuse()\n"),
+    ]);
+    let (_, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["pkg.names:Spare"]);
+}
+
+#[test]
+fn computed_dictionary_keys_do_not_exempt_the_caller_or_other_modules() {
+    let callbacks = "def load_png(): pass\ndef plain(): pass\n";
+    for (expr, plain) in [
+        ("m.__dict__[name]()", level::DYNAMIC),
+        ("vars(m)[name]()", level::DYNAMIC),
+        ("m.__dict__['load_' + name]()", level::DEAD),
+    ] {
+        let app = format!("import handlers as m, other\ndef invoke(name): return {expr}\ndef stale(): pass\ninvoke(input())\n");
+        let f = fx(&[("app.py", &app), ("handlers.py", callbacks), ("other.py", callbacks)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("handlers:load_png")), level::DYNAMIC, "{expr}");
+        assert_eq!(dc.level(f.node("handlers:plain")), plain, "{expr}");
+        assert_eq!(dc.level(f.node("app:stale")), level::DEAD, "{expr}");
+        assert_eq!(dc.level(f.node("other:load_png")), level::DEAD, "{expr}");
+    }
+}
+
+#[test]
+fn logging_a_namespace_does_not_register_its_siblings() {
+    let f = fx(&[
+        ("app.py", "import target, other\nprint(vars(other).values(), other.__dict__)\nvars(target)['run']()\n"),
+        ("target.py", "def run(): pass\n"),
+        ("other.py", "def run(): pass\ndef spare(): pass\n"),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("target:run")), level::LINKED);
+    assert_eq!(dc.level(f.node("other:run")), level::DEAD);
+    assert_eq!(dc.level(f.node("other:spare")), level::DEAD);
+}
+
+#[test]
+fn scanning_a_module_for_subclasses_protects_only_its_matching_classes() {
+    let f = fx(&[
+        ("commands.py", "class Command: pass\nclass edit(Command): pass\nclass rename(edit): pass\nclass Spare: pass\ndef old(): pass\n"),
+        ("other.py", "from commands import Command\nclass erase(Command): pass\n"),
+        ("app.py", "import commands as cmd, other\nBase = cmd.Command\n\
+            def build():\n    out = {}\n    for v in vars(cmd).values():\n        if isinstance(v, type) and issubclass(v, Base):\n            out[v.__name__] = v\n    return out\n\
+            if __name__ == '__main__': print(build(), vars(other).values())\n"),
+    ]);
+    let (dc, _) = f.app();
+    for name in ["commands:edit", "commands:rename"] {
+        assert!(dc.level(f.node(name)) >= level::DYNAMIC, "{name}");
+    }
+    for name in ["commands:Spare", "commands:old", "other:erase"] {
+        assert_eq!(dc.level(f.node(name)), level::DEAD, "{name}");
+    }
+}
+
+#[test]
+fn a_decorator_can_read_the_previous_binding_by_name_from_the_callers_frame() {
+    let f = fx(&[
+        ("tools.py", "import inspect\ndef dispatch(*types):\n    def install(func):\n        key = func.__name__\n        return inspect.currentframe().f_back.f_locals.get(key)\n    return install\n\
+            def ordinary(func): return func\n"),
+        ("impl.py", "def callback(): pass\ndef stale(): pass\ndef replaced(): pass\n"),
+        ("app.py", "from tools import dispatch as install, ordinary\nfrom impl import callback, stale, replaced\n\
+            @install(int)\ndef callback(self): pass\n@ordinary\ndef replaced(): pass\n"),
+    ]);
+    let (_, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:stale", "app:replaced"]);
+    // Reading the decorator's own locals or a fixed key does not consume
+    // the import that its caller rebinds.
+    for access in ["inspect.currentframe().f_locals.get(func.__name__)", "inspect.currentframe().f_back.f_locals.get('other')"] {
+        let tools = format!("import inspect\ndef install(func): return {access}\n");
+        let f = fx(&[
+            ("tools.py", &tools), ("impl.py", "def callback(): pass\n"),
+            ("app.py", "from tools import install\nfrom impl import callback\n@install\ndef callback(): pass\n"),
+        ]);
+        let (_, rows) = collect(&f, &app_opts());
+        assert!(rows.iter().any(|r| r.rule == "PM405" && r.qid == "app:callback"), "{access} {rows:?}");
+    }
+}
+
+#[test]
 fn unrelated_reflection_does_not_protect_unreachable_functions() {
     for expr in ["obj.__dict__", "getattr(obj, key)", "obj.__getattr__(key)", "vars(obj)", "locals()", "vars()"] {
         let f = fx(&[("app.py", &format!("def unused(): pass\ndef show(obj, key): print({expr})\nshow(None, '')\n"))]);

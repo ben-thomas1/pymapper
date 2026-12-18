@@ -489,8 +489,20 @@ pub const DECL_GETATTR_SUFFIX: u8 = 9;
 pub const DECL_LOOKUP_CHAIN: u8 = 10;
 /// A simple name returned by a module's PEP 562 `__getattr__`.
 pub const DECL_LAZY_RETURN: u8 = 11;
+/// Known name selected explicitly from the module globals.
+pub const DECL_GLOBAL_READ: u8 = 12;
+/// Computed key in a module dictionary, optionally followed by its affixes.
+pub const DECL_DICTIONARY: u8 = 13;
+/// A dictionary scan narrowed by an `issubclass` test against this base.
+pub const DECL_SCAN_BASE: u8 = 14;
+/// Computed key in globals(), followed by its known affixes.
+pub const DECL_GLOBAL_LOOKUP: u8 = 15;
+/// A literal item name in the preceding module dictionary.
+pub const DECL_DICT_KEY: u8 = 16;
+/// The enclosing decorator consults its caller's locals by function name.
+pub const DECL_FRAME_NAME: u8 = 17;
 /// Requested attribute tested by a guard on the following getter return.
-pub const DECL_LAZY_GUARD: u8 = 20;
+pub const DECL_LAZY_GUARD: u8 = 18;
 
 // ---------------------------------------------------------------------------------------------
 // Tables

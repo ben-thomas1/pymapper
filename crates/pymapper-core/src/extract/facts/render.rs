@@ -201,6 +201,12 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_LOOKUP_CHAIN => "lookup_chain",
             _ if d.kind[i] == super::DECL_LAZY_RETURN => "lazy_return",
             _ if d.kind[i] == super::DECL_LAZY_GUARD => "lazy_guard",
+            _ if d.kind[i] == super::DECL_GLOBAL_READ => "global_read",
+            _ if d.kind[i] == super::DECL_DICTIONARY => "dictionary",
+            _ if d.kind[i] == super::DECL_SCAN_BASE => "scan_base",
+            _ if d.kind[i] == super::DECL_GLOBAL_LOOKUP => "global_lookup",
+            _ if d.kind[i] == super::DECL_DICT_KEY => "dict_key",
+            _ if d.kind[i] == super::DECL_FRAME_NAME => "caller_name",
             DeclKind::Global => "global",
             DeclKind::Nonlocal => "nonlocal",
         };
