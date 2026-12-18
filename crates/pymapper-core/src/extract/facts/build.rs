@@ -1132,7 +1132,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         // Respect assignments in source order, including rebinding in a method.
         let recv = if matches!(recv, Receiver::SelfAttr | Receiver::ClsAttr)
             && let Some(&head) = names.first()
-            && !matches!(self.binding(identifier_hash(self.text(head))), Binding::Receiver(0) | Binding::Visible)
+            && self.binding(identifier_hash(self.text(head))) != Binding::Receiver(0)
         {
             Receiver::Dotted
         } else {

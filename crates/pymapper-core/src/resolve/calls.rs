@@ -881,6 +881,8 @@ fn resolve_site(
         Receiver::None | Receiver::Dotted => {
             let r = cx.chain(loc, s.f, s.scope, chain, 0);
             match chain {
+                [head, _, ..] if r.val == Val::Unknown(Reason::NotFound)
+                    && matches!(cx.ix.str(*head), b"self" | b"cls") => R::unknown(Reason::NoClass),
                 // `cls(...)` in a classmethod: an instantiation of the class, or of a subclass
                 // at run time.
                 [name] if r.val == Val::Unknown(Reason::Parameter) => match cx.cls_param(loc, s.f, s.scope, *name) {

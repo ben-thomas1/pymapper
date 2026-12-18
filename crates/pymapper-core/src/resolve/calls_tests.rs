@@ -142,6 +142,13 @@ def free():
     self().read()
     cls = A()
     cls.read()
+
+def either(flag):
+    if flag:
+        cls = A()
+    else:
+        cls = B()
+    cls.read()
 "#)]);
     let reads = |name: &str| fx.out(name).into_iter()
         .filter(|s| s.contains(".read ")).map(|s| s.split_once(' ').unwrap().0.to_owned()).collect::<Vec<_>>();
@@ -149,6 +156,7 @@ def free():
     assert_eq!(reads("app:A.change"), ["app:A.read", "app:B.read"]);
     assert_eq!(reads("app:B.choose"), ["app:A.read"]);
     assert_eq!(reads("app:free"), ["app:B.read", "app:A.read"]);
+    assert_eq!(reads("app:either"), ["app:A.read", "app:B.read"]);
 }
 
 #[test]
