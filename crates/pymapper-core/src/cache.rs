@@ -263,9 +263,10 @@ impl Plan {
 /// distribution, another build of the same interpreter install), which a write replaces;
 /// `None` for segments without versions.
 fn family(file: &str) -> Option<&str> {
-    let cut = if file.starts_with("dist-") {
+    let name = file.strip_prefix("imports-").unwrap_or(file);
+    let cut = if name.starts_with("dist-") {
         file.find('@')
-    } else if file.starts_with("stdlib-") {
+    } else if name.starts_with("stdlib-") {
         file.rfind('-')
     } else {
         None
@@ -573,7 +574,14 @@ pub fn load_with(
         return (index, stats, fps);
     }
     let schema = schema();
-    let plans: Vec<Plan> = inputs.groups().iter().map(|g| Plan::for_group(g, roots)).collect();
+    let mut plans: Vec<Plan> = inputs.groups().iter().map(|g| Plan::for_group(g, roots)).collect();
+    if opts.imports_only {
+        // Alternating checks and queries should not evict one another or share incomplete facts.
+        for p in &mut plans {
+            p.key = key_of(&[b"imports", &p.key.to_le_bytes()]);
+            p.file.insert_str(0, "imports-");
+        }
+    }
     let mut group_files = vec![0u32; plans.len()];
     for f in 0..inputs.len() as FileId {
         group_files[inputs.group(f) as usize] += 1;

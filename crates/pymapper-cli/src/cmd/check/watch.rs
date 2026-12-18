@@ -159,7 +159,7 @@ struct Meta {
 
 impl Session {
     fn load(setup: &Setup, report: Option<&Path>) -> Session {
-        let mut u = pipeline::load_unresolved(&setup.loaded, None);
+        let mut u = pipeline::load_unresolved(&setup.loaded, Default::default());
         if let Some(path) = report && let Ok(path) = path.canonicalize() {
             let n = u.configs.len();
             u.configs.exclude_file(&path);

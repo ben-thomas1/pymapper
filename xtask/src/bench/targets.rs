@@ -631,7 +631,7 @@ fn dupes_target(root: &Path, cold: Option<bool>) -> anyhow::Result<(ReadStats, C
     let inputs = Inputs::from_root_dir(root, &files, Origin::FirstParty, b"corpus");
     drop(files);
     let params = DupesParams::default();
-    let opts = LoadOptions { dupes: Some(params) };
+    let opts = LoadOptions { dupes: Some(params), imports_only: false };
     let mut cache_counters = Vec::new();
     let (ix, fps) = match cold {
         None => load_with(inputs, &opts),

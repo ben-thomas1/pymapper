@@ -171,7 +171,7 @@ impl Session {
         let row_limit = if rows == 0 { usize::MAX } else { rows };
         loaded.config.analysis.config_evidence = false;
         pipeline::configure_threads(loaded.config.threads)?;
-        let project = pipeline::load(&loaded, None);
+        let project = pipeline::load(&loaded, Default::default());
         let config = loaded.config;
         let root = loaded.project.root;
         let mut scope = loaded.scope;

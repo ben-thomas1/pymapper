@@ -174,7 +174,7 @@ const GA_HASATTR: u8 = 2;
 /// one conservatively).
 const GA_NEST: usize = 4;
 
-struct Builder<'a, S: StrSink> {
+struct Builder<'a, S: StrSink, const FULL: bool> {
     src: &'a [u8],
     st: &'a mut FactStore,
     strs: &'a mut S,
@@ -208,7 +208,7 @@ struct Builder<'a, S: StrSink> {
     ga_len: usize,
 }
 
-pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, strs: &mut S, extra: V) -> (FileFacts, V) {
+pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: &mut FactStore, strs: &mut S, extra: V) -> (FileFacts, V) {
     let truncated = src.len() > MAX_SOURCE_LEN;
     let src = if truncated { &src[..MAX_SOURCE_LEN] } else { src };
     strs.begin_file(src);
@@ -249,7 +249,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         0,
     );
     sc.scopes.push(ScopeFrame { def: module - base.defs, blocks: 0, typed: 0, base: 0, outer: 0, bound: 0 });
-    let b = Builder {
+    let b = Builder::<S, FULL> {
         src,
         st,
         strs,
@@ -288,7 +288,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
     (ff, extra)
 }
 
-impl<S: StrSink> Builder<'_, S> {
+impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     #[inline]
     fn sym(&mut self, t: Token) -> Sym {
         self.strs.ident(self.src, t.start, t.len)
@@ -403,41 +403,8 @@ impl<S: StrSink> Builder<'_, S> {
         }
     }
 
-    /// Finalises the file: suppressions, line count, `__all__`, evidence, header.
-    /// `sup_lines[i]` is the line of `sups[i]`.
-    fn finish(&mut self, sups: &[Suppression], sup_lines: &[u32], lines: u32) -> FileFacts {
-        // Decorators / bases never followed by their def (malformed input) are dropped.
-        self.claim_header_rows(0, 0);
+    fn finish_evidence(&mut self) {
         let src = self.src;
-        for (s, &line) in sups.iter().zip(sup_lines) {
-            if s.noqa {
-                self.noqa(src, s, line);
-                continue;
-            }
-            let start = len32(self.st.names.len()) - self.base.names;
-            for code in s.codes(src) {
-                // `code` is a subslice of `src`: recover its offset.
-                let off = code.as_ptr() as usize - src.as_ptr() as usize;
-                let sym = self.strs.sym(src, off as u32, code.len() as u32);
-                self.st.names.push(sym);
-            }
-            let len = len32(self.st.names.len()) - self.base.names - start;
-            let kind = if s.all { sup_kind::ALL } else { sup_kind::CODES };
-            self.st.suppressions.push(line, Run { start, len }, kind);
-        }
-        let m = self.base.defs as usize;
-        self.st.defs.end_line[m] = lines.max(1);
-        // Diagnostics at end of input sit on the final (zero-width) NEWLINE, which is on the
-        // line after the last one when the source ends with a line end: move them to the end
-        // of the last line so every fact points into the file.
-        let last = lines.max(1);
-        for i in self.base.diags as usize..self.st.diags.len() as usize {
-            if self.st.diags.line[i] > last {
-                self.st.diags.line[i] = last;
-                self.st.diags.col[i] = last_line_len(src);
-            }
-        }
-        self.st.exports.extend_from_slice(&self.sc.exports);
         // A call can use a qualified name while a read uses an import alias,
         // or vice versa. Expand called spellings before checking the reads.
         for &[(h, n), (a, _)] in self.sc.aliases.iter().rev() {
@@ -489,6 +456,46 @@ impl<S: StrSink> Builder<'_, S> {
             }
         }
         sort_dedup_tail(&mut self.st.evidence, start);
+    }
+
+    /// Finalises the file: suppressions, line count, `__all__`, evidence, header.
+    /// `sup_lines[i]` is the line of `sups[i]`.
+    fn finish(&mut self, sups: &[Suppression], sup_lines: &[u32], lines: u32) -> FileFacts {
+        // Decorators / bases never followed by their def (malformed input) are dropped.
+        self.claim_header_rows(0, 0);
+        let src = self.src;
+        for (s, &line) in sups.iter().zip(sup_lines) {
+            if s.noqa {
+                self.noqa(src, s, line);
+                continue;
+            }
+            let start = len32(self.st.names.len()) - self.base.names;
+            for code in s.codes(src) {
+                // `code` is a subslice of `src`: recover its offset.
+                let off = code.as_ptr() as usize - src.as_ptr() as usize;
+                let sym = self.strs.sym(src, off as u32, code.len() as u32);
+                self.st.names.push(sym);
+            }
+            let len = len32(self.st.names.len()) - self.base.names - start;
+            let kind = if s.all { sup_kind::ALL } else { sup_kind::CODES };
+            self.st.suppressions.push(line, Run { start, len }, kind);
+        }
+        let m = self.base.defs as usize;
+        self.st.defs.end_line[m] = lines.max(1);
+        // Diagnostics at end of input sit on the final (zero-width) NEWLINE, which is on the
+        // line after the last one when the source ends with a line end: move them to the end
+        // of the last line so every fact points into the file.
+        let last = lines.max(1);
+        for i in self.base.diags as usize..self.st.diags.len() as usize {
+            if self.st.diags.line[i] > last {
+                self.st.diags.line[i] = last;
+                self.st.diags.col[i] = last_line_len(src);
+            }
+        }
+        self.st.exports.extend_from_slice(&self.sc.exports);
+        if FULL {
+            self.finish_evidence();
+        }
         let now = self.st.bases();
         let b = self.base;
         let run = |a: u32, z: u32| Run { start: a, len: z - a };
@@ -516,7 +523,7 @@ impl<S: StrSink> Builder<'_, S> {
     }
 }
 
-impl<S: StrSink> Visitor for Builder<'_, S> {
+impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     fn decorator(&mut self, dec: &Decorator<'_>) {
         let chain = self.chain(dec.names);
         let mut flags = if dec.called { dec_flags::CALLED } else { 0 };
@@ -545,7 +552,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     fn def_enter(&mut self, def: &Def<'_>) {
         use def_flags::*;
-        self.bind(identifier_hash(def.name.text(self.src)), false);
+        if FULL || self.scope() == 0 {
+            self.bind(identifier_hash(def.name.text(self.src)), false);
+        }
         self.branch_pair = None;
         let parent = self.scope();
         let mut flags = 0;
@@ -586,9 +595,11 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let mut bound = 0;
         let typed = self.sc.typed.len();
         for p in def.params {
-            let h = identifier_hash(p.name.text(self.src));
-            bound |= 1u64 << (h & 63);
-            self.sc.bound.insert((scope, h), true);
+            if FULL {
+                let h = identifier_hash(p.name.text(self.src));
+                bound |= 1u64 << (h & 63);
+                self.sc.bound.insert((scope, h), true);
+            }
             let s = self.sym(p.name);
             let mut f = param_kind_u8(p.kind);
             if p.has_default {
@@ -596,7 +607,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             }
             if p.annotated {
                 f |= param_flags::ANNOTATED;
-                if let Some(mut t) = p.annotation && t.len <= 256 && self.sc.typed.len() - typed < 32 {
+                if FULL && let Some(mut t) = p.annotation && t.len <= 256 && self.sc.typed.len() - typed < 32 {
                     if t.kind == crate::lex::TokenKind::String {
                         (t.start, t.len) = string_content(self.src, t).unwrap_or((0, 0));
                     }
@@ -647,6 +658,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let mut flags = self.cur;
         let mut imp_start = 0;
         self.branch_pair = match b.kind {
+            _ if !FULL => None,
             BlockKind::If if flags & B_COND == 0 && b.cond == IfCond::Other => Some((self.st.bindings.len(), 0)),
             BlockKind::IfElse if flags & B_COND == 0 => self.branch_pair
                 .filter(|&(first, _)| self.st.bindings.len() == first + 1)
@@ -729,14 +741,17 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn lambda_enter(&mut self, _tok: Token) {
+        if !FULL { return; }
         self.lambdas += 1;
     }
 
     fn lambda_param(&mut self, tok: Token) {
+        if !FULL { return; }
         self.sc.lambda_params.push((self.lambdas, tok, false));
     }
 
     fn lambda_body(&mut self) {
+        if !FULL { return; }
         for (depth, _, active) in self.sc.lambda_params.iter_mut().rev() {
             if *depth != self.lambdas {
                 break;
@@ -746,6 +761,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn lambda_exit(&mut self, _end: u32) {
+        if !FULL { return; }
         while self.sc.lambda_params.last().is_some_and(|p| p.0 == self.lambdas) {
             self.sc.lambda_params.pop();
         }
@@ -753,6 +769,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn comp_target(&mut self, name: Token, start: u32) {
+        if !FULL { return; }
         // Later clauses must not retroactively mask reads in earlier iterables.
         if let Some((head, _, active)) = self.sc.comprehensions.last_mut() && *head == start {
             *active = true;
@@ -772,18 +789,24 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn branch(&mut self, kind: crate::extract::events::BranchKind, _: Token) {
+        if !FULL { return; }
         if kind == crate::extract::events::BranchKind::CompIf && let Some(last) = self.sc.comprehensions.last_mut() {
             last.2 = true;
         }
     }
 
     fn comp_end(&mut self, start: u32) {
+        if !FULL { return; }
         while self.sc.comprehensions.last().is_some_and(|p| p.0 == start) {
             self.sc.comprehensions.pop();
         }
     }
 
     fn call(&mut self, c: &Call<'_>) {
+        if self.scope() == 0 && c.names.len() == 2 && self.text(c.names[0]) == b"__all__" {
+            self.file_flags |= file_flags::ALL_DYNAMIC;
+        }
+        if !FULL { return; }
         // An over-long chain keeps its last names (the callee), with an unknown receiver.
         let (names, recv) = match c.names.len() > MAX_CHAIN {
             true => (&c.names[c.names.len() - MAX_CHAIN..], Receiver::Unknown),
@@ -841,9 +864,6 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
                 flags |= call_flags::LAMBDA_PARAMETER;
             }
         }
-        if scope == 0 && c.names.len() == 2 && self.text(c.names[0]) == b"__all__" {
-            self.file_flags |= file_flags::ALL_DYNAMIC;
-        }
         self.st.calls.push(scope, chain.c, chain.len, flags, c.pos.line, c.pos.col);
         if c.receiver == Receiver::None && c.names.len() == 1 {
             let func = match self.text(c.names[0]) {
@@ -865,7 +885,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn import(&mut self, i: &Import<'_>) {
-        if !i.star && let Some(t) = i.alias.or(i.name).or_else(|| i.module.first().copied()) {
+        if (FULL || self.scope() == 0) && !i.star && let Some(t) = i.alias.or(i.name).or_else(|| i.module.first().copied()) {
             let h = identifier_hash(t.text(self.src));
             self.bind(h, false);
             self.sc.import_names.push((self.st.imports.len() as usize, h, t));
@@ -873,7 +893,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let module = self.chain(i.module);
         let name = i.name.map(|t| self.sym(t));
         let alias = i.alias.map(|t| self.sym(t));
-        if let (Some(n), Some(a), Some(nt), Some(at)) = (name, alias, i.name, i.alias) {
+        if FULL && let (Some(n), Some(a), Some(nt), Some(at)) = (name, alias, i.name, i.alias) {
             self.sc.aliases.push([(identifier_hash(nt.text(self.src)), n), (identifier_hash(at.text(self.src)), a)]);
         }
         let mut flags = 0;
@@ -909,6 +929,8 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn assign(&mut self, a: &Assign<'_>) {
+        // Import resolution consults module bindings, including re-exports.
+        if !FULL && self.scope() != 0 { return; }
         // Value first: it usually repeats the chain of the call event just seen.
         // An unpacked target gets one element of the value: its shape is unknown.
         let (value, value_chain) = match a.value {
@@ -950,7 +972,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         {
             let h = identifier_hash(name.text(self.src));
             self.bind(h, true);
-            if let Value::Name([v]) = a.value {
+            if FULL && let Value::Name([v]) = a.value {
                 self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
             }
         }
@@ -969,6 +991,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn decl(&mut self, kind: crate::extract::events::DeclKind, names: &[Token]) {
+        if !FULL { return; }
         let scope = self.scope();
         for &t in names {
             if kind == crate::extract::events::DeclKind::Global {
@@ -981,6 +1004,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline]
     fn name(&mut self, tok: Token) {
+        if !FULL { return; }
         let h = identifier_hash(self.text(tok));
         if self.shadowed(h) || self.lambda_local(tok) {
             return;
@@ -993,6 +1017,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline]
     fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
+        if !FULL { return; }
         let h = identifier_hash(self.text(tok));
         self.sc.member_hashes.push(h);
         self.last_read = (tok.start, DECL_ATTRIBUTE);
@@ -1001,12 +1026,14 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline]
     fn result_attribute(&mut self, tok: Token, callee: Token) {
+        if !FULL { return; }
         self.attribute_of(tok, Some(callee));
         self.sc.attributes.last_mut().expect("attribute").3 = DECL_RESULT_RECEIVER;
         self.result = Some((tok.start, callee));
     }
 
     fn string_in(&mut self, tok: Token, role: StringRole) {
+        if !FULL { return; }
         if role == StringRole::Literal {
             return;
         }
@@ -1061,6 +1088,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline(always)]
     fn token(&mut self, tok: Token) {
+        if !FULL { return; }
         if self.ga_len > 0 {
             self.getattr_token(tok);
         }
@@ -1071,7 +1099,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 }
 
-impl<S: StrSink> Builder<'_, S> {
+impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     /// Feeds a token to the open `getattr` / `hasattr` calls (see [`NameShape`]), innermost
     /// first, and ends those it closes.
     fn getattr_token(&mut self, t: Token) {

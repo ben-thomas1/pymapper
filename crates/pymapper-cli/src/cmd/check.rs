@@ -149,7 +149,9 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     let saving = args.update_baseline || args.save_baseline.is_some();
     let setup = Setup::new(loaded, &cwd, explicit, args.baseline.as_deref(), saving)?;
     pipeline::configure_threads(setup.config().threads)?;
-    let mut project = pipeline::load(&setup.loaded, DupesParams::from_engine(&setup.engine));
+    let dupes = DupesParams::from_engine(&setup.engine);
+    let opts = pymapper_core::index::LoadOptions { dupes, imports_only: dupes.is_none() && !setup.needs_calls() };
+    let mut project = pipeline::load(&setup.loaded, opts);
     // Matching consumes the fingerprints.
     let fps = project.fingerprints.take();
     let input = Input {

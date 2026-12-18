@@ -670,7 +670,7 @@ fn loader_fingerprints_first_party_files_only_when_enabled() {
     assert!(fps.is_none());
 
     let (dir2, inputs) = temp_inputs("on", &files);
-    let (ix, fps) = load_with(inputs, &LoadOptions { dupes: Some(params) });
+    let (ix, fps) = load_with(inputs, &LoadOptions { dupes: Some(params), imports_only: false });
     let fps = fps.expect("fingerprints");
     // The index is the same with or without fingerprinting.
     assert_eq!(ix.file_count(), ix_off.file_count());
@@ -859,7 +859,7 @@ fn stubs_tests_and_overloads_are_skipped_by_analyse() {
     ];
     let params = DupesParams::new(30, 4);
     let (dir, inputs) = temp_inputs("skip", &files);
-    let (ix, fps) = load_with(inputs, &LoadOptions { dupes: Some(params) });
+    let (ix, fps) = load_with(inputs, &LoadOptions { dupes: Some(params), imports_only: false });
     let fps = fps.expect("fingerprints");
     let mut out = Findings::new();
     let report = analyse(&ix, fps.clone(), &params, &mut out);

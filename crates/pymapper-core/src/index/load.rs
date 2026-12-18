@@ -48,6 +48,9 @@ pub struct LoadOptions {
     /// Take duplication fingerprints of first-party files (`analysis.dupes`, see
     /// [`crate::analysis::dupes`]). `None` costs nothing.
     pub dupes: Option<DupesParams>,
+    /// Only import resolution and metrics are needed. Omit calls and reference evidence.
+    /// The resulting index must not be used for calls, dead code or incremental updates.
+    pub imports_only: bool,
 }
 
 /// Per-thread state: a reused read buffer, the fact store (rows are moved out per chunk, the
@@ -262,13 +265,18 @@ impl Worker {
                 }
             }
             let m = MetricsVisitor::new(src, &mut self.scratch, &mut self.metrics);
-            // Two monomorphised loops: no per-token cost when duplication is off.
+            // Specialise once per file. The lightweight visitor skips calls and name evidence.
             match opts.dupes {
                 Some(p) if inputs.groups[g as usize].origin == Origin::FirstParty => {
                     let fv = FingerprintVisitor::new(src, &mut self.fp_scratch);
                     let (mut ff, Tee(mut m, fv)) = extract_with(src, &mut self.store, &mut self.interner, Tee(m, fv));
                     ff.doc_lines = m.file_doc_lines();
                     fv.finish(f as FileId, &p, &mut self.fps);
+                    files.push(ff);
+                }
+                _ if opts.imports_only => {
+                    let (mut ff, mut m) = crate::extract::facts::extract_imports(src, &mut self.store, &mut self.interner, m);
+                    ff.doc_lines = m.file_doc_lines();
                     files.push(ff);
                 }
                 _ => {

@@ -91,7 +91,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     let scope: &[PathBuf] = if scope.iter().any(|s| root.starts_with(s)) { &[] } else { scope };
     pipeline::configure_threads(config.threads)?;
 
-    let project = pipeline::load(&loaded, None);
+    let project = pipeline::load(&loaded, Default::default());
     let (ix, imp) = (&project.index, &project.imports);
     let third_party = ix.groups().iter().filter(|g| g.origin == Origin::ThirdParty).count();
     // Without a virtualenv the import roots already warned.

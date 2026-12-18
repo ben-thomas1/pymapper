@@ -16,7 +16,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use pymapper_core::analysis::dupes::{DupesParams, Fingerprints};
+use pymapper_core::analysis::dupes::Fingerprints;
 use pymapper_core::cache::{self, Cache, CacheStats};
 use pymapper_core::config::{Config, Loaded};
 use pymapper_core::extract::config::ConfigEvidence;
@@ -106,11 +106,8 @@ pub struct Unresolved {
 }
 
 /// Load the full project, including explicitly requested paths ignored by Git.
-///
-/// `dupes`: take duplication fingerprints during extraction (see
-/// [`DupesParams::from_engine`]).
-pub fn load(loaded: &Loaded, dupes: Option<DupesParams>) -> Project {
-    let u = load_unresolved(loaded, dupes);
+pub fn load(loaded: &Loaded, opts: LoadOptions) -> Project {
+    let u = load_unresolved(loaded, opts);
     let imports = resolve_imports(&u.index, &Attribution::from_roots(&u.roots));
     let Unresolved { units, index, fingerprints, cache, walk_errors, config_evidence, roots, configs } = u;
     Project { units, index, imports, fingerprints, cache, walk_errors, config_evidence, roots, configs }
@@ -126,7 +123,7 @@ pub fn discover(config: &Config, project_root: &Path) -> Roots {
 }
 
 /// [`load`] without the import resolution.
-pub fn load_unresolved(loaded: &Loaded, dupes: Option<DupesParams>) -> Unresolved {
+pub fn load_unresolved(loaded: &Loaded, opts: LoadOptions) -> Unresolved {
     let config = &loaded.config;
     let mut roots = discover(config, &loaded.project.root);
     let (files, pyprojects, mut configs, walk_errors) = timing::time("walk", || collect_files(&roots, loaded));
@@ -142,7 +139,6 @@ pub fn load_unresolved(loaded: &Loaded, dupes: Option<DupesParams>) -> Unresolve
     roots.add_unit_roots(&units);
     let inputs = Inputs::from_roots(&roots, &files);
     drop(files);
-    let opts = LoadOptions { dupes };
     let (index, cache, fingerprints) = match Cache::from_config(config) {
         Some(c) => {
             let (ix, cs, fps) = cache::load_with(inputs, Some(&roots), &c, &opts);

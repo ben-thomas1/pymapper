@@ -1309,7 +1309,7 @@ pub fn evidence_hash(name: &[u8]) -> u32 {
 /// Never fails: malformed input yields diagnostics rows. Inputs longer than
 /// [`crate::lex::MAX_SOURCE_LEN`] are truncated (flag [`file_flags::TRUNCATED`]).
 pub fn extract<S: StrSink>(src: &[u8], store: &mut FactStore, strs: &mut S) -> FileFacts {
-    build::extract(src, store, strs, super::NoopVisitor).0
+    build::extract::<_, _, true>(src, store, strs, super::NoopVisitor).0
 }
 
 /// [`extract`] with a second visitor driven by the same parse (e.g. a
@@ -1321,5 +1321,15 @@ pub fn extract_with<S: StrSink, V: super::Visitor>(
     strs: &mut S,
     extra: V,
 ) -> (FileFacts, V) {
-    build::extract(src, store, strs, extra)
+    build::extract::<_, _, true>(src, store, strs, extra)
+}
+
+/// Same parser and metrics, without the call and liveness data unused by stable checks.
+pub(crate) fn extract_imports<S: StrSink, V: super::Visitor>(
+    src: &[u8],
+    store: &mut FactStore,
+    strs: &mut S,
+    extra: V,
+) -> (FileFacts, V) {
+    build::extract::<_, _, false>(src, store, strs, extra)
 }

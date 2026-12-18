@@ -578,6 +578,29 @@ fn changed_files_are_detected() {
 }
 
 #[test]
+fn checks_and_queries_cache_their_own_facts() {
+    let t = sample_project("plans");
+    let cache = Cache::new(t.path().join("c"));
+    let full = plain_load(inputs(t.path()));
+    let opts = LoadOptions { imports_only: true, ..LoadOptions::default() };
+    for expected in [(0, 7), (7, 0)] {
+        let (slim, s, _) = cached_with(t.path(), &cache, &opts);
+        assert_eq!((s.hits, s.misses), expected);
+        assert_eq!(slim.node_count(), full.node_count());
+        assert_eq!(slim.metrics(), full.metrics());
+        for f in 0..full.file_count() {
+            let ff = slim.file_facts(f);
+            assert_eq!(ff.calls.len, 0);
+            assert_eq!(ff.evidence.len, 0);
+            assert_eq!(ff.imports.len, full.file_facts(f).imports.len);
+        }
+        let (ix, s) = cached(t.path(), &cache);
+        assert_eq!((s.hits, s.misses), expected);
+        assert_eq!(dump(&ix), dump(&full));
+    }
+}
+
+#[test]
 fn racy_mtimes_are_verified_by_content() {
     let t = sample_project("racy");
     // Written just now: within RACY_NS of the cache write.
@@ -609,7 +632,7 @@ fn fingerprints_are_cached_with_the_facts() {
     set_old_mtime(&t.path().join("pkg/copy.py"), 3600);
     let cache = Cache::new(t.path().join("c"));
     let n = 8;
-    let opts = LoadOptions { dupes: Some(DupesParams::new(10, 2)) };
+    let opts = LoadOptions { dupes: Some(DupesParams::new(10, 2)), imports_only: false };
     let reference = fresh_fps(t.path(), &opts);
     assert!(reference.len() > 10, "{} fingerprints", reference.len());
 
@@ -641,7 +664,7 @@ fn fingerprints_are_cached_with_the_facts() {
     assert_eq!((s.hits, s.misses), (n, 0));
 
     // Other thresholds (other k / w): stored rows do not fit, everything is extracted once.
-    let other = LoadOptions { dupes: Some(DupesParams::new(16, 2)) };
+    let other = LoadOptions { dupes: Some(DupesParams::new(16, 2)), imports_only: false };
     let reference16 = fresh_fps(t.path(), &other);
     assert_ne!(reference16, reference);
     let (_, s, fps) = cached_with(t.path(), &cache, &other);
@@ -673,7 +696,7 @@ fn third_party_groups_store_no_fingerprints() {
     let cache = Cache::new(t.path().join("c"));
     let w = walk(&[t.path()], &WalkOptions::everything());
     let inp = || Inputs::from_root_dir(t.path(), &w.files, Origin::ThirdParty, b"lib");
-    let opts = LoadOptions { dupes: Some(DupesParams::new(10, 2)) };
+    let opts = LoadOptions { dupes: Some(DupesParams::new(10, 2)), imports_only: false };
     let (_, s, fps) = load_with(inp(), None, &cache, &opts);
     assert_eq!((s.misses, s.written), (7, 1));
     assert!(fps.expect("requested").is_empty());
