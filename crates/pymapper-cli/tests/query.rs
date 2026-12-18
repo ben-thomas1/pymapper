@@ -38,7 +38,7 @@ impl Project {
     /// Runs `pymapper <args> --no-cache` in the directory `rel` of the project.
     fn run_in(&self, rel: &str, args: &[&str]) -> Run {
         let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-            .args(args)
+            .arg("analyze").args(args)
             .arg("--no-cache")
             .current_dir(self.dir.join(rel))
             .env_remove("VIRTUAL_ENV")
@@ -336,14 +336,14 @@ fn path_finds_a_shortest_chain_or_exits_1() {
     assert!(r.stdout.contains("\"graph\":\"imports\""), "{}", r.stdout);
     assert!(r.stdout.contains("\"found\":true"), "{}", r.stdout);
     assert!(r.stdout.contains("\"summary\":{\"length\":3,\"worst\":null}"), "{}", r.stdout);
-    // --root points discovery at a project outside the working directory.
+    // -C points discovery at a project outside the working directory.
     let q = Project::new("path-root");
     q.file("proj/pyproject.toml", "[project]\nname = \"m\"\n")
         .file("proj/m.py", "def g():\n    return 1\n\n\ndef f():\n    return g()\n")
         .file("other/notes.txt", "");
-    let r = q.run_in("other", &["path", "m:f", "m:g", "--root", "../proj"]);
+    let r = q.run_in("other", &["path", "m:f", "m:g", "-C", "../proj"]);
     // Paths are relative to the working directory (ISSUES O6).
-    assert_eq!(r.expect_code(0).rows(), ["../proj/m.py:6:12: m:f -> m:g [certain]"]);
+    assert_eq!(r.expect_code(0).rows(), ["m.py:6:12: m:f -> m:g [certain]"]);
     q.run_in("other", &["path", "m:f", "m:g"]).expect_code(2);
 }
 
@@ -472,13 +472,13 @@ fn config_flags_limit_stats_and_closed_stdout() {
     let p = sample("flags");
     // Shared configuration flags change what is loaded.
     p.run(&["callers", "app.main:run", "--exclude", "app/cli.py"]).expect_code(0).lacks("app.cli");
-    let r = p.run(&["callers", "app.util:helper", "--set", "extend-exclude = [\"tests\"]"]);
+    let r = p.run(&["callers", "app.util:helper", "--config", "extend-exclude = [\"tests\"]"]);
     assert_eq!(r.expect_code(0).rows().len(), 2, "{}", r.stdout);
     p.file("alt.toml", "output-format = \"json\"\n");
     let r = p.run(&["callers", "app.util:helper", "--config", "alt.toml"]);
     assert!(r.expect_code(0).stdout.starts_with("{\"version\":2,"), "{}", r.stdout);
     p.run(&["callers", "app.util:helper", "--isolated", "-j", "1"]).expect_code(0);
-    let r = p.run(&["callers", "app.util:helper", "--set", "nonsense = 1"]);
+    let r = p.run(&["callers", "app.util:helper", "--config", "nonsense = 1"]);
     r.expect_code(2);
     // --limit caps the rows, closest first.
     let r = p.run(&["callers", "app.util:helper", "--transitive", "--limit", "2"]);
@@ -495,7 +495,7 @@ fn config_flags_limit_stats_and_closed_stdout() {
     let many: String = (0..3000).map(|i| format!("def caller_{i}():\n    return helper()\n\n\n")).collect();
     p.file("app/many.py", &format!("from app.util import helper\n\n\n{many}"));
     let mut child = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-        .args(["callers", "app.util:helper", "--limit", "0", "--no-cache"])
+        .args(["analyze", "callers", "app.util:helper", "--limit", "0", "--no-cache"])
         .current_dir(&p.dir)
         .env_remove("VIRTUAL_ENV")
         .stdout(std::process::Stdio::piped())

@@ -1,4 +1,4 @@
-//! `pymapper deps` subcommand: third-party distributions, how much of each first-party code
+//! `pymapper analyze deps`: third-party distributions, how much of each first-party code
 //! uses, and (`--score`) their scorecards.
 //!
 //! ```text
@@ -9,8 +9,7 @@
 //! ```
 //!
 //! Scorecards are information, never findings: the exit code is 0 whatever the grades, 2 only
-//! for usage and fatal errors (as `check`). `--check` runs the dependency-hygiene rules instead
-//! (PM601-PM604, see [`hygiene`]), with the findings, formats and exit codes of `check`.
+//! for usage and fatal errors. Use `check --select dependencies` for hygiene checks.
 
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
@@ -26,10 +25,8 @@ use pymapper_core::resolve::resolve_calls;
 use pymapper_core::roots::Origin;
 use pymapper_core::timing;
 
-mod hygiene;
-
 use super::check::RelPath;
-use super::config::ConfigArgs;
+use super::config::LoadArgs;
 use crate::pipeline::{self, warn};
 
 #[derive(clap::Args)]
@@ -44,53 +41,42 @@ pub struct Args {
     /// List every loaded distribution, not only those first-party code imports or calls.
     #[arg(long)]
     all: bool,
-    /// Run the dependency-hygiene rules (PM601-PM604) instead of listing distributions:
-    /// findings, formats, suppressions, baselines and exit codes as `pymapper check`.
-    #[arg(long, conflicts_with_all = ["score", "all"])]
-    check: bool,
-    /// With --check: report only findings not recorded in this baseline file.
-    #[arg(long, value_name = "FILE", requires = "check", help_heading = "Baseline")]
-    baseline: Option<PathBuf>,
-    /// With --check: record every reported finding in this baseline file and exit 0.
-    #[arg(long, value_name = "FILE", requires = "check", help_heading = "Baseline")]
-    save_baseline: Option<PathBuf>,
     #[command(flatten)]
-    config: ConfigArgs,
+    config: LoadArgs,
+    /// Maximum distributions to show in agent output (0 = all).
+    #[arg(long, value_name = "N")]
+    limit: Option<u32>,
     /// Print phase timings, counters and peak RSS to stderr.
     #[arg(long)]
     stats: bool,
 }
 
-/// Runs `deps`. Third-party code is always loaded (`--deps` semantics); configuration errors,
+/// Runs `analyze deps`. Third-party code is always loaded; configuration errors,
 /// paths that do not exist and the `sarif` / `github` formats are usage errors (exit 2).
-pub fn run(args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
+    args.stats |= crate::verbose();
     let t0 = Instant::now();
     if args.stats {
         timing::enable(true);
     }
     let explicit = !args.paths.is_empty();
-    let no_deps = args.config.no_deps;
-    let explicit_limit = args.config.limit;
+    let no_deps = args.config.project.no_deps();
+    let explicit_limit = args.limit;
     let mut loaded = timing::time("config", || args.config.load(args.paths))?;
     let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
     pipeline::require_paths(&loaded.scope, true, None)?;
     pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
-    if args.check {
-        // Loaded like `check`: installed metadata maps imports whether or not third-party code
-        // is loaded (`--deps`).
-        let opts = hygiene::Opts { baseline: args.baseline, save_baseline: args.save_baseline, stats: args.stats };
-        return hygiene::run(loaded, opts, t0);
-    }
     if no_deps {
-        warn(format_args!("`pymapper deps` always loads third-party code; --no-deps is ignored"));
+        warn(format_args!("`pymapper analyze deps` always loads third-party code; --no-deps is ignored"));
     }
     loaded.config.include_deps = true;
+    loaded.config.analysis.config_evidence = false;
     let config = &loaded.config;
     let llm = config.output_format == OutputFormat::Llm;
     let json = match config.output_format {
         OutputFormat::Human | OutputFormat::Llm | OutputFormat::Concise => false,
         OutputFormat::Json => true,
-        other => anyhow::bail!("`pymapper deps` writes the human, llm, concise and json formats, not `{}`", other.as_str()),
+        other => anyhow::bail!("`pymapper analyze deps` writes the human, llm, concise and json formats, not `{}`", other.as_str()),
     };
     let root = &loaded.project.root;
     let scope = &loaded.scope;
@@ -101,7 +87,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             root.display()
         ));
     }
-    // A path covering the whole project (`deps .` at the root) filters nothing.
+    // A path covering the whole project (`analyze deps .` at the root) filters nothing.
     let scope: &[PathBuf] = if scope.iter().any(|s| root.starts_with(s)) { &[] } else { scope };
     pipeline::configure_threads(config.threads)?;
 
@@ -141,7 +127,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let report = DepsReport::new(rows, usage.first_party_files, store_stats);
     let opts = ReportOptions { score: args.score, all: args.all, json };
     let mut out = io::stdout().lock();
-    // A closed pipe (`pymapper deps | head`) is not an error.
+    // A closed pipe (`pymapper analyze deps | head`) is not an error.
     if llm {
         let cwd = std::env::current_dir().context("cannot determine the working directory")?;
         let limit = match explicit_limit.unwrap_or(config.limit) {
@@ -196,7 +182,7 @@ fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: u
         v
     };
     let total = report.rows().len();
-    let _ = writeln!(out, "# pymapper deps{}", if opts.score { " --score" } else { "" });
+    let _ = writeln!(out, "# pymapper analyze deps{}", if opts.score { " --score" } else { "" });
     let _ = writeln!(
         out,
         "root: {root} · {} of {total} distributions used by first-party code ({} first-party files) · listed: {}{}",
@@ -251,9 +237,9 @@ fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: u
         let _ = writeln!(out, "\n{n} unused distribution{} not listed (--all lists every one).", if n == 1 { "" } else { "s" });
     }
     out.push_str(if opts.score {
-        "\nNext: `pymapper deps --check --llm` for undeclared and unused dependencies · `pymapper imports <module>` for where one is used\n"
+        "\nNext: `pymapper check --select dependencies --llm` for undeclared and unused dependencies · `pymapper analyze imports <module>` for where one is used\n"
     } else {
-        "\nNext: `pymapper deps --score --llm` for scorecards · `pymapper deps --check --llm` for undeclared and unused dependencies\n"
+        "\nNext: `pymapper analyze deps --score --llm` for scorecards · `pymapper check --select dependencies --llm` for undeclared and unused dependencies\n"
     });
     out
 }

@@ -7,21 +7,25 @@ one hundred.
 
 ## Selecting rules
 
-Rules are chosen in `[rules]` (or with `--select`, `--extend-select`, `--ignore`) by code
-prefix: `ALL`, `PM`, `PM1`, `PM10`, `PM101`. Without `select`, the rules marked "on" below
-run. When a rule matches both a select and an ignore selector, the more specific selector wins;
-on a tie, ignore wins. `per-file-ignores` disables rules in files matching a glob. A selector
-that matches no rule (`PM999`, anywhere in the rule options) is a usage error (exit 2) with a
-"did you mean" suggestion when one is close.
+`pymapper check` runs the stable rules marked **on**. Use `--all` for every stable rule,
+`--preview` to include default-enabled preview rules, or `--all --preview` for everything.
+Preview rules have known limitations. Each links to the relevant issue below.
 
-Expensive rules also need their `[analysis]` toggle ("needs ..." below): turning the toggle on
-enables them unless they are ignored. `pymapper check` does not run the dependency rules (PM6xx,
-`pymapper deps --check` runs them) or the contract rules PM302-PM304 without `[[contracts]]`. If
-none of the selected rules can run, `check` fails with exit 2 and says why; if some can, it warns
-about the skipped rules selected by code or category (`PM501`, `PM6`) and, whenever rules were
-selected explicitly (`ALL` included), its footer says how many rules ran and which were skipped
-("25 rules ran, 8 skipped (PM501: needs ...; ...)"). Analyses whose rules
-are all disabled do not run at all.
+Use `--select` to replace the default set, `--extend-select` to add rules, and `--ignore`
+to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`), code
+(`PM401`), prefix (`PM4`, `PM40`) or broad selector (`ALL`, `PM`). Repeat a flag or join
+its selectors with commas. The same selectors work in the `[rules]` table.
+
+Specific selections opt into matching preview rules. For example, `--select deadcode`
+runs PM401–PM404, `--select imports` runs PM405, and `--select PM4` runs all five.
+`--select duplicates` enables the expensive duplicate analysis without a second flag.
+`--preview` alone skips that analysis. To include it in the default set, use
+`--extend-select duplicates` or `analysis.dupes = true`.
+
+The most specific matching selector wins. Named groups have the same priority as
+one-digit prefixes. On a tie, `ignore` wins. `per-file-ignores` disables rules in files
+matching a glob. Unknown selectors and selections with no runnable rules exit 2.
+PM302–PM304 need `[[contracts]]`. Analyses whose rules are all disabled do no work.
 
 ## Thresholds
 
@@ -90,33 +94,33 @@ Codes PM000-PM099 and PM700-PM999 are unassigned.
 
 ## All rules
 
-| code | name | severity | default | cost | confidence | summary |
-|------|------|----------|---------|------|------------|---------|
-| [PM101](#pm101-complex-function) | `complex-function` | warning | on | O(n) | 100 | Function with a McCabe cyclomatic complexity above `max-mccabe` |
-| [PM102](#pm102-cognitive-complexity) | `cognitive-complexity` | warning | on | O(n) | 100 | Function with a cognitive complexity above `max-cognitive` |
-| [PM103](#pm103-deep-nesting) | `deep-nesting` | warning | on | O(n) | 100 | Function whose blocks nest deeper than `max-nesting` |
-| [PM104](#pm104-long-function) | `long-function` | warning | on | O(n) | 100 | Function longer than `max-function-loc` lines, docstrings excluded |
-| [PM105](#pm105-too-many-parameters) | `too-many-parameters` | warning | on | O(n) | 100 | Function with more than `max-params` parameters |
-| [PM106](#pm106-low-maintainability) | `low-maintainability` | info | off | O(n) | 100 | Function with a maintainability index below `min-maintainability` |
-| [PM107](#pm107-long-module) | `long-module` | info | on | O(n) | 100 | Module longer than `max-module-loc` lines, docstrings excluded |
-| [PM201](#pm201-high-fan-out) | `high-fan-out` | warning | on | O(V+E) | 100 | Module importing more than `max-fan-out` distinct first-party modules |
-| [PM202](#pm202-main-sequence-distance) | `main-sequence-distance` | info | off | O(V+E) | 100 | Coupled module far from the main sequence (distance above `max-distance`) |
-| [PM203](#pm203-god-module) | `god-module` | warning | on | O(V+E) | 100 | Module that is both large (`max-module-symbols`) and highly coupled (`max-module-coupling`) |
-| [PM204](#pm204-god-class) | `god-class` | warning | on | O(V+E) | 100 | Class that is both complex (`max-class-wmc`) and uses many other classes (`max-class-fan-out`) |
-| [PM301](#pm301-import-cycle) | `import-cycle` | warning | on | O(V+E) | 100 | Modules that import each other, directly or indirectly |
-| [PM302](#pm302-layer-violation) | `layer-violation` | error | on | O(V+E) | 100 | Import from a lower layer into a higher one, breaking a `layers` contract |
-| [PM303](#pm303-forbidden-import) | `forbidden-import` | error | on | O(V+E) | 100 | Import breaking a `forbidden` contract |
-| [PM304](#pm304-independence-violation) | `independence-violation` | error | on | O(V+E) | 100 | Import between modules of an `independence` contract |
-| [PM401](#pm401-unused-function) | `unused-function` | warning | on | O(V+E) | scored | Module-level or nested function that is never used |
-| [PM402](#pm402-unused-class) | `unused-class` | warning | on | O(V+E) | scored | Class that is never instantiated, subclassed or referenced |
-| [PM403](#pm403-unused-method) | `unused-method` | warning | on | O(V+E) | scored | Method of a live class that is never called |
-| [PM404](#pm404-unused-module) | `unused-module` | warning | on | O(V+E) | scored | First-party module that nothing imports and that is not an entry point |
-| [PM405](#pm405-unused-import) | `unused-import` | warning | on | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
-| [PM501](#pm501-duplicate-code) | `duplicate-code` | info | needs `analysis.dupes` | expensive | scored | Block of code duplicated elsewhere (token-based clone) |
-| [PM601](#pm601-undeclared-dependency) | `undeclared-dependency` | error | on | O(n) | scored | Import of a third-party distribution not declared in `pyproject.toml` |
-| [PM602](#pm602-unused-dependency) | `unused-dependency` | warning | on | O(n) | scored | Declared dependency that no first-party module imports |
-| [PM603](#pm603-private-import) | `private-import` | warning | on | O(n) | 100 | Import of a private module or name of a third-party package |
-| [PM604](#pm604-transitive-dependency) | `transitive-dependency` | warning | off | O(n) | scored | Import of a distribution installed only as a dependency of a dependency |
+| code | name | selector | severity | status | default | cost | confidence | summary |
+|------|------|----------|----------|--------|---------|------|------------|---------|
+| [PM101](#pm101-complex-function) | `complex-function` | `complexity` | warning | stable | on | O(n) | 100 | Function with a McCabe cyclomatic complexity above `max-mccabe` |
+| [PM102](#pm102-cognitive-complexity) | `cognitive-complexity` | `complexity` | warning | stable | on | O(n) | 100 | Function with a cognitive complexity above `max-cognitive` |
+| [PM103](#pm103-deep-nesting) | `deep-nesting` | `complexity` | warning | stable | on | O(n) | 100 | Function whose blocks nest deeper than `max-nesting` |
+| [PM104](#pm104-long-function) | `long-function` | `complexity` | warning | stable | on | O(n) | 100 | Function longer than `max-function-loc` lines, docstrings excluded |
+| [PM105](#pm105-too-many-parameters) | `too-many-parameters` | `complexity` | warning | stable | on | O(n) | 100 | Function with more than `max-params` parameters |
+| [PM106](#pm106-low-maintainability) | `low-maintainability` | `complexity` | info | stable | off | O(n) | 100 | Function with a maintainability index below `min-maintainability` |
+| [PM107](#pm107-long-module) | `long-module` | `complexity` | info | stable | on | O(n) | 100 | Module longer than `max-module-loc` lines, docstrings excluded |
+| [PM201](#pm201-high-fan-out) | `high-fan-out` | `coupling` | warning | stable | on | O(V+E) | 100 | Module importing more than `max-fan-out` distinct first-party modules |
+| [PM202](#pm202-main-sequence-distance) | `main-sequence-distance` | `coupling` | info | stable | off | O(V+E) | 100 | Coupled module far from the main sequence (distance above `max-distance`) |
+| [PM203](#pm203-god-module) | `god-module` | `coupling` | warning | stable | on | O(V+E) | 100 | Module that is both large (`max-module-symbols`) and highly coupled (`max-module-coupling`) |
+| [PM204](#pm204-god-class) | `god-class` | `coupling` | warning | preview | with `--preview` | O(V+E) | 100 | Class that is both complex (`max-class-wmc`) and uses many other classes (`max-class-fan-out`) |
+| [PM301](#pm301-import-cycle) | `import-cycle` | `cycles` | warning | preview | with `--preview` | O(V+E) | 100 | Modules that import each other, directly or indirectly |
+| [PM302](#pm302-layer-violation) | `layer-violation` | `contracts` | error | stable | on | O(V+E) | 100 | Import from a lower layer into a higher one, breaking a `layers` contract |
+| [PM303](#pm303-forbidden-import) | `forbidden-import` | `contracts` | error | stable | on | O(V+E) | 100 | Import breaking a `forbidden` contract |
+| [PM304](#pm304-independence-violation) | `independence-violation` | `contracts` | error | preview | with `--preview` | O(V+E) | 100 | Import between modules of an `independence` contract |
+| [PM401](#pm401-unused-function) | `unused-function` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Module-level or nested function that is never used |
+| [PM402](#pm402-unused-class) | `unused-class` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Class that is never instantiated, subclassed or referenced |
+| [PM403](#pm403-unused-method) | `unused-method` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Method of a live class that is never called |
+| [PM404](#pm404-unused-module) | `unused-module` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | First-party module that nothing imports and that is not an entry point |
+| [PM405](#pm405-unused-import) | `unused-import` | `imports` | warning | preview | with `--preview` | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
+| [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code duplicated elsewhere (token-based clone) |
+| [PM601](#pm601-undeclared-dependency) | `undeclared-dependency` | `dependencies` | error | stable | on | O(n) | scored | Import of a third-party distribution not declared in `pyproject.toml` |
+| [PM602](#pm602-unused-dependency) | `unused-dependency` | `dependencies` | warning | preview | with `--preview` | O(n) | scored | Declared dependency that no first-party module imports |
+| [PM603](#pm603-private-import) | `private-import` | `dependencies` | warning | stable | on | O(n) | 100 | Import of a private module or name of a third-party package |
+| [PM604](#pm604-transitive-dependency) | `transitive-dependency` | `dependencies` | warning | preview | off | O(n) | scored | Import of a distribution installed only as a dependency of a dependency |
 
 ## Complexity and size
 
@@ -126,7 +130,7 @@ Function with a McCabe cyclomatic complexity above `max-mccabe`.
 
 - Message: `<symbol> is too complex (McCabe <int> > <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-mccabe` (reported above; default 10)
 - Confidence: always 100
@@ -144,7 +148,7 @@ Function with a cognitive complexity above `max-cognitive`.
 
 - Message: `<symbol> is hard to understand (cognitive complexity <int> > <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-cognitive` (reported above; default 15)
 - Confidence: always 100
@@ -162,7 +166,7 @@ Function whose blocks nest deeper than `max-nesting`.
 
 - Message: `<symbol> nests blocks <int> levels deep (> <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-nesting` (reported above; default 4)
 - Confidence: always 100
@@ -180,7 +184,7 @@ Function longer than `max-function-loc` lines, docstrings excluded.
 
 - Message: `<symbol> is <int> lines long without docstrings (> <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-function-loc` (reported above; default 100)
 - Confidence: always 100
@@ -198,7 +202,7 @@ Function with more than `max-params` parameters.
 
 - Message: `<symbol> takes <int> parameters (> <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-params` (reported above; default 7)
 - Confidence: always 100
@@ -216,7 +220,7 @@ Function with a maintainability index below `min-maintainability`.
 
 - Message: `<symbol> has a low maintainability index (<real> < <real>)`
 - Severity: info
-- Enabled by default: no (enable with `select` / `extend-select`)
+- Default: off
 - Cost: O(n)
 - Threshold: `thresholds.min-maintainability` (reported below; default 10)
 - Confidence: always 100
@@ -234,7 +238,7 @@ Module longer than `max-module-loc` lines, docstrings excluded.
 
 - Message: `module <symbol> is <int> lines long without docstrings (> <int>)`
 - Severity: info
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Threshold: `thresholds.max-module-loc` (reported above; default 1000)
 - Confidence: always 100
@@ -255,7 +259,7 @@ Module importing more than `max-fan-out` distinct first-party modules.
 
 - Message: `module <symbol> imports <int> first-party modules (> <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(V+E)
 - Threshold: `thresholds.max-fan-out` (reported above; default 30)
 - Confidence: always 100
@@ -273,7 +277,7 @@ Coupled module far from the main sequence (distance above `max-distance`).
 
 - Message: `module <symbol> is far from the main sequence (D <real> > <real>; abstractness <real>, instability <real>)`
 - Severity: info
-- Enabled by default: no (enable with `select` / `extend-select`)
+- Default: off
 - Cost: O(V+E)
 - Threshold: `thresholds.max-distance` (reported above; default 0.7)
 - Threshold: `thresholds.distance-min-coupling` (parameter; default 10)
@@ -292,7 +296,7 @@ Module that is both large (`max-module-symbols`) and highly coupled (`max-module
 
 - Message: `module <symbol> defines <int> classes and functions (> <int>) and is coupled to <int> modules (> <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(V+E)
 - Threshold: `thresholds.max-module-symbols` (reported above; default 80)
 - Threshold: `thresholds.max-module-coupling` (reported above; default 25)
@@ -311,7 +315,8 @@ Class that is both complex (`max-class-wmc`) and uses many other classes (`max-c
 
 - Message: `class <symbol> is a god class (WMC <int> > <int>, uses <int> other classes > <int>)`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f9-output-metric-and-query-defects). Override dispatch can inflate class coupling.
 - Cost: O(V+E)
 - Threshold: `thresholds.max-class-wmc` (reported above; default 47)
 - Threshold: `thresholds.max-class-fan-out` (reported above; default 5)
@@ -333,7 +338,8 @@ Modules that import each other, directly or indirectly.
 
 - Message: `import cycle (<int> [module | modules]): <symbol> -> <symbol> -> ...`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f4-import-cycles-mix-eager-deferred-and-type-only-edges). A cycle can close through deferred imports and missing submodules.
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `break one import of the cycle: import inside the function that needs it, or move the shared code into a lower-level module both can import`
@@ -350,7 +356,7 @@ Import from a lower layer into a higher one, breaking a `layers` contract.
 
 - Message: `<symbol> imports higher layer <symbol> (contract <contract>)`
 - Severity: error
-- Enabled by default: yes
+- Default: on
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `move the code <symbol> needs from <symbol> down a layer, or pass it in from the higher layer (contract <contract>)`
@@ -367,7 +373,7 @@ Import breaking a `forbidden` contract.
 
 - Message: `<symbol> imports forbidden module <name> (contract <contract>)`
 - Severity: error
-- Enabled by default: yes
+- Default: on
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `remove the import of <name> from <symbol>, or move the code that needs it out of <symbol> (contract <contract>)`
@@ -384,7 +390,8 @@ Import between modules of an `independence` contract.
 
 - Message: `<symbol> imports <symbol>, which must stay independent (contract <contract>)`
 - Severity: error
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f14-transitive-sibling-independence-violations-are-missed). Transitive imports between independent siblings can escape detection.
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `move the code <symbol> uses from <symbol> into a separate module both may import (contract <contract>)`
@@ -404,7 +411,8 @@ Module-level or nested function that is never used.
 
 - Message: `function <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests)]`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string); every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing uses it by name, or declare how it is used ([entrypoints], a preset, __all__)`
@@ -421,7 +429,8 @@ Class that is never instantiated, subclassed or referenced.
 
 - Message: `class <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests)]`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string); every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing uses it by name, or declare how it is used ([entrypoints], a preset, __all__)`
@@ -438,7 +447,8 @@ Method of a live class that is never called.
 
 - Message: `method <symbol> [is never used | is only used by unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers (unique method name, unresolved receiver) | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a dynamic `getattr` prefix) | is only exported (`__all__` or a re-export), never used | is never used (public name outside the public API) | is never used (public method; instances may reach callers) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests)]`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 when the defining module uses dynamic access (`getattr`, `globals()`, `vars()`, `__getattr__`), or for a method when the module of a base class does (name-based dispatch); in application mode 30 when listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API and 50 for a public method of a class that is not part of it (its instances may reach callers). With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string); every first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is not dead). Callees inherit the confidence of such callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `delete <symbol> if nothing calls it by name, or declare how it is used`
@@ -455,7 +465,8 @@ First-party module that nothing imports and that is not an entry point.
 
 - Message: `module <symbol> [is never imported | is only imported by unused modules | is only imported by modules that may be unused | is not imported (name appears elsewhere) | is only reached through possible calls | is not imported (may be run as a script) | is not imported (name appears in a config file) | is not imported (name appears only in tests)]`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 when no live module imports it or calls into it; 50 when reached only through `possible` calls or when its name occurs in another file (for instance `importlib.import_module("pkg.plugins.x")`; `used-only-in-tests` when only test code names it); 40 for a module outside any regular package (it may be run as a script) and for modules imported only from such modules. With a coverage report, a module that was imported is never reported and the doubt of one that never was is divided by 3 (40 becomes 80; reason `never-executed`).
 - Fix hint (`--llm`, JSON `fix`): `delete module <symbol> if nothing loads it by name, or declare it as an entry point`
@@ -472,7 +483,8 @@ Import that neither its module nor any importer of that module uses.
 
 - Message: `<name> is imported but never used`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f5-dynamic-loading-patterns-are-not-recognised). Dynamic access and annotation references can hide import usage.
 - Cost: O(V+E)
 - Confidence: 100 when no module uses the name, minus: 30 when the importing module uses dynamic access (`globals()`, `vars()`, `getattr`, `__getattr__`), 40 when another module star-imports it (public names), 40 when another file mentions both the name and the module without importing it (string references such as `mock.patch("pkg.mod.name")`), 30 for an application-mode `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for its side effects), 50 under `if TYPE_CHECKING:` (mostly used in quoted annotations, which name evidence sees only when the whole string is a dotted name), 10 for another conditional import.
 - Fix hint (`--llm`, JSON `fix`): `delete the import of <name>, or add <name> to __all__ if it is part of the module's API`
@@ -492,7 +504,8 @@ Block of code duplicated elsewhere (token-based clone).
 
 - Message: `<int> lines duplicated in <file>:<int>`
 - Severity: info
-- Enabled by default: yes, when `analysis.dupes = true`
+- Default: off
+- [Preview](../ISSUES.md#f9-output-metric-and-query-defects). Docstrings can inflate clone sizes and both copies can be reported.
 - Cost: expensive
 - Threshold: `thresholds.dupes-min-tokens` (parameter; default 50)
 - Threshold: `thresholds.dupes-min-lines` (parameter; default 6)
@@ -503,7 +516,7 @@ Token sequences of at least `dupes-min-tokens` tokens spanning at least `dupes-m
 
 Fix: extract the shared code into a function or base class.
 
-Off unless `analysis.dupes = true` (token-window hashing across all first-party files).
+Use `pymapper check --select duplicates` to enable token-window hashing across first-party files.
 
 Suppress on a line with `# pymapper: ignore[PM501]`.
 
@@ -516,7 +529,7 @@ Import of a third-party distribution not declared in `pyproject.toml`.
 
 - Message: `<name> is provided by <name>, which is not a declared dependency`
 - Severity: error
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
 - Fix hint (`--llm`, JSON `fix`): `add <name> (it provides <name>) to the project's dependencies`
@@ -533,7 +546,8 @@ Declared dependency that no first-party module imports.
 
 - Message: `dependency <name> is declared but never imported`
 - Severity: warning
-- Enabled by default: yes
+- Default: with `--preview`
+- [Preview](../ISSUES.md#f10-deps-defects). Runtime plugins and command-line tools can appear unused.
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
 - Fix hint (`--llm`, JSON `fix`): `remove dependency <name>, or move it to the group that needs it`
@@ -550,7 +564,7 @@ Import of a private module or name of a third-party package.
 
 - Message: `<name> is private to <name>`
 - Severity: warning
-- Enabled by default: yes
+- Default: on
 - Cost: O(n)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `use the public API of <name> instead of <name>, or pin the version and isolate the access in one module`
@@ -567,7 +581,8 @@ Import of a distribution installed only as a dependency of a dependency.
 
 - Message: `<name> is provided by <name>, installed only as a dependency of <name>`
 - Severity: warning
-- Enabled by default: no (enable with `select` / `extend-select`)
+- Default: off
+- [Preview](../ISSUES.md#f10-deps-defects). Transitive dependencies through extras need further validation.
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
 - Fix hint (`--llm`, JSON `fix`): `declare <name> (it provides <name>) directly; it is installed only as a dependency of <name>`

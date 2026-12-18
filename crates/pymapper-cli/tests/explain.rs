@@ -160,7 +160,7 @@ fn contract_shows_the_rule_and_the_offending_import() {
 
 #[test]
 fn duplication_shows_both_copies_and_the_differences() {
-    let out = ok(&["services.pricing:receipt_lines", "--set", "analysis.dupes = true", "--llm"]);
+    let out = ok(&["services.pricing:receipt_lines", "--config", "analysis.dupes = true", "--llm"]);
     golden("explain-dupes-llm.txt", &out);
     // One pair, shown once from the symbol's side.
     assert_eq!(out.matches("Duplication · duplicate-code").count(), 1, "{out}");

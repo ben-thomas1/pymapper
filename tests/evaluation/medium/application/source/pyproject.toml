@@ -1,0 +1,7 @@
+[project]
+name = "ledger"
+version = "1.0"
+dependencies = ["PyYAML"]
+
+[project.scripts]
+ledger = "ledger.cli:main"

@@ -35,7 +35,7 @@ pub struct Writer<'w> {
     tmp: Vec<u8>,
 }
 
-/// Writes what is buffered; a closed pipe (`pymapper callers x | head`) is not an error.
+/// Writes what is buffered; a closed pipe (`pymapper analyze callers x | head`) is not an error.
 pub fn finish(w: Writer<'_>) -> anyhow::Result<()> {
     w.out.finish().context("cannot write to stdout")?;
     Ok(())
@@ -352,7 +352,7 @@ impl<'w> Writer<'w> {
     }
 
     /// The kind of an import edge for llm output (ISSUES O3/O4, F4): `top-level` when it runs
-    /// on import, else the flags that make it deferred or type-only: `inside a function`,
+    /// on import, else the flags that make it deferred or type-only: `lazy or local`,
     /// `TYPE_CHECKING`, `try`, `conditional`, plus `star`.
     pub fn import_kind(&mut self, flags: u8) {
         let deferring = res_flags::TYPE_ONLY | res_flags::CONDITIONAL | res_flags::TRY | res_flags::LAZY;
@@ -362,7 +362,7 @@ impl<'w> Writer<'w> {
             first = false;
         }
         for (bit, name) in [
-            (res_flags::LAZY, "inside a function"),
+            (res_flags::LAZY, "lazy or local"),
             (res_flags::TYPE_ONLY, "TYPE_CHECKING"),
             (res_flags::TRY, "try"),
             (res_flags::CONDITIONAL, "conditional"),

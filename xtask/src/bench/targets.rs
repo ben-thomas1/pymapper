@@ -113,7 +113,7 @@ pub enum Target {
     /// worst functions by cognitive complexity (`hotspot.top`). Peak RSS includes the index.
     Hotspot,
     /// `calls`, then the call graph (`graph.build`) and the coupling pass
-    /// (`pymapper_core::analysis::coupling`, phase `coupling.analyse`) with the default rules and
+    /// (`pymapper_core::analysis::coupling`, phase `coupling.analyse`) with preview rules and
     /// thresholds. Peak RSS includes the index, the import resolution, the resolved calls and
     /// the call graph.
     Coupling,
@@ -1093,7 +1093,7 @@ fn hotspot_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
 }
 
 /// `coupling`: [`calls_target`]'s pipeline, then the call graph (`graph.build`) and
-/// `pymapper_core::analysis::coupling` with the default config (`coupling.analyse`).
+/// `pymapper_core::analysis::coupling` with PM204 enabled (`coupling.analyse`).
 fn coupling_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
     use pymapper_core::analysis::coupling;
     use pymapper_core::config::Config;
@@ -1109,7 +1109,7 @@ fn coupling_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
     let imp = resolve_imports(&ix, &Attribution::new());
     let calls = resolve_calls(&ix, &imp);
     let cg = timing::time("graph.build", || call_graph(&ix, &calls, CallFilter::default()));
-    let engine = RuleEngine::new(&Config::new(root));
+    let engine = RuleEngine::new(&Config { preview: true, ..Config::new(root) });
     let mut out = Findings::new();
     let report = timing::time("coupling.analyse", || coupling::analyse(&ix, &imp, Some(&cg), &engine, &mut out));
     let s = ix.stats();
@@ -1148,7 +1148,7 @@ fn deadcode_target(root: &Path) -> anyhow::Result<(ReadStats, Counters)> {
     let ix = load(inputs);
     let imp = resolve_imports(&ix, &Attribution::new());
     let calls = resolve_calls(&ix, &imp);
-    let config = Config::new(root);
+    let config = Config { preview: true, ..Config::new(root) };
     let engine = RuleEngine::new(&config);
     // `XTASK_DEADCODE_COVERAGE=synthetic`: a generated coverage.py report as evidence.
     let report = (std::env::var("XTASK_DEADCODE_COVERAGE").as_deref() == Ok("synthetic"))

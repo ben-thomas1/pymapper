@@ -57,7 +57,7 @@ impl Project {
     fn check(&self, args: &[&str]) -> (i32, String, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
             .arg("check")
-            .args(["--no-cache", "--select", "PM4"])
+            .args(["--no-cache", "--preview", "--select", "PM4"])
             .args(concise(args))
             .current_dir(&self.dir)
             .env_remove("VIRTUAL_ENV")
@@ -198,7 +198,7 @@ fn a_realistic_report_in_the_project_is_not_config_evidence() {
     p.file("coverage.json", &realistic_report());
     // Without `--coverage` the report is recognised as tool output: `plugin` is still never
     // used (no `config-reference`).
-    let (code, out, err) = p.check(&["--min-confidence", "0"]);
+    let (code, out, err) = p.check(&["--confidence", "0"]);
     assert_eq!(code, 1, "{out}{err}");
     assert!(out.contains(PLUGIN), "{out}");
     assert!(!out.contains("config-reference"), "{out}");
@@ -220,14 +220,14 @@ fn the_configured_report_is_never_config_evidence() {
     let at = report.find(", \"files\"").expect("files");
     let reordered = format!("{{{}, {}}}\n", &report[at + 2..report.trim_end().len() - 1], &report[1..at]);
     p.file("cov-report.json", &reordered);
-    let (_, out, _) = p.check(&["--min-confidence", "0"]);
+    let (_, out, _) = p.check(&["--confidence", "0"]);
     assert!(out.contains("config-reference"), "the report is config evidence without --coverage:\n{out}");
 
-    let (code, out, err) = p.check(&["--coverage", "cov-report.json", "--min-confidence", "0"]);
+    let (code, out, err) = p.check(&["--coverage", "cov-report.json", "--confidence", "0"]);
     assert_eq!(code, 1, "{out}{err}");
     assert!(out.contains("maybe") && out.contains("name-elsewhere, never-executed"), "{out}");
     assert!(!out.contains("config-reference"), "{out}");
     // Through another path to the same file.
-    let (_, out, _) = p.check(&["--coverage", "app/../cov-report.json", "--min-confidence", "0"]);
+    let (_, out, _) = p.check(&["--coverage", "app/../cov-report.json", "--confidence", "0"]);
     assert!(out.contains("name-elsewhere, never-executed") && !out.contains("config-reference"), "{out}");
 }

@@ -157,8 +157,8 @@ pub fn is_private(name: &[u8]) -> bool {
 
 /// Runs the enabled hygiene rules over every first-party file and every unit, appending the
 /// findings to `out` (unfiltered: selection, suppressions and the confidence gate are the
-/// caller's). Names in the findings' `Name` arguments are interned in `names` (the interner
-/// the declarations were loaded with); render them with [`HygieneContext`].
+/// caller's). Hygiene names use ids above the index's names so [`HygieneContext`] can
+/// render one mixed report without copying index strings into the declarations interner.
 pub fn analyse(cx: &HygieneCtx<'_>, rules: HygieneRules, names: &mut Interner, out: &mut Findings) -> HygieneStats {
     let mut a = Analysis::new(cx, rules);
     a.meta_packages(names);
@@ -208,6 +208,11 @@ struct Stmt {
 }
 
 impl<'c, 'a> Analysis<'c, 'a> {
+    fn name(&self, s: Sym) -> Arg {
+        let base = self.cx.ix.strings().len() as u32;
+        Arg::Name(base.checked_add(s.to_raw()).expect("more than u32::MAX output names"))
+    }
+
     fn new(cx: &'c HygieneCtx<'a>, rules: HygieneRules) -> Analysis<'c, 'a> {
         let ix = cx.ix;
         let mut group_roots = FxHashMap::default();
@@ -277,7 +282,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
             // `from m import (a,\n b)` reports PM601/PM604 (and a private module) once per
             // distribution, at the module token, so a suppression on the statement's first
             // line covers it. `self.stmt` holds what the current statement reported.
-            self.stmt = Stmt::default();
+            self.stmt.pos = None;
             for row in ix.file_facts(f).imports.range() {
                 if st.level[row] != 0 {
                     continue;
@@ -289,7 +294,9 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 let Some(p) = self.provider(row, chain, name, names) else { continue };
                 let third = match p {
                     Provider::FirstParty(target) => {
-                        self.first_party_use(eu, file_units[target as usize]);
+                        if self.rules.unused {
+                            self.first_party_use(eu, file_units[target as usize]);
+                        }
                         continue;
                     }
                     Provider::Third(t) => t,
@@ -310,18 +317,24 @@ impl<'c, 'a> Analysis<'c, 'a> {
                     continue;
                 }
                 let providers = if third.exact { &[][..] } else { self.cx.dists.providers(ix.str(top)) };
-                self.used.insert((eu, third.norm));
-                self.used_top.insert((eu, top));
+                if self.rules.unused {
+                    self.used.insert((eu, third.norm));
+                    self.used_top.insert((eu, top));
+                }
                 let mut declared = self.declared(eu, third.norm, test);
                 for &d in providers {
                     let (n, _) = self.dist_names.get(self.cx.dists, d, names);
-                    self.used.insert((eu, n));
+                    if self.rules.unused {
+                        self.used.insert((eu, n));
+                    }
                     declared |= self.declared(eu, n, test);
                 }
                 for &(_, alt) in third.alts {
                     crate::roots::normalize_name(alt.as_bytes(), &mut self.scratch);
                     let n = names.intern(&self.scratch);
-                    self.used.insert((eu, n));
+                    if self.rules.unused {
+                        self.used.insert((eu, n));
+                    }
                     declared |= self.declared(eu, n, test);
                 }
                 let decl = self.cx.decls.unit(eu);
@@ -344,14 +357,14 @@ impl<'c, 'a> Analysis<'c, 'a> {
                         loc,
                         SymbolId::NONE,
                         conf,
-                        &[Arg::Name(module.to_raw()), Arg::Name(third.display.to_raw()), Arg::Name(via.to_raw())],
+                        &[self.name(module), self.name(third.display), self.name(via)],
                     ),
                     None if self.rules.undeclared => out.push(
                         UNDECLARED_DEPENDENCY,
                         loc,
                         SymbolId::NONE,
                         conf,
-                        &[Arg::Name(module.to_raw()), Arg::Name(third.display.to_raw())],
+                        &[self.name(module), self.name(third.display)],
                     ),
                     None => {}
                 }
@@ -540,7 +553,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
             },
         };
         let path = self.dotted(chain, cut.0, cut.1, names);
-        out.push(PRIVATE_IMPORT, loc, SymbolId::NONE, 100, &[Arg::Name(path.to_raw()), Arg::Name(third.display.to_raw())]);
+        out.push(PRIVATE_IMPORT, loc, SymbolId::NONE, 100, &[self.name(path), self.name(third.display)]);
     }
 
     /// `chain[..n]` (and `.name`) joined with dots, interned in `names`.
@@ -674,14 +687,14 @@ impl<'c, 'a> Analysis<'c, 'a> {
                     }
                 };
                 let loc = Location::new(decls.file_id(u), dep.line, dep.col);
-                out.push(UNUSED_DEPENDENCY, loc, SymbolId::NONE, conf, &[Arg::Name(dep.name.to_raw())]);
+                out.push(UNUSED_DEPENDENCY, loc, SymbolId::NONE, conf, &[self.name(dep.name)]);
             }
         }
     }
 }
 
 /// Output names for hygiene findings: `pyproject.toml` files by their [`Declarations`] ids,
-/// `Name` arguments from the hygiene interner; everything else from the index.
+/// `Name` arguments above the index's name range from the hygiene interner.
 pub struct HygieneContext<'a> {
     inner: IndexContext<'a>,
     names: &'a Interner,
@@ -764,7 +777,11 @@ impl ArgResolver for HygieneContext<'_> {
     }
 
     fn write_name(&self, id: u32, out: &mut dyn fmt::Write) -> fmt::Result {
-        match Sym::from_raw(id) {
+        let base = self.inner.name_count();
+        if id <= base {
+            return self.inner.write_name(id, out);
+        }
+        match Sym::from_raw(id - base) {
             Some(s) if s.index() < self.names.len() => crate::output::write_lossy(self.names.resolve(s), out),
             _ => out.write_str("?"),
         }

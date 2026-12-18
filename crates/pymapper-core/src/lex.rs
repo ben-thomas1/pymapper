@@ -1,6 +1,6 @@
 //! Pull lexer over `&[u8]` (design: Front end).
 //!
-//! Full Python 3.14 tokenisation without requiring UTF-8: INDENT/DEDENT,
+//! Python 3.15 tokenisation without requiring UTF-8: INDENT/DEDENT,
 //! NEWLINE vs NL, implicit bracket joining, backslash continuation, BOM, all
 //! string prefixes including t-strings, triple quotes, PEP 701 nested f/t-strings
 //! (inline mode stack), all numeric forms, longest-match operators. Soft keywords

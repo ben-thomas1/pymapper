@@ -55,7 +55,7 @@ impl Drop for TempProject {
     }
 }
 
-const PYPROJECT: &str = "[project]\nname = \"proj\"\nversion = \"0\"\n\n[tool.pymapper]\nmin-confidence = 0\n\n\
+const PYPROJECT: &str = "[project]\nname = \"proj\"\nversion = \"0\"\n\n[tool.pymapper]\npreview = true\nmin-confidence = 0\n\n\
 [[tool.pymapper.contracts]]\nname = \"low stays low\"\nkind = \"forbidden\"\nsource = [\"app.low\"]\nforbidden = [\"app.high\"]\n";
 
 /// An import cycle (a <-> b), a forbidden import (low -> high), a complex function, unused

@@ -575,17 +575,43 @@ fn enabled_codes(e: &RuleEngine) -> Vec<u16> {
 fn defaults_enable_cheap_default_rules() {
     let e = RuleEngine::new(&cfg());
     for d in all() {
-        assert_eq!(e.is_enabled(d.rule()), d.default_enabled && d.gate == Gate::None, "PM{}", d.code);
-        assert_eq!(e.selected().contains(d.rule()), d.default_enabled, "PM{}", d.code);
+        assert_eq!(e.is_enabled(d.rule()), d.default_enabled && !d.preview() && d.gate == Gate::None, "PM{}", d.code);
+        assert_eq!(e.selected().contains(d.rule()), d.default_enabled && !d.preview(), "PM{}", d.code);
     }
     assert!(!e.is_enabled(codes::LOW_MAINTAINABILITY));
     assert!(!e.is_enabled(codes::TRANSITIVE_DEPENDENCY));
     assert!(!e.is_enabled(codes::DUPLICATE_CODE));
-    assert_eq!(e.gated_off().map(|d| d.code).collect::<Vec<_>>(), [501]);
+    assert_eq!(e.gated_off().count(), 0);
     for &p in Pass::ALL {
-        assert_eq!(e.should_run(p), p != Pass::Dupes, "{p:?}");
+        assert_eq!(e.should_run(p), !matches!(p, Pass::Dupes | Pass::DeadCode | Pass::Cycles), "{p:?}");
     }
     assert_eq!(e.min_confidence(), config::DEFAULT_MIN_CONFIDENCE);
+}
+
+#[test]
+fn preview_and_explicit_opt_ins() {
+    let mut c = cfg();
+    c.preview = true;
+    let e = RuleEngine::new(&c);
+    assert!(e.should_run(Pass::DeadCode) && e.should_run(Pass::Cycles));
+    assert!(!e.should_run(Pass::Dupes) && !e.is_enabled(codes::TRANSITIVE_DEPENDENCY));
+    for s in ["ALL", "PM"] {
+        c.rules.select = Some(vec![sel(s)]);
+        assert_eq!(RuleEngine::new(&c).enabled().len(), all().count());
+    }
+
+    c.preview = false;
+    c.rules.select = Some(vec![sel("deadcode"), sel("cycles")]);
+    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 402, 403, 404]);
+    c.rules.extend_select = vec![sel("imports"), sel("duplicates")];
+    c.rules.ignore = vec![sel("unused-class")];
+    assert_eq!(enabled_codes(&RuleEngine::new(&c)), [301, 401, 403, 404, 405, 501]);
+
+    c.rules.extend_select.clear();
+    for s in ["PM5", "PM501", "duplicates", "duplicate-code"] {
+        c.rules.select = Some(vec![sel(s)]);
+        assert_eq!(enabled_codes(&RuleEngine::new(&c)), [501]);
+    }
 }
 
 #[test]
@@ -617,8 +643,8 @@ fn select_replaces_defaults() {
 
     c.rules.select = Some(vec![sel("ALL")]);
     let e = RuleEngine::new(&c);
-    assert_eq!(e.enabled().len(), all().count() - 1, "all but the gated PM501");
-    assert_eq!(e.gated_off().map(|d| d.code).collect::<Vec<_>>(), [501]);
+    assert_eq!(enabled_codes(&e), [101, 102, 103, 104, 105, 106, 107, 201, 202, 203, 302, 303, 601, 603]);
+    assert_eq!(e.gated_off().count(), 0);
 
     c.rules.select = Some(vec![]);
     let e = RuleEngine::new(&c);
@@ -672,13 +698,14 @@ fn shared_across_threads() {
 #[test]
 fn min_confidence_is_clamped() {
     let c = cfg();
-    let e = RuleEngine::from_parts(&c.rules, &c.analysis, &c.thresholds, 250);
+    let e = RuleEngine::from_parts(&c.rules, &c.analysis, &c.thresholds, 250, false);
     assert_eq!(e.min_confidence(), 100);
 }
 
 #[test]
 fn file_ignores_only_consults_relevant_entries() {
     let mut c = cfg();
+    c.preview = true;
     c.rules.per_file_ignores = vec![
         PerFileIgnore { pattern: "a/**".into(), rules: vec![sel("PM4")] },
         // Ignores only rules that are disabled anyway: never asked.
@@ -711,6 +738,7 @@ fn entry(line: u32, s: &str) -> SuppressionEntry {
 
 #[test]
 fn parse_codes_lists() {
+    assert_eq!(parse(4, Some(b"cycles,unused-import")), (vec![entry(4, "cycles"), entry(4, "PM405")], vec![]));
     assert_eq!(parse(3, None), (vec![entry(3, "ALL")], vec![]));
     assert_eq!(parse(3, Some(b"PM101")), (vec![entry(3, "PM101")], vec![]));
     assert_eq!(parse(4, Some(b"PM101, PM4,PM")), (vec![entry(4, "PM101"), entry(4, "PM4"), entry(4, "PM")], vec![]));
@@ -789,6 +817,7 @@ fn suppressions_builder_regroups_out_of_order_files() {
 #[test]
 fn filter_applies_every_stage() {
     let mut c = cfg();
+    c.preview = true;
     c.min_confidence = 80;
     c.rules.ignore = vec![sel("PM102")];
     c.rules.per_file_ignores = vec![PerFileIgnore { pattern: "tests/**".into(), rules: vec![sel("PM4")] }];
@@ -827,7 +856,7 @@ fn filter_applies_every_stage() {
 
 #[test]
 fn filter_without_per_file_ignores_never_matches_paths() {
-    let e = RuleEngine::new(&cfg());
+    let e = RuleEngine::new(&Config { preview: true, ..cfg() });
     let mut f = Findings::new();
     for i in 0..100 {
         push_dead(&mut f, i, 1, 90, i);
@@ -840,6 +869,7 @@ fn filter_without_per_file_ignores_never_matches_paths() {
 #[test]
 fn verdict_order() {
     let mut c = cfg();
+    c.preview = true;
     c.rules.per_file_ignores = vec![PerFileIgnore { pattern: "*".into(), rules: vec![sel("PM405")] }];
     let e = RuleEngine::new(&c);
     let mut supp = SuppressionsBuilder::new();
@@ -886,7 +916,7 @@ fn docs_cover_every_rule() {
     for &cat in Category::ALL {
         assert!(md.contains(&format!("\n## {}\n", cat.title())));
     }
-    assert!(md.contains("needs `analysis.dupes`"));
+    assert!(md.contains("--select duplicates"));
 }
 
 #[test]

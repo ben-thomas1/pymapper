@@ -1,4 +1,4 @@
-//! PM5xx: duplicated code (owned by the dupes analysis). Expensive: gated by `analysis.dupes`.
+//! PM5xx: duplicated code (owned by the dupes analysis). Expensive, opt in by selecting PM501.
 
 use super::{ArgKind, ConfidenceModel, CostClass, Gate, Pass, Rule, RuleDef, Severity, ThresholdKey};
 
@@ -26,7 +26,7 @@ statements are ignored, stub files (`.pyi`) are skipped, and a copy never starts
 little is left), so runs of overloads are not reported. Duplicates must be kept in sync by hand \
 and drift apart.\n\n\
 Fix: extract the shared code into a function or base class.\n\n\
-Off unless `analysis.dupes = true` (token-window hashing across all first-party files).",
+Use `pymapper check --select duplicates` to enable token-window hashing across first-party files.",
     fix: "extract the {0} shared lines into one function (or base class) used by both copies",
     severity: Severity::Info,
     default_enabled: true,

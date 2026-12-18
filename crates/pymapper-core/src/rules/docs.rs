@@ -27,17 +27,19 @@ fn render(out: &mut String) -> std::fmt::Result {
         writeln!(out, "| PM{}xx | [{}](#{}) | {} |", cat.digit(), cat.title(), anchor(cat.title()), rules.len())?;
     }
     out.push_str("\nCodes PM000-PM099 and PM700-PM999 are unassigned.\n\n## All rules\n\n");
-    writeln!(out, "| code | name | severity | default | cost | confidence | summary |")?;
-    writeln!(out, "|------|------|----------|---------|------|------------|---------|")?;
+    writeln!(out, "| code | name | selector | severity | status | default | cost | confidence | summary |")?;
+    writeln!(out, "|------|------|----------|----------|--------|---------|------|------------|---------|")?;
     for def in super::all() {
         writeln!(
             out,
-            "| [PM{:03}](#pm{:03}-{}) | `{}` | {} | {} | {} | {} | {} |",
+            "| [PM{:03}](#pm{:03}-{}) | `{}` | `{}` | {} | {} | {} | {} | {} | {} |",
             def.code,
             def.code,
             def.name,
             def.name,
+            def.group(),
             def.severity.as_str(),
+            if def.preview() { "preview" } else { "stable" },
             default_cell(def),
             def.cost.as_str(),
             match def.confidence {
@@ -56,11 +58,13 @@ fn render(out: &mut String) -> std::fmt::Result {
     Ok(())
 }
 
-fn default_cell(def: &RuleDef) -> String {
-    match (def.default_enabled, def.gate.key()) {
-        (false, _) => "off".to_owned(),
-        (true, None) => "on".to_owned(),
-        (true, Some(key)) => format!("needs `{key}`"),
+fn default_cell(def: &RuleDef) -> &'static str {
+    if !def.default_enabled || def.gate != Gate::None {
+        "off"
+    } else if def.preview() {
+        "with `--preview`"
+    } else {
+        "on"
     }
 }
 
@@ -69,12 +73,10 @@ fn rule_section(out: &mut String, def: &RuleDef, defaults: &Thresholds) -> std::
     writeln!(out, "{}.\n", def.summary)?;
     writeln!(out, "- Message: `{}`", message_shape(def))?;
     writeln!(out, "- Severity: {}", def.severity.as_str())?;
-    let enabled = match (def.default_enabled, def.gate) {
-        (false, _) => "no (enable with `select` / `extend-select`)".to_owned(),
-        (true, Gate::None) => "yes".to_owned(),
-        (true, gate) => format!("yes, when `{} = true`", gate.key().unwrap_or_default()),
-    };
-    writeln!(out, "- Enabled by default: {enabled}")?;
+    writeln!(out, "- Default: {}", default_cell(def))?;
+    if let Some((issue, reason)) = def.limitation() {
+        writeln!(out, "- [Preview](../ISSUES.md#{issue}). {reason}")?;
+    }
     writeln!(out, "- Cost: {}", def.cost.as_str())?;
     for &key in def.thresholds {
         let what = match key.bound() {
@@ -166,21 +168,25 @@ one hundred.
 
 ## Selecting rules
 
-Rules are chosen in `[rules]` (or with `--select`, `--extend-select`, `--ignore`) by code
-prefix: `ALL`, `PM`, `PM1`, `PM10`, `PM101`. Without `select`, the rules marked \"on\" below
-run. When a rule matches both a select and an ignore selector, the more specific selector wins;
-on a tie, ignore wins. `per-file-ignores` disables rules in files matching a glob. A selector
-that matches no rule (`PM999`, anywhere in the rule options) is a usage error (exit 2) with a
-\"did you mean\" suggestion when one is close.
+`pymapper check` runs the stable rules marked **on**. Use `--all` for every stable rule,
+`--preview` to include default-enabled preview rules, or `--all --preview` for everything.
+Preview rules have known limitations. Each links to the relevant issue below.
 
-Expensive rules also need their `[analysis]` toggle (\"needs ...\" below): turning the toggle on
-enables them unless they are ignored. `pymapper check` does not run the dependency rules (PM6xx,
-`pymapper deps --check` runs them) or the contract rules PM302-PM304 without `[[contracts]]`. If
-none of the selected rules can run, `check` fails with exit 2 and says why; if some can, it warns
-about the skipped rules selected by code or category (`PM501`, `PM6`) and, whenever rules were
-selected explicitly (`ALL` included), its footer says how many rules ran and which were skipped
-(\"25 rules ran, 8 skipped (PM501: needs ...; ...)\"). Analyses whose rules
-are all disabled do not run at all.
+Use `--select` to replace the default set, `--extend-select` to add rules, and `--ignore`
+to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`), code
+(`PM401`), prefix (`PM4`, `PM40`) or broad selector (`ALL`, `PM`). Repeat a flag or join
+its selectors with commas. The same selectors work in the `[rules]` table.
+
+Specific selections opt into matching preview rules. For example, `--select deadcode`
+runs PM401–PM404, `--select imports` runs PM405, and `--select PM4` runs all five.
+`--select duplicates` enables the expensive duplicate analysis without a second flag.
+`--preview` alone skips that analysis. To include it in the default set, use
+`--extend-select duplicates` or `analysis.dupes = true`.
+
+The most specific matching selector wins. Named groups have the same priority as
+one-digit prefixes. On a tie, `ignore` wins. `per-file-ignores` disables rules in files
+matching a glob. Unknown selectors and selections with no runnable rules exit 2.
+PM302–PM304 need `[[contracts]]`. Analyses whose rules are all disabled do no work.
 
 ## Thresholds
 

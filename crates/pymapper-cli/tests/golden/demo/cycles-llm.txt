@@ -1,6 +1,6 @@
-# pymapper cycles
+# pymapper analyze cycles
 root: . · 1 import cycle
-Graph: first-party imports, TYPE_CHECKING imports excluded, as PM301. Kinds: top-level runs on import; inside a function, try and conditional imports are deferred or guarded, so a cycle closed only by them is usually harmless.
+Graph: first-party imports, TYPE_CHECKING imports excluded, as PM301. Lazy, local, try and conditional imports can defer or guard an edge.
 Not import edges: importlib.import_module / __import__ with computed names, imports in notebooks and C extensions.
 
 ## Cycle 1: 2 modules, eager (every edge runs on import)

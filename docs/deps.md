@@ -1,56 +1,36 @@
-# `pymapper deps`
+# Inspecting dependencies
 
-`pymapper deps [PATHS]` lists the third-party distributions of the project's virtualenv, how
-much of each the first-party code uses, and with `--score` a scorecard per distribution: size,
-complexity, hotspots, maintainability, coupling and a letter grade. It is information for
-humans and agents choosing, auditing or replacing dependencies; it never produces findings and
-always exits 0 (2 only for usage and fatal errors, as `check`).
+Run `pymapper check --select dependencies` to find packaging issues, or
+`pymapper analyze deps` to inspect usage and optional scorecards. The latter
+reads the virtual environment and exits 0 on success, regardless of grades.
 
-`pymapper deps --check [PATHS]` instead runs the dependency-hygiene rules PM601-PM604
-(undeclared, unused, private and transitive-only dependencies) and reports findings exactly
-like `check`; see [Hygiene](#hygiene---check).
-
+```bash
+pymapper check --select dependencies
+pymapper analyze deps --score
+pymapper analyze deps src/api --all --output-format json
 ```
-$ pymapper deps --score
-distribution  version  grade  score      loc  hot/kloc    mi   cc  deps  importers  api used  loc reached
-...
-PyYAML        6.0.3    C       61.2     5923       7.8  51.4  3.3     0         42     5/381  721/5923 (12%)
-requests      2.34.2   C       69.8     6385       3.8  48.3  2.9     8          6     4/208  3689/6385 (58%)
-rich          13.9.4   D       53.7    26607       4.3  46.0  2.7     6         10    18/586  15817/26607 (59%)
-tenacity      8.5.0    B       82.5     2075       1.6  58.6  1.8     3         11     20/73  922/2075 (44%)
-torch         2.13.0   D       48.9  1233764       4.5  41.9  3.0    92          1    3/7041  273667/1314561 (21%)
-...
-
-115 of 491 distributions used by first-party code (1803 first-party files); --all lists every one.
-Scorecards: 1 computed, 490 cached.
-```
-
-(Rows taken from a real run on a project with 491 installed distributions; the column widths
-of the real table follow its longest name.)
 
 ## Loading
 
-The project is loaded exactly as `pymapper check --deps` loads it (the same project root,
-configuration, import roots, walk and cache, see [`cli.md`](cli.md)): third-party code is
-always loaded (`--deps` semantics; `--no-deps` is ignored with a warning), the stdlib only
-with `--stdlib` / `include-stdlib`. Without a virtualenv the import roots warn and the list is
-empty. The whole program is resolved (imports and calls), third-party code included.
+`analyze deps` uses the project and cache selected by the [CLI](cli.md#project-root).
+It always loads installed third-party code. Supply `--venv DIR` to choose a virtual
+environment and `--include-stdlib` to also load the standard library. With no
+virtual environment the list is empty and Pymapper warns on stderr.
 
-Positional `PATHS` restrict which first-party files count as users: `pymapper deps src/api`
-shows what the code under `src/api` uses. The whole project is loaded either way, and a path
-covering the project root filters nothing. A path that does not exist is a usage error.
+Positional paths restrict which first-party files count as users. For example,
+`pymapper analyze deps src/api` reports usage by files under `src/api`. Imports
+and calls are still resolved across the project.
 
 ## Flags
 
-| flag | meaning |
-|------|---------|
-| `--score` | add the scorecard columns (JSON: a `scorecard` object per distribution) |
-| `--all` | list every distribution, not only those first-party code imports or calls |
-| `--format human\|llm\|concise\|json`, `--llm` | output format (`--output-format`, config `output-format`; `--llm` = `--output-format llm`); `sarif` and `github` are usage errors |
-| `--check` | run the dependency-hygiene rules PM601-PM604 instead of listing ([Hygiene](#hygiene---check)); every format |
-| `--baseline FILE`, `--save-baseline FILE` | with `--check`: as for `check` |
-| `--stats` | phase timings (`deps.usage`, `deps.score`, ...), counters and peak RSS on stderr |
-| configuration flags | as for `check` (`--venv`, `--cache-dir`, `--no-cache`, `-j`, `--set`, `--config`, ...) |
+| Flag of `analyze deps` | Effect |
+|---|---|
+| `--score` | Add the scorecard columns and a JSON `scorecard` object. |
+| `--all` | Show every distribution, including ones with no observed use. |
+| `--output-format FORMAT` | Choose `human`, `concise`, `llm` or `json`. |
+| `--llm` | Group by usage and give caveats about static analysis. |
+| `--limit N` | Limit the agent report to N items. Use 0 for all items. |
+| `--stats` | Print timings, counters and peak RSS on stderr. |
 
 ## Usage columns
 
@@ -60,7 +40,7 @@ Computed on every run (never cached), from the first-party files in `PATHS`:
 |---------------------|---------|
 | `importers` | first-party files importing the distribution (`import_rows`: their import rows) |
 | `modules_used` (JSON) | distinct packages / modules of it imported directly |
-| `api used` / `api_used` | distinct classes and functions of it referenced directly: targets of `from m import name` and of call edges from first-party code; with `--score`, out of its public API (`public_api`) |
+| `api used` / `api_used` | distinct classes and functions imported or called from first-party code, including private names. With `--score`, the denominator counts public names only, so this ratio can exceed 1 |
 | `call_sites` (JSON) | call edges from first-party code into it (one per call site and target) |
 | `loc reached` / `loc_reached`, `loc` | lines of its code reachable from first-party code, out of all its loaded lines (stubs included) |
 
@@ -126,58 +106,38 @@ reported but not graded.
 
 ## JSON
 
-One document with the conventions of `check`'s JSON (schema `version` 2, `tool`, a list, a
-`summary`), one distribution per line, sorted by normalized name then version:
-
-```
-{"version":2,"tool":{"name":"pymapper","version":"0.3.0"},"distributions":[
-{"name":"requests","version":"2.34.2","loaded":true,"used":true,"importers":6,"import_rows":6,"modules_used":2,"api_used":4,"call_sites":9,"loc_reached":3689,"loc":6385,"scorecard":{"grade":"C","score":69.77,"files":19,"stub_files":0,"loc":6385,"code_lines":5029,"classes":52,"functions":247,"public_api":208,"cc_mean":2.89,"cc_max":25,"cognitive_mean":3.55,"cognitive_max":40,"nesting_max":5,"hotspots":19,"hotspot_density":3.78,"mi_mean":48.3,"mi_min":26.77,"internal_edges":59,"fan_out_mean":3.11,"fan_out_max":12,"cyclic_modules":0,"external_deps":8}},
-...
-],"summary":{"distributions":491,"used":115,"listed":115,"first_party_files":1803,"scorecards_computed":1,"scorecards_cached":490}}
+```bash
+pymapper analyze deps --score --output-format json
 ```
 
-`scorecard` is present with `--score` (`null` for a distribution without loaded code), and so
-are the `scorecards_*` counters. Reals have at most two decimals; fields are only ever added
-within a version.
+Schema version 2 contains `tool`, `distributions` and `summary`. Distributions are
+sorted by normalised name then version. Each row includes `name`, `version`,
+`loaded`, `used` and the [usage fields](#usage-columns). With `--score`, the
+`scorecard` field is null for a distribution without loaded code. The summary
+counts distributions, used and listed distributions, first-party files and,
+if requested, computed and cached scorecards.
 
-## Hygiene (`--check`)
+## Hygiene
 
+`pymapper check` includes PM601 (undeclared dependencies) and PM603 (private
+imports) by default. PM602 (unused dependencies) joins the default set with
+`--preview`. Use `--select dependencies` to run all four checks, including PM604
+(transitive dependencies). When enabled, PM604 replaces PM601 for a dependency
+whose presence Pymapper can trace to a declared requirement.
+
+```bash
+pymapper check --select dependencies
+pymapper check --select PM601,PM603 --confidence 60
+pymapper check --select dependencies,cycles --output-format github
 ```
-$ pymapper deps --check
-...
-apps/shop-api/shop_api/listeners.py:10:6: PM601 `sqlalchemy` is provided by `SQLAlchemy`, which is not a declared dependency
-...
-apps/shop-api/pyproject.toml:14:5: PM602 dependency `gunicorn` is declared but never imported
-...
-src/shop-jobs/shop_jobs/inventory/records.py:5:6: PM603 `numpy.random._generator` is private to `numpy`
-...
-Found 490 findings in 262 files (1803 files checked).
-Not shown: 30 below min-confidence.
-```
 
-(Lines taken from a real run on a uv workspace of 15 project units; most of its PM601 findings
-are imports of distributions that a workspace member pulls in, which `--extend-select PM604`
-reports as transitive instead.)
+These [rules](rules.md#dependencies) share the ordinary `check` output formats,
+suppressions, baseline and exit codes. A path filter excludes findings when
+their location falls outside it. In particular, `pymapper check src` can hide
+unused dependency findings reported in a top-level `pyproject.toml`.
 
-`--check` runs the PM6xx rules ([`rules.md`](rules.md#dependencies)) with everything `check`
-has: the formats (`human`, `llm` / `--llm`, `concise`, `json`, `sarif`, `github`), the rule selection (`select`,
-`--select PM604`, ...), `per-file-ignores`, inline suppressions, the confidence gate,
-`--baseline` / `--save-baseline` / `baseline`, `--stats` and the exit codes (0 clean, 1
-findings at or above the gate, 2 usage or fatal error). Only the PM6xx rules run: selecting
-none of them is a usage error. `--check` conflicts with `--score` and `--all`. Positional
-`PATHS` filter the report as for `check`: the whole project is analysed, and findings in Python
-files and `pyproject.toml` files outside `PATHS` are dropped.
-
-`--check` reads the same `baseline` config key as `check`. The two commands report disjoint
-rules, so pointing both at one file makes `--save-baseline` from either overwrite the other's
-entries: give `deps --check` its own file on the command line (`--baseline deps-baseline.txt`)
-when `baseline` is set. Malformed `# pymapper: ignore[...]` comments in Python files are
-warned about by `check` only (`--check` applies the valid codes silently); those in
-`pyproject.toml` files are warned about by `--check`.
-
-The project is loaded as `check` loads it (third-party code only with `--deps`): imports are
-mapped to distributions through the venv's installed metadata either way, so `--check` needs
-no third-party parse and costs about as much as a `check` with only cheap rules.
+The checks read installed metadata without parsing third-party code. Use
+`--include-deps` only when you also need analysis of installed sources.
 
 ### Declarations
 
@@ -263,10 +223,10 @@ Measured numbers are in [`benchmarks.md`](benchmarks.md#deps-s61) (hygiene:
 the definitions and module edges of the scored distributions (19 ms on one thread, 5 ms on 14,
 for 491 distributions and 16.2M lines; 0.1 ms warm), usage one pass over the first-party imports and the call
 edges plus a BFS over the call and import graphs (20 ms). Loading the venv and resolving calls
-dominate, as for `check --deps`.
+dominate, as for `check --include-deps`.
 
-`--check` costs one pass over the first-party import rows (O(1) per row: 1 ms for 1,803 files,
+Dependency checking costs one pass over the first-party import rows (O(1) per row: 1 ms for 1,803 files,
 7.6 ms for 901k import rows) plus one TOML parse per unit; it loads no third-party code unless
-`--deps` is given, so a warm run takes about as long as a warm `check` (107-158 ms against
+`--include-deps` is given, so a warm run takes about as long as a warm `check` (107-158 ms against
 170 ms). PM604 adds the parallel reads of the `METADATA` of the distributions reachable from the
 declared ones (16 ms for 394 files).

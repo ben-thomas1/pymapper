@@ -1,0 +1,23 @@
+--- a/requests/_internal_utils.py
++++ b/requests/_internal_utils.py
+@@ -38,0 +39,4 @@
++def _normalise_header_key(key: str) -> str:
++    return key.strip().lower()
++
++
+--- a/requests/adapters.py
++++ b/requests/adapters.py
+@@ -135,0 +136,2 @@
++        connect_timeout: float | None = None,
++        read_timeout: float | None = None,
+--- a/requests/auth.py
++++ b/requests/auth.py
+@@ -12,0 +13 @@
++import secrets as _nonce_source
+--- a/requests/hooks.py
++++ b/requests/hooks.py
+@@ -17,0 +18,2 @@
++from .models import Response
++
+@@ -20 +21,0 @@
+-    from .models import Response

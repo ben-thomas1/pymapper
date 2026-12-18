@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":1, "symbol":"app:helper", "expected":"clean", "why":"Called by the live callback. Known false positive F3."},
+  {"rule":"PM401", "file":"app.py", "line":5, "symbol":"app:increment", "expected":"clean", "why":"map consumes this function as a value. Known false positive F3."},
+  {"rule":"PM401", "file":"app.py", "line":9, "symbol":"app:obsolete", "expected":"reported", "why":"Dead caller should not mask the callback reference."}
+]

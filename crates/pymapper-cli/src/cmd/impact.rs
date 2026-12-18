@@ -1,4 +1,4 @@
-//! `pymapper impact` subcommand: everything that transitively calls a symbol (what a change
+//! `pymapper analyze impact` subcommand: everything that transitively calls a symbol (what a change
 //! to it can break), with the modules importing it.
 //!
 //! ```text
@@ -19,7 +19,7 @@ use pymapper_core::query::{Impact, Query, Scratch};
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts, Side};
-use super::query::{QueryFlags, Session, WalkFlags, Writer, finish, import_site, llm};
+use super::query::{RowFlags, Session, WalkFlags, Writer, finish, import_site, llm};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -36,7 +36,7 @@ pub struct Args {
     #[command(flatten)]
     walk: WalkFlags,
     #[command(flatten)]
-    flags: QueryFlags,
+    flags: RowFlags,
 }
 
 /// Most affected modules named in the concise summary line.
@@ -47,7 +47,7 @@ const TOP_MODULES: usize = 3;
 const TOP_IMPORTERS: usize = 10;
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let s = Session::open("impact", args.flags, args.paths)?;
+    let s = Session::open("impact", args.flags.query, args.paths, args.flags.limit)?;
     let q = s.query();
     let target = match s.resolve(&q, "impact", &args.symbol)? {
         Ok(v) => v,
@@ -333,6 +333,6 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, imp
     }
     llm::trailer(w, c.rows.matched, c.rows.shown, c.rows.outside + outside, "affected symbols");
     let id = llm::qid_arg(w, target);
-    llm::next(w, &format!("`pymapper callers {id}` for the direct call sites · `pymapper explain {id}` for findings on it"));
+    llm::next(w, &format!("`pymapper analyze callers {id}` for the direct call sites · `pymapper explain {id}` for findings on it"));
     c
 }

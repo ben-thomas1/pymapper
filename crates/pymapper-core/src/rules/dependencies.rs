@@ -1,4 +1,4 @@
-//! PM6xx: dependency hygiene, run by `pymapper deps --check` (not `check`; see
+//! PM6xx: dependency hygiene, run by `pymapper check --select dependencies` (see
 //! `deps::hygiene`). Import names map to distributions via dist-info `top_level.txt` /
 //! `RECORD`, else a built-in name table, else a guess. Findings about a declared dependency
 //! (PM602) are located in the `pyproject.toml` that declares it.

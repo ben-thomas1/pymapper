@@ -48,6 +48,9 @@ impl<'r, 'a> Writer<'r, 'a> {
         let members = self.g.of(item);
         let first = members[0];
         self.id(first, out);
+        if members.iter().any(|&pos| self.f(pos).rule.def().preview()) {
+            out.str("[preview] ");
+        }
         match item.section {
             COMPLEXITY | COUPLING if self.fs[first as usize].symbol != SymbolId::NONE => self.metrics(members, out),
             DUPLICATION if self.fs[first as usize].rule == DUPLICATE_CODE => self.pair(first, out),
@@ -203,7 +206,7 @@ impl<'r, 'a> Writer<'r, 'a> {
             self.explain(members[0], out);
         } else {
             r.symbol_id(first, &mut self.sym);
-            out.str("pymapper callers ");
+            out.str("pymapper analyze callers ");
             out.bytes(&self.sym);
             out.byte(b'\n');
         }

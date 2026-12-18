@@ -25,3 +25,9 @@ __pycache__/
 .env
 .env.*
 *.log
+
+# Reproducible third-party evaluation copies. Track manifests and edits only.
+/tests/evaluation/medium/requests/source/
+/tests/evaluation/medium/requests/pristine/
+/tests/evaluation/large/*/source/
+/tests/evaluation/large/*/pristine/

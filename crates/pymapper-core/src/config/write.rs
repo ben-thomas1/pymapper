@@ -1,4 +1,4 @@
-//! Serialises a [`Config`] in `pymapper.toml` syntax (for `pymapper config` and round-trip
+//! Serialises a [`Config`] in `pymapper.toml` syntax (for `check --show-settings` and round-trip
 //! tests). Non-UTF-8 path bytes are written lossily.
 
 use std::fmt::{Display, Write};
@@ -30,6 +30,7 @@ pub(super) fn to_toml(c: &Config) -> String {
     w.str("color", c.color.as_str());
     w.raw("limit", c.limit);
     w.raw("min-confidence", c.min_confidence);
+    w.raw("preview", c.preview);
     if let Some(v) = &c.baseline {
         w.path("baseline", v);
     }

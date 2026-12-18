@@ -1,6 +1,6 @@
 //! Strict application of a TOML document onto a [`Config`].
 //!
-//! Each source (file or `--set` fragment) is parsed into toml's spanned document and walked by
+//! Each source (file or `--config` fragment) is parsed into toml's spanned document and walked by
 //! hand: only keys present in the source are written, so sources layer key by key (arrays and
 //! the `contracts` list are replaced whole). Every problem is recorded as a [`Diagnostic`] and the
 //! walk continues, so one run reports all errors of a source.
@@ -40,6 +40,7 @@ pub(super) const ROOT_KEYS: &[&str] = &[
     "color",
     "limit",
     "min-confidence",
+    "preview",
     "baseline",
     "presets",
     "rules",
@@ -76,7 +77,7 @@ pub(super) const FORBIDDEN_KEYS: &[&str] = &["source", "forbidden"];
 pub(super) const INDEPENDENCE_KEYS: &[&str] = &["modules"];
 
 /// Every table and its keys (`""` is the root). Drives cross-table hints and the template test.
-pub(super) const TABLES: &[(&str, &[&str])] = &[
+pub const TABLES: &[(&str, &[&str])] = &[
     ("", ROOT_KEYS),
     ("rules", RULES_KEYS),
     ("thresholds", THRESHOLD_KEYS),
@@ -131,6 +132,16 @@ pub(super) fn pyproject_has_section(text: &str) -> Option<bool> {
     Some(tool_pymapper(doc.get_ref()).is_some())
 }
 
+/// The first CLI used a dotfile with these three tables and no other options.
+/// Mixed or malformed documents still go through normal validation.
+pub(super) fn legacy_dotfile(text: &str) -> bool {
+    let Ok(doc) = DeTable::parse(text) else { return false };
+    let t = doc.get_ref();
+    t.iter().count() == 3 && ["report", "dead_code", "graph"].iter().all(|key| {
+        get(t, key).is_some_and(|v| matches!(v.get_ref(), DeValue::Table(_)))
+    })
+}
+
 fn tool_pymapper<'a, 'i>(doc: &'a DeTable<'i>) -> Option<&'a Value<'i>> {
     let tool = get(doc, "tool")?;
     match tool.get_ref() {
@@ -162,7 +173,7 @@ fn join(prefix: &str, key: &str) -> String {
 struct Ctx<'s, 'd> {
     src: &'s Source<'s>,
     diags: &'d mut Vec<Diagnostic>,
-    /// Top-level keys (`pymapper.toml`, `--set`) rather than `[tool.pymapper]` of a pyproject.
+    /// Top-level keys (`pymapper.toml`, `--config`) rather than `[tool.pymapper]` of a pyproject.
     standalone: bool,
 }
 
@@ -435,6 +446,7 @@ fn apply_root(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "exclude" => set(&mut cfg.exclude, cx.string_list(key, v)),
             "extend-exclude" => set(&mut cfg.extend_exclude, cx.string_list(key, v)),
             "respect-gitignore" => set(&mut cfg.respect_gitignore, cx.bool(key, v)),
+            "preview" => set(&mut cfg.preview, cx.bool(key, v)),
             "include-deps" => set(&mut cfg.include_deps, cx.bool(key, v)),
             "include-stdlib" => set(&mut cfg.include_stdlib, cx.bool(key, v)),
             "venv" => set(&mut cfg.venv, cx.path(key, v).map(Some)),

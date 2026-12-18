@@ -1,4 +1,4 @@
-//! `pymapper callees` subcommand: what a symbol calls (and, with `--depth`, what those call).
+//! `pymapper analyze callees` subcommand: what a symbol calls (and, with `--depth`, what those call).
 //! The arguments and the implementation are `callers`'s, walking forward edges.
 
 use std::process::ExitCode;

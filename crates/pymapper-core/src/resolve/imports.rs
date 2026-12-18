@@ -85,7 +85,7 @@ pub mod res_flags {
     pub const CONDITIONAL: u8 = 1 << 1;
     /// Guarded by `except ImportError` / `ModuleNotFoundError`.
     pub const TRY: u8 = 1 << 2;
-    /// Inside a function or class body (runs when called / at class creation).
+    /// Explicitly lazy (PEP 810), or local to a function or class body.
     pub const LAZY: u8 = 1 << 3;
     /// `from m import *`.
     pub const STAR: u8 = 1 << 4;
@@ -282,7 +282,7 @@ impl Names<'_> {
         if fl & import_flags::TRY_IMPORT_ERROR != 0 {
             flags |= res_flags::TRY;
         }
-        if st.imports.scope[row] != 0 {
+        if fl & import_flags::LAZY != 0 || st.imports.scope[row] != 0 {
             flags |= res_flags::LAZY;
         }
         if fl & import_flags::STAR != 0 {

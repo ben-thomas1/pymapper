@@ -15,17 +15,26 @@ use pymapper_core::resolve::{Confidence, ResolvedCalls, resolve_calls};
 use pymapper_core::timing;
 
 use super::render::{Writer, finish};
-use crate::cmd::config::ConfigArgs;
+use crate::cmd::config::LoadArgs;
 use crate::pipeline::{self, Project, warn};
 
 /// Flags shared by every query subcommand.
 #[derive(clap::Args)]
 pub struct QueryFlags {
     #[command(flatten)]
-    pub config: ConfigArgs,
+    pub config: LoadArgs,
     /// Print phase timings, counters and peak RSS to stderr.
     #[arg(long)]
     pub stats: bool,
+}
+
+#[derive(clap::Args)]
+pub struct RowFlags {
+    #[command(flatten)]
+    pub query: QueryFlags,
+    /// Maximum rows to display (0 = all).
+    #[arg(long, value_name = "N")]
+    pub limit: Option<u32>,
 }
 
 /// Flags of the call graph walks (`callers`, `callees`, `impact`).
@@ -135,23 +144,13 @@ impl Session {
     /// Loads the configuration and the whole program exactly as `check` does (`paths` filter
     /// the output only), then resolves calls. Configuration errors, paths that do not exist
     /// and the `sarif` / `github` formats are usage errors.
-    pub fn open(name: &str, flags: QueryFlags, paths: Vec<PathBuf>) -> anyhow::Result<Session> {
-        Self::open_with(name, flags, paths, true)
-    }
-
-    /// As [`Session::open`] for a query whose output is never filtered (`path`): config and
-    /// project-root discovery start at `root` (default: the working directory).
-    pub fn open_at(name: &str, flags: QueryFlags, root: Option<PathBuf>) -> anyhow::Result<Session> {
-        Self::open_with(name, flags, root.into_iter().collect(), false)
-    }
-
-    fn open_with(name: &str, flags: QueryFlags, paths: Vec<PathBuf>, filter: bool) -> anyhow::Result<Session> {
+    pub fn open(name: &str, flags: QueryFlags, paths: Vec<PathBuf>, explicit_limit: Option<u32>) -> anyhow::Result<Session> {
         let t0 = Instant::now();
-        if flags.stats {
+        let stats = flags.stats || crate::verbose();
+        if stats {
             timing::enable(true);
         }
         let explicit = !paths.is_empty();
-        let explicit_limit = flags.config.limit;
         let loaded = timing::time("config", || flags.config.load(paths))?;
         let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
         pipeline::require_paths(&loaded.scope, true, None)?;
@@ -161,7 +160,7 @@ impl Session {
             OutputFormat::Human | OutputFormat::Concise => Mode::Text,
             OutputFormat::Llm => Mode::Llm,
             OutputFormat::Json => Mode::Json,
-            other => anyhow::bail!("`pymapper {name}` writes the human, llm, concise and json formats, not `{}`", other.as_str()),
+            other => anyhow::bail!("`pymapper analyze {name}` writes the human, llm, concise and json formats, not `{}`", other.as_str()),
         };
         let rows = match explicit_limit {
             Some(n) => n as usize,
@@ -179,10 +178,11 @@ impl Session {
             ));
         }
         // A path covering the whole project (`.` at the root) filters nothing.
-        if !filter || scope.iter().any(|s| root.starts_with(s)) {
+        if scope.iter().any(|s| root.starts_with(s)) {
             scope.clear();
         }
-        let config = loaded.config;
+        let mut config = loaded.config;
+        config.analysis.config_evidence = false;
         pipeline::configure_threads(config.threads)?;
         let project = pipeline::load(&config, &root, None);
         let calls = resolve_calls(&project.index, &project.imports);
@@ -202,7 +202,7 @@ impl Session {
         }
         let nodes_in_scope = in_scope.as_deref().map_or_else(Vec::new, |s| scope_bits(&project.index, s));
         let json = mode == Mode::Json;
-        Ok(Session { t0, stats: flags.stats, config, root, project, calls, mode, json, cwd, row_limit, in_scope, nodes_in_scope })
+        Ok(Session { t0, stats, config, root, project, calls, mode, json, cwd, row_limit, in_scope, nodes_in_scope })
     }
 
     /// The query state (call graph built here, O(V + E)).

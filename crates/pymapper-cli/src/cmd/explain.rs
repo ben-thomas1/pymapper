@@ -16,9 +16,9 @@
 //!
 //! The ids match `check`'s for the same options: they are computed over the findings at or
 //! above the confidence gate (a baseline is not applied, so baselined findings stay
-//! explainable); findings below the gate get the ids `check --min-confidence 0` shows. Source
+//! explainable); findings below the gate get the ids `check --confidence 0` shows. Source
 //! lines are re-read from disk. Exit codes: 0 explained, 2 usage error, unknown or ambiguous
-//! target. Dependency findings (PM6xx) come from `deps --check` and are not covered.
+//! target. Dependency findings (PM6xx) come from `check --select dependencies` and are not covered.
 
 mod arch;
 mod complexity;
@@ -43,7 +43,7 @@ use pymapper_core::rules::{Arg, Category, Finding, Findings, SymbolId, reason_na
 
 use self::doc::{Doc, Sources};
 use super::check::{Input, Keep, Setup};
-use super::config::ConfigArgs;
+use super::config::{AnalysisArgs, load_overrides};
 use super::query::{Mode, Writer, finish};
 use crate::pipeline;
 
@@ -56,7 +56,13 @@ pub struct Args {
     /// start here.
     path: Option<PathBuf>,
     #[command(flatten)]
-    config: ConfigArgs,
+    config: AnalysisArgs,
+    /// Compact output for coding agents.
+    #[arg(long, conflicts_with = "output_format")]
+    llm: bool,
+    /// Output format (human, llm).
+    #[arg(long, alias = "format", value_name = "FORMAT")]
+    output_format: Option<OutputFormat>,
 }
 
 /// What every section renderer reads.
@@ -136,7 +142,20 @@ pub(crate) fn shell_word(s: &str) -> String {
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
-    let loaded = args.config.load(args.path.into_iter().collect())?;
+    let mut overrides = args.config.overrides(args.path.into_iter().collect());
+    overrides.output_format = if args.llm { Some(OutputFormat::Llm) } else { args.output_format };
+    // An explicit lookup should work even for a finding from a preview or opt-in pass.
+    if overrides.select.is_none() && overrides.extend_select.is_empty() {
+        if let Some((code, _)) = args.target.split_once('-')
+            && let Some(rule) = pymapper_core::rules::lookup_code(&code.to_ascii_uppercase())
+            && rule.code < 600
+        {
+            overrides.extend_select.push(rule.rule().to_string().parse()?);
+        } else if overrides.preview.is_none() {
+            overrides.preview = Some(true);
+        }
+    }
+    let loaded = load_overrides(&cwd, &overrides)?;
     let llm = match loaded.config.output_format {
         OutputFormat::Human | OutputFormat::Concise => false,
         OutputFormat::Llm => true,
@@ -150,6 +169,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let fps = project.fingerprints.take();
     let calls = resolve_calls(&project.index, &project.imports);
     let input = Input {
+        roots: None,
         ix: &project.index,
         imp: &project.imports,
         calls: Some(&calls),
@@ -201,7 +221,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         Some(Err(e)) => {
             let hint = match e {
                 FindError::NotFound if target.to_ascii_uppercase().starts_with("PM6") => {
-                    " (dependency findings come from `pymapper deps --check`; explain does not cover them yet)"
+                    " (dependency findings come from `pymapper check --select dependencies`; explain does not cover them yet)"
                 }
                 FindError::NotFound => {
                     " (the code changed since, or other options hide it: run `pymapper check` with the same options for current ids)"
@@ -320,7 +340,7 @@ fn head_details(cx: &Cx<'_>, doc: &mut Doc, pos: usize) {
         line.push_str(&format!(" ({})", reasons.join(", ")));
     }
     if f.confidence < cx.min_confidence {
-        line.push_str(&format!(" · below the gate {}: `check` hides it unless --min-confidence {}", cx.min_confidence, f.confidence));
+        line.push_str(&format!(" · below the gate {}: `check` hides it unless --confidence {}", cx.min_confidence, f.confidence));
     }
     doc.sub(&line);
 }
@@ -409,9 +429,9 @@ fn explain_symbol(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, target: &str) {
     }
     let id = qid_arg(ix, v);
     doc.next(&if hits.is_empty() {
-        format!("no findings on it; `pymapper callers {id}` and `pymapper impact {id}` before changing it")
+        format!("no findings on it; `pymapper analyze callers {id}` and `pymapper analyze impact {id}` before changing it")
     } else {
-        format!("`pymapper explain <id>` for one finding · `pymapper impact {id}` before changing it")
+        format!("`pymapper explain <id>` for one finding · `pymapper analyze impact {id}` before changing it")
     });
 }
 
@@ -509,9 +529,9 @@ fn next_step(cx: &Cx<'_>, doc: &Doc, pos: usize) -> String {
     let f = cx.items[pos];
     let sym = Cx::node(f).map(|v| qid_arg(cx.ix, v));
     match (family(f), sym) {
-        (Family::DeadCode, Some(s)) => format!("run the Verify command, then delete it with what Effect lists · `pymapper callers {s}` to double-check"),
-        (Family::Complexity, Some(s)) => format!("`pymapper impact {s}` before refactoring · re-run `pymapper explain {}` afterwards", cx.ids[pos]),
-        (Family::Cycle | Family::Contract, _) => "`pymapper cycles --llm` for every cycle · `pymapper imports <module>` for one module's imports".to_owned(),
+        (Family::DeadCode, Some(s)) => format!("run the Verify command, then delete it with what Effect lists · `pymapper analyze callers {s}` to double-check"),
+        (Family::Complexity, Some(s)) => format!("`pymapper analyze impact {s}` before refactoring · re-run `pymapper explain {}` afterwards", cx.ids[pos]),
+        (Family::Cycle | Family::Contract, _) => "`pymapper analyze cycles --llm` for every cycle · `pymapper analyze imports <module>` for one module's imports".to_owned(),
         _ => format!("`pymapper check --llm {}` to see what is left", cx.root_arg(doc)),
     }
 }

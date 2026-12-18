@@ -1,0 +1,4 @@
+[
+  {"rule":"PM403", "file":"app.py", "line":5, "symbol":"app:Reader.read_row", "expected":"clean", "why":"Protocol describes a method on the input."},
+  {"rule":"PM403", "file":"app.py", "line":9, "symbol":"app:Memory.read_row", "expected":"clean", "why":"Called through the Reader parameter."}
+]

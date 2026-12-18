@@ -264,6 +264,9 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         push_str(b, def.name.as_bytes());
         key(b, "severity", false);
         push_str(b, def.severity.as_str().as_bytes());
+        if def.preview() {
+            b.extend_from_slice(b",\"preview\":true");
+        }
         key_u32(b, "confidence", u32::from(f.confidence));
         key(b, "path", false);
         if f.loc.file == FileId::NONE {

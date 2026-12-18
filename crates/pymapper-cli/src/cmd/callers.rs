@@ -1,4 +1,4 @@
-//! `pymapper callers` subcommand: who calls a symbol (and, with `--depth`, their callers).
+//! `pymapper analyze callers` subcommand: who calls a symbol (and, with `--depth`, their callers).
 //! Shares its implementation with `callees` ([`run_walk`]).
 //!
 //! ```text
@@ -15,7 +15,7 @@ use pymapper_core::query::{Query, Scratch, Walk};
 use pymapper_core::timing;
 
 use super::query::hops::{self, Side, WalkCounts};
-use super::query::{QueryFlags, Session, WalkFlags, Writer, finish, llm};
+use super::query::{RowFlags, Session, WalkFlags, Writer, finish, llm};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -35,7 +35,7 @@ pub struct Args {
     #[command(flatten)]
     walk: WalkFlags,
     #[command(flatten)]
-    flags: QueryFlags,
+    flags: RowFlags,
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
@@ -45,7 +45,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 /// `callers` / `callees`: one walk, rows, a summary line.
 pub fn run_walk(args: Args, side: Side) -> anyhow::Result<ExitCode> {
     let name = if side == Side::Callers { "callers" } else { "callees" };
-    let s = Session::open(name, args.flags, args.paths)?;
+    let s = Session::open(name, args.flags.query, args.paths, args.flags.limit)?;
     let q = s.query();
     let target = match s.resolve(&q, name, &args.symbol)? {
         Ok(v) => v,
@@ -155,8 +155,8 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: 
             short_name(w.ix, target),
             llm::root_arg(s)
         ),
-        Side::Callers => format!("`pymapper impact {id}` for everything that depends on it transitively · `--depth N` for callers of callers"),
-        Side::Callees => format!("`pymapper callees {id} --depth 2` to go deeper · `pymapper callers <callee>` for other users of a callee"),
+        Side::Callers => format!("`pymapper analyze impact {id}` for everything that depends on it transitively · `--depth N` for callers of callers"),
+        Side::Callees => format!("`pymapper analyze callees {id} --depth 2` to go deeper · `pymapper analyze callers <callee>` for other users of a callee"),
     };
     llm::next(w, &next);
     c

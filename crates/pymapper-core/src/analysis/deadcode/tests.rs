@@ -688,6 +688,7 @@ fn engine_selection_and_suppressions() {
          if __name__ == '__main__':\n    pass\n",
     )]);
     let mut cfg = Config::new(Path::new("/"));
+    cfg.preview = true;
     cfg.mode = Mode::Application;
     let m = cfg.entrypoint_matcher();
     let opts = DeadCodeOptions::from_config(&cfg, &m, None, &[]);
@@ -733,6 +734,7 @@ fn noqa_f401_suppresses_unused_imports_only() {
          if __name__ == '__main__':\n    pass\n",
     )]);
     let mut cfg = Config::new(Path::new("/"));
+    cfg.preview = true;
     cfg.mode = Mode::Application;
     let m = cfg.entrypoint_matcher();
     let opts = DeadCodeOptions::from_config(&cfg, &m, None, &[]);

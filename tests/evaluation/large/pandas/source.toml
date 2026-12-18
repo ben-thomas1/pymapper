@@ -1,0 +1,7 @@
+name = "pandas"
+version = "3.0.5"
+upstream = "https://pypi.org/project/pandas/3.0.5/"
+path = "pandas"
+license = "BSD-3-Clause"
+notices = ["pandas-3.0.5.dist-info/LICENSE"]
+sha256 = "c42da6fe25364be1ada2415c77c244054bf7b0c3548fe6e89a47283643cc1529"

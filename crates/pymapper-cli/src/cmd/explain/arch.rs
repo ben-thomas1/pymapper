@@ -14,7 +14,7 @@ use crate::cmd::cycles::{CycleRow, cycle_rows};
 
 /// Words for the deferring import flags, in display order.
 pub const FLAG_WORDS: [(u8, &str); 5] = [
-    (res_flags::LAZY, "inside a function"),
+    (res_flags::LAZY, "lazy or local"),
     (res_flags::TYPE_ONLY, "TYPE_CHECKING"),
     (res_flags::TRY, "try"),
     (res_flags::CONDITIONAL, "conditional"),
@@ -26,7 +26,7 @@ pub fn deferred_flags(flags: u8) -> bool {
     flags & (res_flags::TYPE_ONLY | res_flags::CONDITIONAL | res_flags::TRY | res_flags::LAZY) != 0
 }
 
-/// `top-level` or the deferring flags of an import (`inside a function, try`).
+/// `top-level` or the deferring flags of an import (`lazy or local, try`).
 pub fn kind_words(flags: u8) -> String {
     let mut out = String::new();
     if !deferred_flags(flags) {

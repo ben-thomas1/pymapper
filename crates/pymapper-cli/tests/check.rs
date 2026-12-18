@@ -55,7 +55,7 @@ impl Project {
     /// As [`Project::check_in`], without choosing the concise format.
     fn check_exact(&self, rel: &str, args: &[&str]) -> Run {
         let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-            .arg("check")
+            .args(["check", "--preview"])
             .args(args)
             .current_dir(self.dir.join(rel))
             .env_remove("VIRTUAL_ENV")
@@ -207,7 +207,7 @@ fn inline_suppressions_and_per_file_ignores() {
     // Test code is out of the metric rules by default.
     let r = p.check(&["--select", "PM101"]);
     assert_eq!(r.expect_code(1).codes(), ["PM101"]);
-    let r = p.check(&["--select", "PM101", "--set", "analysis.include-tests-in-metrics = true"]);
+    let r = p.check(&["--select", "PM101", "--config", "analysis.include-tests-in-metrics = true"]);
     assert_eq!(r.expect_code(1).codes(), ["PM101", "PM101"]);
     p.file("pymapper.toml", "[analysis]\ninclude-tests-in-metrics = true\n[rules.per-file-ignores]\n\"tests/\" = [\"PM1\"]\n");
     let r = p.check(&["--select", "PM101"]);
@@ -369,35 +369,23 @@ fn unknown_selectors_are_usage_errors() {
 #[test]
 fn selections_that_cannot_run() {
     let p = simple_project("cannot-run");
-    for (sel, needle) in [
-        ("PM6", "PM601-PM604: dependency rules are run by `pymapper deps --check`, not `check`"),
-        ("PM601", "PM601: dependency rules"),
-        ("PM501", "PM501: expensive, needs `analysis.dupes = true`"),
-        ("PM302", "PM302: no [[contracts]] are configured"),
-        ("PM5,PM6", "PM501: expensive"),
-    ] {
+    for sel in ["PM302", "PM303", "PM304", "contracts"] {
         let r = p.check(&["--select", sel]);
         r.expect_code(2);
-        assert!(r.stderr.contains("none of the selected rules can run in `check`"), "{sel}: {}", r.stderr);
-        assert!(r.stderr.contains(needle), "{sel}: {}", r.stderr);
-        assert!(r.stdout.is_empty(), "{sel}: {}", r.stdout);
+        assert!(r.stderr.contains("no [[contracts]] are configured"), "{sel}: {}", r.stderr);
+        assert!(r.stdout.is_empty());
+    }
+    for sel in ["PM6", "PM601", "PM501", "PM5,PM6", "PM1,PM501", "dependencies"] {
+        let r = p.check(&["--select", sel]);
+        r.expect_code(0);
+        assert!(!r.stdout.contains("skipped"), "{sel}: {}", r.stdout);
     }
     let r = p.check(&["--select", "PM1", "--ignore", "PM1"]);
     r.expect_code(2);
     assert!(r.stderr.contains("no rule is selected"), "{}", r.stderr);
-
-    // Some rules run: a warning naming the skipped ones, and the footer counts them.
-    let r = p.check(&["--select", "PM1,PM501"]);
-    r.expect_code(0);
-    assert!(r.stderr.contains("PM501 is selected but does not run") && r.stderr.contains("analysis.dupes"), "{}", r.stderr);
-    assert!(r.stdout.contains("7 rules ran, 1 skipped (PM501: needs `analysis.dupes = true`)."), "{}", r.stdout);
-    // `ALL` stays quiet on stderr but the footer lists every skipped rule.
     let r = p.check(&["--select", "ALL"]);
     r.expect_code(0);
-    assert!(!r.stderr.contains("does not run"), "{}", r.stderr);
-    for needle in ["8 skipped", "PM302-PM304: no [[contracts]]", "PM501: needs `analysis.dupes = true`", "PM601-PM604: run by `pymapper deps --check`"] {
-        assert!(r.stdout.contains(needle), "{needle}: {}", r.stdout);
-    }
+    assert!(r.stdout.contains("3 skipped (PM302-PM304: no [[contracts]])"), "{}", r.stdout);
     // `PM3` without contracts is a normal way to ask for cycles: no warning.
     let r = p.check(&["--select", "PM3"]);
     r.expect_code(0);
@@ -408,7 +396,7 @@ fn selections_that_cannot_run() {
     assert!(!r.stdout.contains("skipped"), "{}", r.stdout);
     // `--stats` lists the counts and reasons.
     let r = p.check(&["--select", "ALL", "--stats"]);
-    assert!(r.stderr.contains("rules_run") && r.stderr.contains("skipped PM501: expensive"), "{}", r.stderr);
+    assert!(r.stderr.contains("rules_run") && r.stderr.contains("skipped PM302-PM304: no [[contracts]]"), "{}", r.stderr);
 }
 
 #[test]
@@ -496,7 +484,7 @@ fn closed_stdout_is_not_an_error() {
     let many: String = (0..3000).map(|i| format!("from os import path as p{i}\n")).collect();
     p.file("app/__init__.py", "from app import many\n").file("app/many.py", &many);
     let mut child = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-        .args(["check", "--no-cache", "--output-format", "concise"])
+        .args(["check", "--preview", "--no-cache", "--output-format", "concise"])
         .current_dir(&p.dir)
         .env_remove("VIRTUAL_ENV")
         .stdout(std::process::Stdio::piped())
@@ -535,6 +523,7 @@ fn stat(stderr: &str, key: &str) -> u64 {
 #[test]
 fn third_party_code_is_loaded_with_deps_but_never_reported() {
     let p = simple_project("deps");
+    p.file("pyproject.toml", "[project]\nname = 'app'\nversion = '1'\ndependencies = ['foo']\n");
     p.file("app/util.py", "import foo\n\n\ndef helper():\n    return foo.bar()\n")
         .file(".venv/pyvenv.cfg", "home = /nonexistent/bin\nversion = 3.12.4\n")
         .file(".venv/lib/python3.12/site-packages/foo/__init__.py", COMPLEX.replace("tangled", "bar").as_str())
@@ -589,7 +578,7 @@ const DUPLICATED_BODY: &str = "\
 ";
 
 #[test]
-fn duplication_is_gated() {
+fn selecting_duplicates_enables_the_analysis() {
     let p = simple_project("dupes");
     let f = |name: &str| format!("def {name}(value, offset):\n{DUPLICATED_BODY}");
     p.file("app/one.py", &f("first")).file("app/two.py", &f("second")).file(
@@ -597,13 +586,13 @@ fn duplication_is_gated() {
         "from app.one import first\nfrom app.two import second\n\n\nif __name__ == '__main__':\n    first(1, 2)\n    second(1, 2)\n",
     );
     let r = p.check(&["--select", "PM501"]);
-    r.expect_code(2);
-    assert!(r.stderr.contains("PM501") && r.stderr.contains("analysis.dupes"), "{}", r.stderr);
-    let r = p.check(&["--select", "PM501", "--set", "analysis.dupes = true"]);
+    r.expect_code(1);
+    assert_eq!(r.stdout, p.check(&["--select", "duplicates"]).stdout);
+    let r = p.check(&["--select", "PM501", "--config", "analysis.dupes = true"]);
     r.expect_code(1);
     assert!(!r.codes().is_empty() && r.codes().iter().all(|c| *c == "PM501"), "{}", r.stdout);
     // Warm cache with fingerprints gives the same findings.
-    let again = p.check(&["--select", "PM501", "--set", "analysis.dupes = true"]);
+    let again = p.check(&["--select", "PM501", "--config", "analysis.dupes = true"]);
     assert_eq!(again.stdout, r.stdout);
 }
 
@@ -693,7 +682,7 @@ fn entrypoint_names_cover_a_whole_module() {
     let args = ["--no-cache", "--select", "PM401", "--mode", "application"];
     let r = p.check(&args);
     assert!(r.stdout.contains("libkg.api:public_tool"), "{}", r.stdout);
-    let r = p.check(&[&args[..], &["--set", "entrypoints.names = [\"libkg.api:*\"]"]].concat());
+    let r = p.check(&[&args[..], &["--config", "entrypoints.names = [\"libkg.api:*\"]"]].concat());
     assert!(!r.stdout.contains("libkg.api:"), "{}", r.stdout);
     assert!(r.stdout.contains("appkg.helpers:orphan"), "{}", r.stdout);
 }
@@ -928,7 +917,7 @@ fn entrypoint_patterns_that_match_nothing_warn() {
     let p = monorepo("ep-unmatched");
     let args = ["--no-cache", "--select", "PM401", "--mode", "application"];
     let set = "entrypoints.names = [\"libkg.api\", \"no_such_name\", \"pkg.gone:*\"]";
-    let r = p.check(&[&args[..], &["--set", set, "--set", "entrypoints.decorators = [\"never.used\"]"]].concat());
+    let r = p.check(&[&args[..], &["--config", set, "--config", "entrypoints.decorators = [\"never.used\"]"]].concat());
     // A bare module name means `module:*`.
     assert!(!r.stdout.contains("libkg.api:"), "{}", r.stdout);
     for pat in ["no_such_name", "pkg.gone:*", "never.used"] {
@@ -937,7 +926,7 @@ fn entrypoint_patterns_that_match_nothing_warn() {
     assert!(!r.stderr.contains("pattern `libkg.api`"), "{}", r.stderr);
     assert_eq!(r.stderr.matches("matches nothing").count(), 3, "{}", r.stderr);
     // No dead-code pass, no matching, no warning.
-    let r = p.check(&["--no-cache", "--select", "PM1", "--set", set]);
+    let r = p.check(&["--no-cache", "--select", "PM1", "--config", set]);
     assert!(!r.stderr.contains("matches nothing"), "{}", r.stderr);
 }
 

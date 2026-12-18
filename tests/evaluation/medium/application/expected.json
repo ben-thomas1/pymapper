@@ -1,0 +1,10 @@
+[
+  {"rule":"PM301", "file":"ledger/store.py", "line":4, "symbol":"ledger.store", "expected":"reported", "why":"Model and store import one another during initialisation."},
+  {"rule":"PM303", "file":"ledger/model.py", "line":3, "symbol":"ledger.model", "expected":"reported", "why":"The domain model now depends on persistence."},
+  {"rule":"PM401", "file":"ledger/store.py", "line":12, "symbol":"ledger.store:save_xml", "expected":"reported", "why":"Unused XML export stub."},
+  {"rule":"PM401", "file":"ledger/cli.py", "line":5, "symbol":"ledger.cli:main", "expected":"clean", "why":"Installed CLI entry point."},
+  {"rule":"PM403", "file":"ledger/model.py", "line":14, "symbol":"ledger.model:Entry.reset", "expected":"reported", "why":"No code resets entries."},
+  {"rule":"PM404", "file":"ledger/legacy.py", "line":1, "symbol":"ledger.legacy", "expected":"reported", "why":"The old format module has no importer."},
+  {"rule":"PM405", "file":"ledger/model.py", "line":3, "symbol":"ledger.model:load", "expected":"reported", "why":"The unused import also creates a cycle."},
+  {"rule":"PM602", "file":"pyproject.toml", "line":4, "symbol":null, "expected":"reported", "why":"The CLI reads JSON and never imports the declared YAML dependency."}
+]

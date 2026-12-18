@@ -64,7 +64,9 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary<'_>, out: 
     let limit = if opts.limit == 0 { usize::MAX } else { opts.limit as usize };
     let shown = g.items.len().min(limit);
     let notes = &summary.notes;
-    header(r, &g, opts, summary, shown, out);
+    if opts.footer {
+        header(r, &g, opts, summary, shown, out);
+    }
     if g.items.is_empty() {
         return;
     }
@@ -112,7 +114,9 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary<'_>, out: 
         out.str(if files.len() == 1 { " file" } else { " files" });
         out.str("). Use --limit 0 to show all, or --select <code> to narrow.\n");
     }
-    out.str(NEXT);
+    if opts.footer {
+        out.str(NEXT);
+    }
 }
 
 /// The header: command and root, dead-code modes, filter, counts and exit meaning, blind spots,
@@ -183,7 +187,7 @@ fn header(r: &Report<'_>, g: &Groups, opts: &Options, summary: &Summary<'_>, sho
         out.u32(hidden_below);
         out.str(" below confidence ");
         out.u32(u32::from(opts.min_confidence));
-        out.str(" not shown (--min-confidence 0 shows them)");
+        out.str(" not shown (--confidence 0 shows them)");
     }
     for (k, what) in [
         (summary.filter.suppressed, " suppressed"),
@@ -197,7 +201,7 @@ fn header(r: &Report<'_>, g: &Groups, opts: &Options, summary: &Summary<'_>, sho
         }
     }
     out.str(if gated > 0 { " · exit 1 = findings, not an error\n" } else { " · exit 0 = clean\n" });
-    out.str(if command.starts_with("deps") { DEPS_BLIND_SPOTS } else { CHECK_BLIND_SPOTS });
+    out.str(if command.contains("dependencies") { DEPS_BLIND_SPOTS } else { CHECK_BLIND_SPOTS });
     out.byte(b'\n');
     if !notes.skipped.is_empty() {
         out.str("Rules not run: ");

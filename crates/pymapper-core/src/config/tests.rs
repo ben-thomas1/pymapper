@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::parse::TABLES;
 use super::*;
 
 fn base() -> PathBuf {
@@ -416,6 +415,23 @@ fn selectors() {
 }
 
 #[test]
+fn named_selectors() {
+    let c = ok("preview = true\n[rules]\nselect = [\"deadcode\", \"imports\"]\nignore = [\"unused-import\"]\n");
+    assert!(c.preview);
+    assert_eq!(ok(&c.to_toml()), c);
+    assert_eq!(c.rules.ignore[0].to_string(), "PM405");
+    assert_eq!(c.rules.select.unwrap()[0].to_string(), "deadcode");
+    for &group in RuleGroup::ALL {
+        let sel = group.as_str().parse::<RuleSelector>().unwrap();
+        assert!(sel.is_explicit() && crate::rules::selector_is_known(sel));
+        for rule in crate::rules::all() {
+            assert_eq!(sel.matches(rule.code), rule.group() == group);
+        }
+    }
+    assert_eq!("cycels".parse::<RuleSelector>().unwrap_err().suggestion.as_deref(), Some("cycles"));
+}
+
+#[test]
 fn rule_enablement() {
     let sel = |v: &[&str]| v.iter().map(|s| s.parse().unwrap()).collect::<Vec<RuleSelector>>();
     let mut r = RuleConfig::default();
@@ -654,6 +670,28 @@ fn standalone_wins_over_pyproject_with_warning() {
 }
 
 #[test]
+fn dotfile_precedence_and_legacy_detection() {
+    let t = TempDir::new();
+    t.write("pymapper.toml", "threads = 1\n");
+    t.write(DOT_FILE, "threads = 2\n");
+    let l = load_in(&t.0, &Overrides::default());
+    assert_eq!(l.config.threads, 2);
+    assert_eq!(l.project.config_file.unwrap().0, t.0.join(DOT_FILE));
+    assert!(l.warnings[0].contains("takes precedence"));
+
+    let old = "[report]\nsort = \"cc\"\n[dead_code]\n[graph]\n";
+    t.write(DOT_FILE, old);
+    let l = load_in(&t.0, &Overrides::default());
+    assert_eq!(l.config.threads, 1);
+    assert!(l.warnings[0].contains("obsolete"));
+    assert!(load(&t.0, &Overrides { config_file: Some(DOT_FILE.into()), ..Overrides::default() }).is_err());
+    for invalid in [format!("preview = true\n{old}"), "[report]".to_owned(), "[report".to_owned()] {
+        t.write(DOT_FILE, &invalid);
+        assert!(load(&t.0, &Overrides::default()).is_err());
+    }
+}
+
+#[test]
 fn no_config_uses_nearest_pyproject_as_root() {
     let t = TempDir::new();
     t.write("pyproject.toml", "[project]\nname = \"x\"\n");
@@ -789,6 +827,9 @@ fn overrides_layer_over_file() {
         min_confidence: Some(90),
         output_format: Some(OutputFormat::Github),
         cache: Some(false),
+        preview: Some(true),
+        exclude: Some(vec!["cache".into()]),
+        respect_gitignore: Some(false),
         cache_dir: Some("cachehere".into()),
         include_deps: Some(true),
         include_stdlib: Some(true),
@@ -801,10 +842,10 @@ fn overrides_layer_over_file() {
     let sub = t.mkdir("sub");
     let l = load_in(&sub, &o);
     let c = &l.config;
-    // `--set` replaced one key of [thresholds]; the other file key survives.
+    // An inline override replaced one threshold and kept the other.
     assert_eq!(c.thresholds.max_mccabe, 12);
     assert_eq!(c.thresholds.max_nesting, 6);
-    // `--set` replaced the ignore array, then typed flags appended.
+    // An inline override replaced the ignore array, then typed flags appended.
     assert_eq!(c.rules.ignore.iter().map(ToString::to_string).collect::<Vec<_>>(), ["PM102", "PM103"]);
     assert_eq!(c.rules.select, Some(vec!["PM1".parse().unwrap()]));
     assert_eq!(c.rules.extend_select.len(), 1);
@@ -812,10 +853,12 @@ fn overrides_layer_over_file() {
     assert_eq!(c.min_confidence, 90);
     assert_eq!(c.output_format, OutputFormat::Github);
     assert!(!c.cache && c.include_deps && c.include_stdlib);
+    assert!(c.preview && !c.respect_gitignore);
+    assert_eq!(c.exclude, ["cache"]);
     // Typed path overrides resolve against the cwd.
     assert_eq!(c.cache_dir, sub.join("cachehere"));
     assert_eq!(c.venv, Some(sub.join("v")));
-    // Typed flags beat `--set`.
+    // Typed flags beat inline overrides.
     assert_eq!(c.mode, Mode::Application);
     assert_eq!(c.threads, 4);
     assert_eq!(c.extend_exclude, ["gen"]);
@@ -833,7 +876,7 @@ fn set_fragment_errors_name_their_source() {
     let ConfigError::Invalid { diagnostics } = &err else { panic!("{err}") };
     assert_eq!(diagnostics.len(), 2, "{diagnostics:#?}");
     assert!(diagnostics[0].origin.ends_with("pymapper.toml"));
-    assert_eq!(diagnostics[1].origin, "--set #2 `thresholds.max-mccab = 3`");
+    assert_eq!(diagnostics[1].origin, "--config #2 `thresholds.max-mccab = 3`");
     assert_eq!((diagnostics[1].line, diagnostics[1].col), (1, 12));
     assert_eq!(diagnostics[1].help.as_deref(), Some("did you mean `thresholds.max-mccabe`?"));
 }

@@ -34,9 +34,9 @@
 //! - Unresolved: a regular package prefix makes it [`ImportStatus::MissingModule`];
 //!   otherwise the top-level name is attributed to the stdlib, a distribution, or external.
 //! - Flags per row ([`res_flags`]): `TYPE_CHECKING` imports are type-only, conditional and
-//!   `try`/`except ImportError` imports are flagged, function-level imports are lazy, module
-//!   re-exports are marked (`__all__`, `import x as x`, public names of an `__init__` without
-//!   `__all__`).
+//!   `try`/`except ImportError` imports are flagged, explicit lazy and local imports carry
+//!   `LAZY`, and module re-exports are marked (`__all__`, `import x as x`, public names of
+//!   an `__init__` without `__all__`).
 //! - Module edges go from a file's node to the imported module (to the submodule for
 //!   `from pkg import sub`, to the named module for symbols, even when re-exported from
 //!   elsewhere: that is what runs at import time). Self edges are dropped. An edge keeps
@@ -74,7 +74,7 @@
 //!
 //! - Names: the scope itself, then enclosing *function* scopes (a class body is only searched
 //!   by code directly in it, so methods do not see class attributes), then the module (defs,
-//!   imports, assignments, star imports), then the builtins of Python 3.14. `global` jumps to
+//!   imports, assignments, star imports), then the builtins of Python 3.15. `global` jumps to
 //!   the module, `nonlocal` skips the own scope. A parameter or a variable without a usable
 //!   value shadows outer names (the call is unresolved). Several different bindings of the
 //!   name in one scope lower the confidence one level.

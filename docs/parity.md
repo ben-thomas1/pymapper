@@ -41,7 +41,29 @@ Not compared (no ruff equivalent, covered by unit and golden tests in `pymapper-
 bindings, `__all__`, global/nonlocal, evidence, suppressions, diagnostics, def/import/call
 flags, cognitive complexity, Halstead, nesting, LOC.
 
-## Results
+## Compatibility checks for 0.5.0
+
+These comparisons used the local Python installations on macOS and the pinned Ruff parser.
+Run `cargo xtask diff-ruff DIR` on each interpreter's `lib/python3.N` directory.
+
+| Input | Files | Compared | Definitions | Imports | Calls | Mismatches |
+|---|---:|---:|---:|---:|---:|---:|
+| tests/corpus | 52 | 52 | 129 | 63 | 190 | 0 |
+| CPython 3.12.13 | 1,081 | 1,081 | 24,424 | 10,060 | 82,288 | 0 |
+| CPython 3.13.5 | 1,043 | 1,043 | 24,394 | 10,040 | 83,013 | 0 |
+| CPython 3.14.11 | 1,877 | 1,872 | 84,376 | 17,279 | 399,869 | 2 |
+| CPython 3.15.3 | 2,065 | 2,060 | 89,361 | 18,888 | 428,411 | 2 |
+
+The 3.14 and 3.15 runs each exit 1 for one spelling difference in
+`test/test_traceback.py`. Ruff normalises `ｗｗｗ` to `www` and pymapper retains the original
+bytes. The comparison reports one missing and one extra call. Ruff skipped three non-UTF-8
+files and two syntax-error fixtures in each of these installations.
+
+The Python 3.15 run previously missed 85 imported names from `lazy import` and `lazy from`
+statements. All imports now match. Core tests separately cover the lazy flag, import
+aggregation, `lazy` as an ordinary identifier, new builtins and comprehension unpacking.
+
+## Earlier results
 
 Release build, 14-core Mac. Every mismatch found on the way was triaged; all were fixed in the
 core (see below) or are documented intentional differences.

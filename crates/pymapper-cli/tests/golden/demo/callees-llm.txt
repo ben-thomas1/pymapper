@@ -1,4 +1,4 @@
-# pymapper callees app:main
+# pymapper analyze callees app:main
 target: app:main (function, app.py:24) · root: . · 10 callees in 8 files (0 possible)
 Confidence: certain/likely = resolved call; possible = guessed from a unique method name; dispatch = base method to an override.
 Not call edges (results may be incomplete): functions passed as values (callbacks, registries), getattr/string dispatch, calls from C extensions and notebooks, and unresolved calls (52.8% of call sites).
@@ -29,4 +29,4 @@ receipt_lines:39 [certain] at app.py:32:21
 ## services/user_service.py (services.user_service)
 create_user:9 [certain] at app.py:26:5
 
-Next: `pymapper callees app:main --depth 2` to go deeper · `pymapper callers <callee>` for other users of a callee
+Next: `pymapper analyze callees app:main --depth 2` to go deeper · `pymapper analyze callers <callee>` for other users of a callee

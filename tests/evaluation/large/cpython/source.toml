@@ -1,0 +1,7 @@
+name = "cpython"
+version = "3.15.3"
+upstream = "https://github.com/python/cpython/tree/v3.15.3/Lib"
+path = "."
+license = "PSF-2.0"
+notices = ["LICENSE.txt"]
+sha256 = "bf50d3b771825de934d18ca1762de12399fb76d3a15828a8214e31beb98d47a7"

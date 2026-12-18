@@ -50,4 +50,4 @@ extract the 12 shared lines into one function (or base class) used by both copie
 ## Suppress
 add `# pymapper: ignore[PM501]` at the end of services/pricing.py:39
 
-Next: `pymapper explain <id>` for one finding · `pymapper impact services.pricing:receipt_lines` before changing it
+Next: `pymapper explain <id>` for one finding · `pymapper analyze impact services.pricing:receipt_lines` before changing it

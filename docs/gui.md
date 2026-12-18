@@ -446,7 +446,10 @@ for god classes, reusing the query's call graph) and dead code (with config-file
 is attached to its symbol, else to the innermost def at its line; a by-node permutation (4
 bytes per finding) gives a node's findings in O(log findings). Duplication (PM501) is not
 run: its fingerprints are only taken by an index load that asks for them, and the GUI's load
-does not (it would cost every start); use `pymapper check` for it.
+does not (it would cost every start). Use `pymapper check --select duplicates`
+for PM501 and `pymapper check --select dependencies` for the CLI-only PM6xx
+checks. Enable preview checks in project configuration to include dead code
+and import cycles in the findings list.
 
 ### Details and source
 

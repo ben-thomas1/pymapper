@@ -139,7 +139,7 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
     if module {
         doc.line(&format!("grep -rn {} {root} --exclude-dir=.venv  (dotted path in strings or config)", shell_word(&ix.qid_string(v))));
     } else {
-        doc.line(&format!("pymapper callers {}", qid_arg(ix, v)));
+        doc.line(&format!("pymapper analyze callers {}", qid_arg(ix, v)));
     }
 }
 

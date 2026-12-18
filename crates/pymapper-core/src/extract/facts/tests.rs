@@ -245,6 +245,26 @@ fn import_forms() {
 }
 
 #[test]
+fn lazy_imports_and_soft_keyword() {
+    let src = "\
+lazy import os.path as paths, sys
+import lazy; lazy from .tools import (make as build,
+    load)
+lazy = build()
+lazy()
+";
+    check_lines(src, "import",
+        "import 0:<module> L1:12 import os.path as paths [lazy]
+         import 0:<module> L1:30 import sys [lazy]
+         import 0:<module> L2:7 import lazy
+         import 0:<module> L2:38 from .tools import make as build [lazy]
+         import 0:<module> L3:4 from .tools import load [lazy]",
+    );
+    check_lines(src, "call", "call 0:<module> L4:7 build()\ncall 0:<module> L5:0 lazy()");
+    check_lines(src, "diag", "");
+}
+
+#[test]
 fn import_module_chain_is_stored_once_per_statement() {
     let src = "from a.b import c, d, e\n";
     let mut st = FactStore::new();

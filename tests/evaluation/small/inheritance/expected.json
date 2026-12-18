@@ -1,0 +1,5 @@
+[
+  {"rule":"PM403", "file":"app.py", "line":5, "symbol":"app:Writer.discard", "expected":"reported", "why":"No class or instance calls this method."},
+  {"rule":"PM402", "file":"app.py", "line":14, "symbol":"app:OldPrinter", "expected":"reported", "why":"The obsolete printer is never constructed or passed on."},
+  {"rule":"PM403", "file":"app.py", "line":2, "symbol":"app:Writer.render", "expected":"clean", "why":"Super call reaches the inherited implementation."}
+]

@@ -254,6 +254,8 @@ fn builtins_and_their_shadowing() {
     let src = "\
 def run(xs):
     print(len(xs))
+    sentinel('missing')
+    frozendict()
     return sorted(xs)
 
 def open(path):
@@ -265,6 +267,8 @@ def use():
     let fx = cfx(&[("mod.py", src)]);
     assert_eq!(fx.row("mod", "print"), "unresolved builtin");
     assert_eq!(fx.row("mod", "len"), "unresolved builtin");
+    assert_eq!(fx.row("mod", "sentinel"), "unresolved builtin");
+    assert_eq!(fx.row("mod", "frozendict"), "unresolved builtin");
     assert_eq!(fx.out("mod:use"), ["mod:open certain global"]);
 }
 

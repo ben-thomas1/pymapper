@@ -470,6 +470,17 @@ fn context_flags_and_edge_aggregation() {
 }
 
 #[test]
+fn explicit_lazy_imports() {
+    let t = TempDir::new("lazy");
+    t.file("a.py", "def f(): pass\n")
+        .file("b.py", "")
+        .file("user.py", "lazy from a import f\nlazy import b\nimport b\nlazy import profiling\n");
+    let fx = fixture(t.path());
+    assert_eq!(fx.rows("user"), s(&["1 symbol a:f [lazy]", "2 module b [lazy]", "3 module b", "4 stdlib profiling [lazy]"]));
+    assert_eq!(fx.edges("user"), s(&["a x1 [lazy]", "b x2"]));
+}
+
+#[test]
 fn attribution_of_unresolved_imports() {
     let t = TempDir::new("attr");
     t.file("pkg/__init__.py", "import numpy as np\n")

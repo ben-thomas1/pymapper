@@ -17,6 +17,49 @@ directory and measures with that binary. `--profile profiling` measures a build 
 tables for sampling profilers. `--use-current-exe` skips the build (tests use it; debug numbers
 mean nothing).
 
+## CLI 0.5.0 default checks
+
+Measured on a 14-core Apple M4 Pro with 48 GB of RAM, macOS, release builds
+and a warm OS filesystem cache. The test project combined Python 3.12–3.15
+standard library sources under separate import prefixes in one tree, including
+test files where installed. This gave 5,253 files and 2,714,328 lines. There
+was no active virtual environment or architecture contract.
+
+The table shows median wall time over nine runs per configuration, alternating
+executable order after one initial run. It includes process startup and writing
+the human report to a null sink. Each run used `--stats`. Each configuration
+had a separate cache, with all files hitting on warm runs. The initial cache
+write is shown separately as a single measurement.
+
+| Configuration | Rules run | Cache disabled | First cache write | Warm cache | Median peak RSS disabled / warm |
+|---|---:|---:|---:|---:|---:|
+| 0.4.0 defaults | 15 | 336.5 ms | 415.9 ms | 165.7 ms | 161 / 196 MB |
+| 0.5.0 defaults | 10 | 264.4 ms | 298.6 ms | 90.2 ms | 140 / 171 MB |
+| 0.5.0 `--preview --ignore PM6` | 15 | 337.3 ms | 432.4 ms | 173.8 ms | 163 / 203 MB |
+
+Default wall time fell 21% uncached and 46% warm. The main saving comes from
+skipping call resolution and dead-code analysis. Extraction still accounted
+for 194 ms of the 241 ms internal uncached time. With the earlier rule mix
+the new binary was within 1% uncached and about 5% slower warm end to end.
+Internal warm timings were 138.5 and 138.3 ms. The Python 3.15 changes also
+alter which imports are visible, so finding counts need not match across versions.
+
+A scale test with four separate copies of that tree gave 21,012 files and
+10,857,312 lines. With 0.5 defaults, medians over five runs after warm-up
+were **1.090 s** with caching disabled (825 ms in extraction, 401 MB peak)
+and **351 ms** warm (569 MB peak). The first cache write took 1.247 s.
+All runs reported 29,096 findings. This repeated-source test measures scaling,
+not accuracy on a unique 10-million-line project.
+
+To time your own tree, run the following with a release executable. On a
+clean project cache the second command populates it and the third reuses it.
+
+```sh
+time pymapper -C "$PROJECT" check --stats -n >/dev/null
+time pymapper -C "$PROJECT" check --stats >/dev/null
+time pymapper -C "$PROJECT" check --stats >/dev/null
+```
+
 ## How it measures
 
 - Each measured run is a fresh child process (`xtask bench-run --target T --root DIR`), which

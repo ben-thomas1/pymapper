@@ -17,7 +17,7 @@ fn demo() -> PathBuf {
 /// Runs `pymapper <args> --no-cache` in `cwd`; returns (exit code, stdout, stderr).
 pub fn run(cwd: &Path, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-        .args(args)
+        .arg("analyze").args(args)
         .arg("--no-cache")
         .current_dir(cwd)
         .env_remove("VIRTUAL_ENV")
@@ -56,7 +56,7 @@ fn llm_golden(name: &str, args: &[&str], code: i32) -> String {
     a.push("--llm");
     let (c, out, err) = run(&demo(), &a);
     assert_eq!(c, code, "{args:?}\nstdout:\n{out}\nstderr:\n{err}");
-    assert!(out.starts_with(&format!("# pymapper {}", args[0])), "{out}");
+    assert!(out.starts_with(&format!("# pymapper analyze {}", args[0])), "{out}");
     assert!(out.contains("\nNext: "), "{out}");
     assert!(!out.contains('\u{1b}'), "escape codes in llm output:\n{out}");
     golden(name, &out);
@@ -74,7 +74,7 @@ fn callers_and_callees() {
     assert!(out.contains("Not call edges"), "{out}");
     llm_golden("callers-capped-llm.txt", &["callers", "models.order:Order", "--limit", "2"], 0);
     let out = llm_golden("callees-llm.txt", &["callees", "app:main"], 0);
-    assert!(out.contains("# pymapper callees app:main\n"), "{out}");
+    assert!(out.contains("# pymapper analyze callees app:main\n"), "{out}");
 }
 
 #[test]
@@ -127,12 +127,10 @@ fn summary_most_called_skips_possible_edges() {
 }
 
 #[test]
-fn deps_and_config() {
+fn deps() {
     llm_golden("deps-llm.txt", &["deps"], 0);
     llm_golden("deps-score-llm.txt", &["deps", "--score"], 0);
-    let out = llm_golden("config-llm.txt", &["config"], 0);
-    assert!(out.contains("root: . · config file: pyproject.toml\n"), "{out}");
-    assert!(out.contains("\n[thresholds]\n"), "{out}");
+
 }
 
 #[test]

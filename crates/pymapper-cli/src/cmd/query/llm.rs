@@ -1,7 +1,7 @@
 //! Shared pieces of the llm mode of the query subcommands (`--llm`, design: ISSUES O4).
 //!
 //! ```text
-//! # pymapper callers services.pricing:calculate_price          header: command and argument
+//! # pymapper analyze callers services.pricing:calculate_price          header: command and argument
 //! target: services.pricing:calculate_price (function, services/pricing.py:6) · root: . · ...
 //! Not call edges: functions passed as values (callbacks), ...  blind spots of the command
 //!
@@ -9,7 +9,7 @@
 //! main [certain] at 31:11
 //!
 //! 3 more callers not displayed. Use --limit 0 to show all.     trailer (only when capped)
-//! Next: `pymapper impact ...`                                   next step
+//! Next: `pymapper analyze impact ...`                                   next step
 //! ```
 //!
 //! No colour, no alignment padding; the same input gives the same bytes.
@@ -21,7 +21,7 @@ use super::session::Session;
 
 /// `# pymapper <cmd> <args>` and a newline.
 pub fn header(w: &mut Writer<'_>, cmd: &str, args: &str) {
-    w.str("# pymapper ");
+    w.str("# pymapper analyze ");
     w.str(cmd);
     if !args.is_empty() {
         w.str(" ");

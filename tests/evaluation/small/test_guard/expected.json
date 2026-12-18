@@ -1,0 +1,3 @@
+[
+  {"rule":"PM401", "file":"api.py", "line":1, "symbol":"api:public_endpoint", "expected":"clean", "why":"A test runner in widget_test.py should leave the public library API live. Known false positive F1."}
+]

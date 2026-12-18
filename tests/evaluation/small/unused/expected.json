@@ -1,0 +1,4 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":5, "symbol":"app:unused", "expected":"reported", "why":"No caller or value reference."},
+  {"rule":"PM401", "file":"app.py", "line":1, "symbol":"app:used",   "expected":"clean",    "why":"Called under the main guard."}
+]

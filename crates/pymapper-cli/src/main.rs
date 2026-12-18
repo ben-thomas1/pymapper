@@ -1,91 +1,209 @@
-//! `pymapper`: find problems in Python codebases with whole-program analysis.
-//!
-//! Exit codes: 0 clean, 1 findings, 2 usage or fatal error.
+//! CLI entry point. Exit codes: 0 clean, 1 findings or no path, 2 usage or fatal error.
 
 mod cmd;
 mod pipeline;
 mod stats;
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
-use clap::{Parser, Subcommand};
+use anyhow::{Context, ensure};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use pymapper_core::config::{ColorChoice, Overrides};
 
-/// Exit code for a usage or fatal error (clap also uses 2 for usage errors).
 pub(crate) const EXIT_ERROR: u8 = 2;
 
 #[derive(Parser)]
-#[command(name = "pymapper", version, about = "Whole-program analysis for Python codebases")]
+#[command(name = "pymapper", version, about = "A fast whole-program analyser for Python.",
+    after_help = "For help with a specific command, see: pymapper help <command>.")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    #[command(flatten)]
+    globals: Globals,
 }
 
-/// Subcommands. The queries (`callers` to `summary`) share the whole-program load of `check`
-/// and its configuration flags (see `cmd::query`).
+#[derive(clap::Args)]
+#[group(multiple = true)]
+struct Globals {
+    /// Show progress and phase timings.
+    #[arg(short, long, global = true, help_heading = "Log levels", conflicts_with_all = ["quiet", "silent"])]
+    verbose: bool,
+    /// Print diagnostics without the check summary or warnings.
+    #[arg(short, long, global = true, help_heading = "Log levels", conflicts_with = "silent")]
+    quiet: bool,
+    /// Silence console output, preserving the exit status.
+    #[arg(short, long, global = true, help_heading = "Log levels")]
+    silent: bool,
+    #[command(flatten)]
+    paths: Paths,
+    /// Ignore configuration files.
+    #[arg(long, global = true, help_heading = "Global options")]
+    isolated: bool,
+    /// Control coloured output (auto, always, never).
+    #[arg(long, global = true, value_name = "WHEN", help_heading = "Global options")]
+    color: Option<ColorChoice>,
+}
+
+#[derive(Args)]
+struct Paths {
+    /// Change directory before resolving paths. Repeat to descend further.
+    #[arg(short = 'C', long, value_name = "DIR", help_heading = "Global options")]
+    directory: Vec<PathBuf>,
+    /// TOML configuration file or KEY=VALUE override. Repeat for multiple overrides.
+    #[arg(long, alias = "set", value_name = "CONFIG", help_heading = "Global options")]
+    config: Vec<String>,
+}
+
+// Clap propagates only the last subcommand's values for repeatable global options.
+// Collect these two at each level so e.g. -C repo check -C src descends twice.
+fn parse() -> Cli {
+    let mut command = Cli::command().mut_subcommands(|cmd| {
+        Paths::augment_args(cmd.mut_subcommands(Paths::augment_args))
+    });
+    let mut matches = command.get_matches_mut();
+    // Summary is the implicit query. Never silently drop its arguments before another query.
+    if let Some(analyze) = matches.subcommand_matches("analyze")
+        && let Some(sub) = analyze.subcommand_name()
+    {
+        let misplaced = command.find_subcommand("analyze").expect("registered query").get_arguments().any(|arg| {
+            let id = arg.get_id().as_str();
+            !arg.is_global_set() && !matches!(id, "directory" | "config")
+                && analyze.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+        });
+        if misplaced {
+            command.error(clap::error::ErrorKind::ArgumentConflict, format!("place query options after `analyze {sub}`")).exit();
+        }
+    }
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    while let Some((_, sub)) = matches.remove_subcommand() {
+        let paths = Paths::from_arg_matches(&sub).unwrap_or_else(|e| e.exit());
+        cli.globals.paths.directory.extend(paths.directory);
+        cli.globals.paths.config.extend(paths.config);
+        matches = sub;
+    }
+    cli
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Run rule checks and report findings.
+    /// Check a Python project for problems.
+    #[command(after_help = "Examples:\n  pymapper check --all --preview\n  pymapper check --select cycles --select deadcode\n  pymapper check src --output-format json")]
     Check(Box<cmd::check::Args>),
-    /// List the callers of a symbol, at their call sites.
-    Callers(Box<cmd::callers::Args>),
-    /// List the callees of a symbol, at their call sites.
-    Callees(Box<cmd::callees::Args>),
-    /// Show everything that transitively calls or imports a symbol: what a change can break.
-    Impact(Box<cmd::impact::Args>),
-    /// Find a shortest call (or import) chain from one symbol to another.
-    Path(Box<cmd::path::Args>),
-    /// List the module-level imports of a symbol, in and out, optionally rolled up to packages.
-    Imports(Box<cmd::imports::Args>),
-    /// List third-party distributions, how much first-party code uses each, and (--score)
-    /// their scorecards.
-    Deps(Box<cmd::deps::Args>),
-    /// Explain one finding (by id, e.g. PM401-3fa2) or every finding on a symbol: evidence,
-    /// source, what else is affected, how to verify and fix it.
+    /// Explain a rule or list all available rules.
+    Rule(cmd::rule::Args),
+    /// Explain a finding or symbol in the current project.
     Explain(Box<cmd::explain::Args>),
-    /// List import cycles (or, with --calls, the recursion through a symbol).
-    Cycles(Box<cmd::cycles::Args>),
-    /// Summarise the codebase: size per origin, resolution rates, cycles, top hotspots.
-    Summary(Box<cmd::summary::Args>),
-    /// Show the effective configuration, or print the commented template.
-    Config(Box<cmd::config::Args>),
+    /// Explore the structure and dependencies of a Python project.
+    #[command(subcommand_precedence_over_arg = true)]
+    Analyze(Box<Analyze>),
+    /// List or describe configuration options.
+    Config(cmd::config::Args),
+    /// Display pymapper's version.
+    Version,
+}
+
+#[derive(clap::Args)]
+struct Analyze {
+    #[command(subcommand)]
+    command: Option<Query>,
+    #[command(flatten)]
+    summary: cmd::summary::Args,
+}
+
+#[derive(Subcommand)]
+enum Query {
+    /// Summarise project size, resolution and hotspots (default).
+    Summary(cmd::summary::Args),
+    /// Find callers of a symbol.
+    Callers(cmd::callers::Args),
+    /// Find symbols called by a symbol.
+    Callees(cmd::callees::Args),
+    /// Find code affected by changing a symbol.
+    Impact(cmd::impact::Args),
+    /// Explore imports and dependents.
+    Imports(cmd::imports::Args),
+    /// Find a shortest call or import path.
+    Path(cmd::path::Args),
+    /// Inspect import cycles and recursion.
+    Cycles(cmd::cycles::Args),
+    /// Inspect installed dependencies, usage and scorecards.
+    Deps(cmd::deps::Args),
+}
+
+// One command per process. Resolve global CLI options before starting workers or watch mode.
+struct Settings {
+    overrides: Overrides,
+    quiet: bool,
+    verbose: bool,
+}
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+fn settings() -> &'static Settings {
+    SETTINGS.get().expect("global options set before dispatch")
+}
+
+fn quiet() -> bool {
+    settings().quiet
+}
+
+fn verbose() -> bool {
+    settings().verbose
+}
+
+fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    let g = cli.globals;
+    if g.silent {
+        use std::os::fd::AsRawFd;
+        let sink = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+        for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: sink is open, and no workers or output streams have started yet.
+            if unsafe { libc::dup2(sink.as_raw_fd(), fd) } < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+    }
+    for dir in g.paths.directory {
+        std::env::set_current_dir(&dir).with_context(|| format!("cannot change directory to {}", dir.display()))?;
+    }
+    let mut overrides = Overrides { color: g.color, isolated: g.isolated, ..Overrides::default() };
+    for arg in g.paths.config {
+        if arg.contains('=') {
+            overrides.set.push(arg);
+        } else {
+            ensure!(!g.isolated, "--isolated cannot be used with a configuration file");
+            ensure!(overrides.config_file.is_none(), "only one --config file may be supplied");
+            overrides.config_file = Some(arg.into());
+        }
+    }
+    SETTINGS.set(Settings { overrides, quiet: g.quiet || g.silent, verbose: g.verbose }).ok().expect("one invocation");
+    match cli.command {
+        Command::Check(args) => cmd::check::run(*args),
+        Command::Explain(args) => cmd::explain::run(*args),
+        Command::Rule(args) => cmd::rule::run(args),
+        Command::Config(args) => cmd::config::run(args),
+        Command::Version => cmd::config::print_text(concat!("pymapper ", env!("CARGO_PKG_VERSION"), "\n")),
+        Command::Analyze(args) => match args.command.unwrap_or(Query::Summary(args.summary)) {
+            Query::Summary(a) => cmd::summary::run(a),
+            Query::Callers(a) => cmd::callers::run(a),
+            Query::Callees(a) => cmd::callees::run(a),
+            Query::Impact(a) => cmd::impact::run(a),
+            Query::Path(a) => cmd::path::run(a),
+            Query::Imports(a) => cmd::imports::run(a),
+            Query::Cycles(a) => cmd::cycles::run(a),
+            Query::Deps(a) => cmd::deps::run(a),
+        },
+    }
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
-        Command::Check(args) => cmd::check::run(*args),
-        Command::Callers(args) => cmd::callers::run(*args),
-        Command::Callees(args) => cmd::callees::run(*args),
-        Command::Impact(args) => cmd::impact::run(*args),
-        Command::Path(args) => cmd::path::run(*args),
-        Command::Imports(args) => cmd::imports::run(*args),
-        Command::Deps(args) => cmd::deps::run(*args),
-        Command::Explain(args) => cmd::explain::run(*args),
-        Command::Cycles(args) => cmd::cycles::run(*args),
-        Command::Summary(args) => cmd::summary::run(*args),
-        Command::Config(args) => cmd::config::run(*args),
-    };
-    match result {
+    match run(parse()) {
         Ok(code) => code,
         Err(err) => {
-            // Ignore write failures: stderr may be closed and there is nowhere else to report.
-            let _ = writeln!(std::io::stderr().lock(), "pymapper: error: {}", error_chain(&err));
+            let _ = writeln!(std::io::stderr().lock(), "pymapper: error: {err:#}");
             ExitCode::from(EXIT_ERROR)
         }
     }
-}
-
-/// `err` and its causes joined by `: `, skipping a cause whose text the message already holds
-/// (errors that embed their source, such as `cannot read x: <io error>`).
-fn error_chain(err: &anyhow::Error) -> String {
-    let mut msg = err.to_string();
-    for cause in err.chain().skip(1) {
-        let c = cause.to_string();
-        if !msg.contains(&c) {
-            msg.push_str(": ");
-            msg.push_str(&c);
-        }
-    }
-    msg
 }

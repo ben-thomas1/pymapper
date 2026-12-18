@@ -32,20 +32,20 @@ use pymapper_core::resolve::Attribution;
 use pymapper_core::timing;
 use pymapper_core::watch::{self, Batch, Wait, WatchOptions, Watcher};
 
-use super::{Args, Done, Extra, Input, Setup, print_stats};
+use super::{Args, Done, Extra, Input, OutputArgs, Setup, print_stats};
 use crate::cmd::config::load_overrides;
 use crate::pipeline::{self, warn};
 
 /// Runs `check --watch` (see the module docs). Errors of the first load are fatal; later
 /// configuration errors are printed and the next change is awaited.
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    if args.stats {
+    if args.output.stats {
         timing::enable(true);
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let explicit = !args.paths.is_empty();
     let overrides = args.config.into_overrides(args.paths);
-    let tty = is_tty();
+    let tty = args.output.output_file.is_none() && !crate::quiet() && is_tty();
     let mut threads = false;
     let mut first = true;
     let mut batch = Batch::new();
@@ -66,6 +66,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             threads = true;
         }
         if DupesParams::from_engine(&setup.engine).is_some() {
+            if setup.plan.ran == 1 {
+                anyhow::bail!("duplication (PM501) cannot run in watch mode");
+            }
             warn(format_args!("duplication (PM501, `analysis.dupes`) is not checked in watch mode"));
         }
         let root = setup.root().to_path_buf();
@@ -75,17 +78,24 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         if tty {
             clear_screen();
         }
-        let done = session.check(&setup, t0, args.stats)?;
+        let done = session.check(&setup, t0, &args.output)?;
         status_line(format_args!("watching {} for changes (Ctrl-C to stop); checked in {} ms", root.display(), t0.elapsed().as_millis()));
         if done.closed {
             return Ok(ExitCode::from(done.status.code()));
         }
+        // The report can itself match a config-evidence glob. Resolve it after its first
+        // write so that a new path and a symlink both match the watcher's absolute paths.
+        let report = args.output.output_file.as_ref().map(|p| p.canonicalize()).transpose()
+            .context("cannot resolve watched output file")?;
         first = false;
         loop {
             match watcher.wait(&mut batch, None) {
                 Wait::Ready => {}
                 Wait::Timeout => continue,
                 Wait::Stopped => anyhow::bail!("file watching stopped unexpectedly"),
+            }
+            if !batch.rescan() && report.as_ref().is_some_and(|r| batch.paths().all(|p| p == r)) {
+                continue;
             }
             let t0 = batch.first_event().unwrap_or_else(Instant::now);
             let changes = watch::classify(&batch, session.program.index(), &root);
@@ -103,8 +113,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             if tty {
                 clear_screen();
             }
-            let done = session.check(&setup, t0, args.stats)?;
-            if args.stats {
+            let done = session.check(&setup, t0, &args.output)?;
+            if args.output.stats {
                 print_update(&st);
             }
             status_line(format_args!(
@@ -164,17 +174,18 @@ impl Session {
         Session { program, meta }
     }
 
-    fn check(&self, setup: &Setup, t0: Instant, stats: bool) -> anyhow::Result<Done> {
+    fn check(&self, setup: &Setup, t0: Instant, output: &OutputArgs) -> anyhow::Result<Done> {
         let m = &self.meta;
         let input = Input {
             ix: self.program.index(),
             imp: self.program.imports(),
             calls: self.program.calls(),
             units: &m.units,
+            roots: Some(&m.roots),
             config_evidence: m.config_evidence.as_ref(),
         };
-        let done = setup.check(&input, None, None, stats)?;
-        if stats {
+        let done = setup.check(&input, None, None, output)?;
+        if output.stats {
             let extra = Extra { cache: m.cache.as_ref(), walk_errors: m.walk_errors, config_evidence: m.config_evidence.as_ref() };
             print_stats(t0, setup, &input, &done, &extra);
         }
@@ -250,7 +261,9 @@ fn print_update(st: &UpdateStats) {
 }
 
 fn status_line(msg: std::fmt::Arguments<'_>) {
-    let _ = writeln!(io::stderr().lock(), "pymapper: {msg}");
+    if !crate::quiet() {
+        let _ = writeln!(io::stderr().lock(), "pymapper: {msg}");
+    }
 }
 
 fn is_tty() -> bool {

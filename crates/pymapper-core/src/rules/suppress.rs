@@ -30,7 +30,7 @@ pub struct SuppressionEntry {
 /// Why a code in a directive was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BadCodeKind {
-    /// Not `ALL` or `PM` followed by up to three digits (e.g. `E501`, `pm101`), or an empty
+    /// An invalid selector (e.g. `E501`, `pm101`), or an empty
     /// list (`ignore[]`).
     Malformed,
     /// Well-formed but selects no registered rule (e.g. `PM999`). It is still recorded.
@@ -69,7 +69,7 @@ pub fn parse_codes(line: u32, codes: Option<&[u8]>, out: &mut Vec<SuppressionEnt
             continue;
         }
         let len = code.len() as u32;
-        match selector_from_bytes(code) {
+        match std::str::from_utf8(code).ok().and_then(crate::config::parse_selector_exact) {
             Some(selector) => {
                 if !super::all().any(|d| selector.matches(d.code)) {
                     bad(BadCode { start, len, kind: BadCodeKind::Unknown });
@@ -99,19 +99,6 @@ fn trim_end(mut s: &[u8]) -> &[u8] {
         s = rest;
     }
     s
-}
-
-/// `ALL` or `PM` followed by zero to three digits (same syntax as config selectors).
-fn selector_from_bytes(code: &[u8]) -> Option<RuleSelector> {
-    if code == b"ALL" {
-        return Some(RuleSelector::All);
-    }
-    let digits = code.strip_prefix(b"PM")?;
-    if digits.len() > 3 || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let value = digits.iter().fold(0u16, |acc, &b| acc * 10 + u16::from(b - b'0'));
-    Some(RuleSelector::Prefix { value, digits: digits.len() as u8 })
 }
 
 /// Entries of one file: `entries[start..start + len]`, sorted by line.

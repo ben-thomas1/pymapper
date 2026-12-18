@@ -1,0 +1,4 @@
+[
+  {"rule":"PM501", "file":"invoices.py", "line":1, "symbol":"invoices:domestic", "expected":"reported", "why":"Same tax computation as overseas. First location of one pair."},
+  {"rule":"PM501", "file":"invoices.py", "line":14, "symbol":"invoices:overseas", "expected":"reported", "why":"Same tax computation as domestic. Second location of one pair."}
+]

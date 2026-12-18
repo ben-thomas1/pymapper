@@ -1,4 +1,4 @@
-//! `pymapper cycles` subcommand: import cycles of the project (or through one symbol's
+//! `pymapper analyze cycles` subcommand: import cycles of the project (or through one symbol's
 //! modules), and with `--calls` the call cycle (recursion) through a symbol.
 //!
 //! ```text
@@ -24,7 +24,7 @@ use pymapper_core::roots::Origin;
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts};
-use super::query::{Pair, QueryFlags, Session, WalkFlags, Writer, finish, import_site, llm, locate};
+use super::query::{Pair, RowFlags, Session, WalkFlags, Writer, finish, import_site, llm, locate};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -42,7 +42,7 @@ pub struct Args {
     #[command(flatten)]
     walk: WalkFlags,
     #[command(flatten)]
-    flags: QueryFlags,
+    flags: RowFlags,
 }
 
 /// What was searched.
@@ -52,7 +52,7 @@ enum Kind {
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let s = Session::open("cycles", args.flags, args.paths)?;
+    let s = Session::open("cycles", args.flags.query, args.paths, args.flags.limit)?;
     let q = s.query();
     let target = match &args.symbol {
         Some(text) => match s.resolve(&q, "cycles", text)? {
@@ -300,7 +300,7 @@ fn cmd_args(symbol: &Option<String>, calls: bool) -> String {
 }
 
 /// The llm rendering: one section per cycle with its witness and every witness edge at its
-/// import (call) site with its kind (top-level / inside a function / TYPE_CHECKING / try /
+/// import (call) site with its kind (top-level / lazy or local / TYPE_CHECKING / try /
 /// conditional) or confidence; import cycles also count the other edges between members.
 #[allow(clippy::too_many_arguments)]
 fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target: Option<NodeId>, hits: &[CycleHit], counts: &RowCounts, walk: &WalkOptions, arg: &str) {
@@ -331,7 +331,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
         } else {
             w.str(", TYPE_CHECKING imports excluded");
         }
-        w.str(", as PM301. Kinds: top-level runs on import; inside a function, try and conditional imports are deferred or guarded, so a cycle closed only by them is usually harmless.");
+        w.str(", as PM301. Lazy, local, try and conditional imports can defer or guard an edge.");
         w.end_line();
         llm::import_blind_spots(w);
     }
@@ -410,9 +410,9 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, kind: &Kind, target
     }
     llm::trailer(w, counts.matched, counts.shown, counts.outside, "cycles");
     let next = if calls {
-        "`pymapper callers <member>` to see who enters the recursion".to_owned()
+        "`pymapper analyze callers <member>` to see who enters the recursion".to_owned()
     } else if counts.matched == 0 {
-        "nothing to do; `pymapper cycles --calls --symbol <f>` finds recursion".to_owned()
+        "nothing to do; `pymapper analyze cycles --calls --symbol <f>` finds recursion".to_owned()
     } else {
         "break an edge by moving a top-level import into the function that uses it, or move the shared names to a module both can import · `pymapper check --select PM301 --llm` for the finding ids".to_owned()
     };

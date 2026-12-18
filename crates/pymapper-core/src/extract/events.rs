@@ -240,6 +240,8 @@ pub struct Import<'a> {
     pub star: bool,
     /// `from` form.
     pub from: bool,
+    /// Explicit `lazy import` or `lazy from` (PEP 810).
+    pub lazy: bool,
     /// The `import` / `from` keyword.
     pub keyword: Token,
     /// Line of `keyword` (differs from `pos.line` for names on continuation lines).

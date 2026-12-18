@@ -147,6 +147,12 @@ impl<V: Visitor> Parser<'_, V> {
     }
 
     fn simple_stmt(&mut self) {
+        // PEP 810: `lazy` remains an identifier unless it prefixes an import.
+        let first = self.peek(0);
+        let lazy = first.kind == K::Name && first.text(self.src) == b"lazy" && matches!(self.kind(1), K::Import | K::From);
+        if lazy {
+            self.bump();
+        }
         match self.kind(0) {
             K::Pass | K::Break | K::Continue => {
                 self.bump();
@@ -156,8 +162,8 @@ impl<V: Visitor> Parser<'_, V> {
                 self.expr(0);
             }
             K::Global | K::Nonlocal => self.decl_stmt(),
-            K::Import => self.import_stmt(),
-            K::From => self.import_from_stmt(),
+            K::Import => self.import_stmt(lazy),
+            K::From => self.import_from_stmt(lazy),
             _ => self.expr_stmt(),
         }
     }
@@ -206,7 +212,7 @@ impl<V: Visitor> Parser<'_, V> {
         n
     }
 
-    fn import_stmt(&mut self) {
+    fn import_stmt(&mut self, lazy: bool) {
         let keyword = self.bump();
         let stmt_line = self.pos(keyword.start).line;
         loop {
@@ -222,6 +228,7 @@ impl<V: Visitor> Parser<'_, V> {
                 level: 0,
                 star: false,
                 from: false,
+                lazy,
                 keyword,
                 stmt_line,
                 module_pos: pos,
@@ -233,7 +240,7 @@ impl<V: Visitor> Parser<'_, V> {
         }
     }
 
-    fn import_from_stmt(&mut self) {
+    fn import_from_stmt(&mut self, lazy: bool) {
         let keyword = self.bump();
         let stmt_line = self.pos(keyword.start).line;
         let mut level = 0u32;
@@ -268,6 +275,7 @@ impl<V: Visitor> Parser<'_, V> {
                 level,
                 star: true,
                 from: true,
+                lazy,
                 keyword,
                 stmt_line,
                 module_pos,
@@ -296,6 +304,7 @@ impl<V: Visitor> Parser<'_, V> {
                 level,
                 star: false,
                 from: true,
+                lazy,
                 keyword,
                 stmt_line,
                 module_pos,

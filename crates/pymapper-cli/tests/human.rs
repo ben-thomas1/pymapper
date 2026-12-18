@@ -14,7 +14,7 @@ fn demo() -> PathBuf {
 /// layout (`NO_COLOR`, `COLUMNS`) plus `env`; returns (exit code, stdout).
 fn check(args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pymapper"));
-    cmd.arg("check").arg("--no-cache").args(args).current_dir(demo());
+    cmd.args(["check", "--preview"]).arg("--no-cache").args(args).current_dir(demo());
     cmd.env_remove("VIRTUAL_ENV").env_remove("NO_COLOR").env_remove("COLUMNS");
     for (k, v) in env {
         cmd.env(k, v);
@@ -62,7 +62,7 @@ fn file_layout() {
 
 #[test]
 fn every_finding_with_duplicates() {
-    let args = ["--set", "analysis.dupes = true", "--min-confidence", "0"];
+    let args = ["--config", "analysis.dupes = true", "--confidence", "0"];
     let (_, out) = check(&args, &[]);
     golden("human-dupes-all.txt", &out);
     // The pair (two PM501 findings, one per copy) is one line; the cycle and the merged

@@ -1,4 +1,4 @@
-//! `pymapper path` subcommand: a shortest call (or `--imports`: import) chain from one symbol
+//! `pymapper analyze path` subcommand: a shortest call (or `--imports`: import) chain from one symbol
 //! to another.
 //!
 //! ```text
@@ -6,11 +6,9 @@
 //!   ──> one line per edge at its call site / import line ──> exit 0 found, 1 no path
 //! ```
 //!
-//! There are no positional paths: a chain is one fact and is never filtered. `--root` points
-//! config and project-root discovery at another directory.
+//! There are no positional paths: a chain is one fact and is never filtered. Use -C to change directory.
 
 use std::io;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pymapper_core::index::NodeId;
@@ -42,16 +40,12 @@ pub struct Args {
     /// Longest chain searched, in edges (default: unbounded).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     max_len: Option<u32>,
-    /// Start config and project-root discovery here (default: the working directory). Only
-    /// locates the project: the chain is never filtered.
-    #[arg(long, value_name = "DIR")]
-    root: Option<PathBuf>,
     #[command(flatten)]
     flags: QueryFlags,
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let s = Session::open_at("path", args.flags, args.root)?;
+    let s = Session::open("path", args.flags, Vec::new(), None)?;
     let q = s.query();
     let from = match s.resolve(&q, "path", &args.from)? {
         Ok(v) => v,
@@ -279,10 +273,10 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, from: NodeId, to: N
     }
     let (a, b) = (llm::qid_arg(w, from), llm::qid_arg(w, to));
     let next = match (found.is_some(), imports) {
-        (true, false) => format!("`pymapper callers {b}` for every caller of the end · `--edges likely` to skip guessed edges"),
-        (true, true) => format!("`pymapper imports {a}` for every import of the start · `pymapper cycles --symbol {a}` for cycles through it"),
-        (false, false) => format!("`pymapper path {a} {b} --imports` for an import chain · `pymapper callers {b}` for what does call it"),
-        (false, true) => format!("`pymapper imports {b} --direction in` for what imports the end"),
+        (true, false) => format!("`pymapper analyze callers {b}` for every caller of the end · `--edges likely` to skip guessed edges"),
+        (true, true) => format!("`pymapper analyze imports {a}` for every import of the start · `pymapper analyze cycles --symbol {a}` for cycles through it"),
+        (false, false) => format!("`pymapper analyze path {a} {b} --imports` for an import chain · `pymapper analyze callers {b}` for what does call it"),
+        (false, true) => format!("`pymapper analyze imports {b} --direction in` for what imports the end"),
     };
     llm::next(w, &next);
 }

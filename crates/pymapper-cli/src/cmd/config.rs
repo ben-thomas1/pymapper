@@ -1,218 +1,275 @@
-//! `pymapper config` subcommand, and [`ConfigArgs`]: the configuration flags shared by every
-//! subcommand that loads the config (flatten it into the subcommand's `Args`).
+//! Command-specific flags and effective configuration. Discovery and validation live in core.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context;
-use pymapper_core::config::{self, ColorChoice, GroupBy, Loaded, Mode, OutputFormat, Overrides, Preset, RuleSelector};
+use anyhow::{Context, bail};
+use pymapper_core::config::{self, GroupBy, Loaded, Mode, OutputFormat, Overrides, Preset, RuleSelector};
 
-/// Configuration flags. They override the discovered config file; see `pymapper config
-/// --template` for every option.
 #[derive(clap::Args, Debug, Default)]
-pub struct ConfigArgs {
-    /// Use this config file (pymapper.toml syntax, or a pyproject.toml with [tool.pymapper])
-    /// instead of discovering one.
-    #[arg(long, value_name = "FILE", help_heading = "Configuration")]
-    pub config: Option<PathBuf>,
-    /// Ignore all config files.
-    #[arg(long, conflicts_with = "config", help_heading = "Configuration")]
-    pub isolated: bool,
-    /// Override an option with a TOML fragment in pymapper.toml syntax, e.g.
-    /// --set 'thresholds.max-mccabe = 12' or --set 'mode = "library"'. Repeatable.
-    #[arg(long = "set", value_name = "TOML", help_heading = "Configuration")]
-    pub set: Vec<String>,
-    /// Rules to enable, replacing `rules.select` (comma-separated selectors: ALL, PM1, PM101).
-    #[arg(long, value_delimiter = ',', value_name = "SELECTORS", help_heading = "Configuration")]
-    pub select: Option<Vec<RuleSelector>>,
-    /// Rules to enable in addition to the selected ones.
-    #[arg(long, value_delimiter = ',', value_name = "SELECTORS", help_heading = "Configuration")]
-    pub extend_select: Vec<RuleSelector>,
-    /// Rules to disable (added to `rules.ignore`).
-    #[arg(long, value_delimiter = ',', value_name = "SELECTORS", help_heading = "Configuration")]
-    pub ignore: Vec<RuleSelector>,
-    /// Extra gitignore-style exclude glob, relative to the project root. Repeatable.
-    #[arg(long, value_name = "GLOB", help_heading = "Configuration")]
-    pub exclude: Vec<String>,
-    /// Enable framework presets (flask, fastapi, django, click, pytest, pydantic).
-    #[arg(long, value_delimiter = ',', value_name = "PRESETS", help_heading = "Configuration")]
-    pub preset: Vec<Preset>,
-    /// Output format: human (default), llm, concise, json, sarif, github.
-    #[arg(long, visible_alias = "format", value_name = "FORMAT", help_heading = "Output")]
-    pub output_format: Option<OutputFormat>,
-    /// Agent mode: a compact, prioritised report with ids, evidence and next steps (short for
-    /// --output-format llm).
-    #[arg(long, conflicts_with = "output_format", help_heading = "Output")]
-    pub llm: bool,
-    /// Group human output by category (default) or by file.
-    #[arg(long, value_name = "BY", help_heading = "Output")]
-    pub group_by: Option<GroupBy>,
-    /// Colour human output: auto (default; only on a terminal, honours NO_COLOR), always, never.
-    #[arg(long, value_name = "WHEN", help_heading = "Output")]
-    pub color: Option<ColorChoice>,
-    /// Maximum items printed: llm output (default 50) and query rows (default 200); 0 = no cap.
-    #[arg(long, value_name = "N", help_heading = "Output")]
-    pub limit: Option<u32>,
-    /// Minimum finding confidence (0-100) to report.
-    #[arg(long, visible_alias = "confidence", value_name = "N", value_parser = clap::value_parser!(u8).range(0..=100), help_heading = "Configuration")]
-    pub min_confidence: Option<u8>,
+pub struct ProjectArgs {
+    /// Replace built-in and configured exclusions with these globs.
+    #[arg(long, value_name = "GLOB", help_heading = "File selection")]
+    exclude: Option<Vec<String>>,
+    /// Add an exclusion without replacing the configured list.
+    #[arg(long, value_name = "GLOB", help_heading = "File selection")]
+    extend_exclude: Vec<String>,
+    /// Respect ignore files (default).
+    #[arg(long, overrides_with = "no_respect_gitignore", hide_short_help = true, help_heading = "File selection")]
+    respect_gitignore: bool,
+    /// Include paths ignored by Git.
+    #[arg(long, overrides_with = "respect_gitignore", hide_short_help = true, help_heading = "File selection")]
+    no_respect_gitignore: bool,
+    /// Analyse installed third-party code.
+    #[arg(long = "include-deps", alias = "deps", overrides_with = "no_deps", help_heading = "Analysis")]
+    deps: bool,
+    /// Disable loading third-party code.
+    #[arg(long, overrides_with = "deps", hide_short_help = true, help_heading = "Analysis")]
+    no_deps: bool,
+    /// Analyse the Python standard library.
+    #[arg(long = "include-stdlib", alias = "stdlib", overrides_with = "no_stdlib", help_heading = "Analysis")]
+    stdlib: bool,
+    /// Disable loading the standard library.
+    #[arg(long, overrides_with = "stdlib", hide_short_help = true, help_heading = "Analysis")]
+    no_stdlib: bool,
+    /// Virtual environment to use.
+    #[arg(long, value_name = "DIR", hide_short_help = true, help_heading = "Analysis")]
+    venv: Option<PathBuf>,
+    /// Disable cache reads and writes.
+    #[arg(short = 'n', long, help_heading = "Miscellaneous")]
+    no_cache: bool,
     /// Cache directory.
-    #[arg(long, value_name = "DIR", help_heading = "Configuration")]
-    pub cache_dir: Option<PathBuf>,
-    /// Do not read or write the cache.
-    #[arg(long, help_heading = "Configuration")]
-    pub no_cache: bool,
-    /// Analyse third-party packages from the virtualenv.
-    #[arg(long, overrides_with = "no_deps", help_heading = "Configuration")]
-    pub deps: bool,
-    /// Do not analyse third-party packages.
-    #[arg(long, overrides_with = "deps", help_heading = "Configuration")]
-    pub no_deps: bool,
-    /// Analyse the standard library.
-    #[arg(long, overrides_with = "no_stdlib", help_heading = "Configuration")]
-    pub stdlib: bool,
-    /// Do not analyse the standard library.
-    #[arg(long, overrides_with = "stdlib", help_heading = "Configuration")]
-    pub no_stdlib: bool,
-    /// Virtualenv to use.
-    #[arg(long, value_name = "DIR", help_heading = "Configuration")]
-    pub venv: Option<PathBuf>,
-    /// Dead-code mode: auto, application, library.
-    #[arg(long, help_heading = "Configuration")]
-    pub mode: Option<Mode>,
+    #[arg(long, value_name = "DIR", hide_short_help = true, help_heading = "Miscellaneous")]
+    cache_dir: Option<PathBuf>,
     /// Worker threads (0 = one per logical CPU).
-    #[arg(long, short = 'j', value_name = "N", value_parser = clap::value_parser!(u32).range(0..=config::MAX_THREADS as i64), help_heading = "Configuration")]
-    pub threads: Option<u32>,
-    /// coverage.py JSON report (`coverage json`) used as dead-code evidence (overrides
-    /// `analysis.coverage`). Only `check` reads it.
-    #[arg(long, value_name = "FILE", overrides_with = "no_coverage", help_heading = "Configuration")]
-    pub coverage: Option<PathBuf>,
-    /// Ignore the configured coverage report.
-    #[arg(long, overrides_with = "coverage", help_heading = "Configuration")]
-    pub no_coverage: bool,
+    #[arg(long, short = 'j', value_name = "N", value_parser = clap::value_parser!(u32).range(0..=config::MAX_THREADS as i64),
+        hide_short_help = true, help_heading = "Miscellaneous")]
+    threads: Option<u32>,
 }
 
-/// `--flag` / `--no-flag` pair to an optional override.
-fn tristate(yes: bool, no: bool) -> Option<bool> {
-    if yes {
-        Some(true)
-    } else if no {
-        Some(false)
-    } else {
-        None
+#[derive(clap::Args, Debug, Default)]
+pub struct LoadArgs {
+    #[command(flatten)]
+    pub project: ProjectArgs,
+    /// Output format (human, concise, json, llm).
+    #[arg(long, alias = "format", value_name = "FORMAT")]
+    output_format: Option<OutputFormat>,
+    /// Compact output for coding agents.
+    #[arg(long, conflicts_with = "output_format")]
+    llm: bool,
+}
+
+impl LoadArgs {
+    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<Loaded> {
+        let mut o = self.project.overrides(paths);
+        o.output_format = if self.llm { Some(OutputFormat::Llm) } else { self.output_format };
+        load_overrides(&std::env::current_dir()?, &o)
     }
 }
 
-impl ConfigArgs {
-    /// Builds the core overrides, moving the parsed values. `paths` are the subcommand's
-    /// positional paths.
-    pub fn into_overrides(self, paths: Vec<PathBuf>) -> Overrides {
+#[derive(clap::Args, Debug, Default)]
+pub struct AnalysisArgs {
+    #[command(flatten)]
+    project: ProjectArgs,
+    /// Enable all stable rules, including optional analyses. Combine with --preview for every rule.
+    #[arg(long, conflicts_with = "select", help_heading = "Rule selection")]
+    all: bool,
+    /// Select groups, rule names or codes. Repeat or separate with commas.
+    ///
+    /// Groups: complexity, coupling, cycles, contracts, deadcode, imports, duplicates, dependencies.
+    /// An explicit group or code opts in to its preview rules.
+    #[arg(long, value_delimiter = ',', value_name = "RULE", help_heading = "Rule selection")]
+    select: Option<Vec<RuleSelector>>,
+    /// Enable additional rules or groups.
+    #[arg(long, value_delimiter = ',', value_name = "RULE", help_heading = "Rule selection")]
+    extend_select: Vec<RuleSelector>,
+    /// Disable rules or groups.
+    #[arg(long, value_delimiter = ',', value_name = "RULE", help_heading = "Rule selection")]
+    ignore: Vec<RuleSelector>,
+    /// Include experimental rules in the default set or --all.
+    #[arg(long, overrides_with = "no_preview", help_heading = "Rule selection")]
+    preview: bool,
+    /// Disable preview mode from configuration.
+    #[arg(long, overrides_with = "preview", hide_short_help = true, help_heading = "Rule selection")]
+    no_preview: bool,
+    /// Minimum finding confidence (0-100, default 80).
+    #[arg(long = "confidence", alias = "min-confidence", value_name = "N", value_parser = clap::value_parser!(u8).range(0..=100), help_heading = "Rule selection")]
+    min_confidence: Option<u8>,
+    /// Dead-code mode (auto, application, library).
+    #[arg(long, help_heading = "Analysis")]
+    mode: Option<Mode>,
+    /// Enable framework conventions (flask, fastapi, django, click, pytest, pydantic).
+    #[arg(long, value_delimiter = ',', value_name = "PRESET", hide_short_help = true, help_heading = "Analysis")]
+    preset: Vec<Preset>,
+    /// Use coverage.py JSON as dead-code evidence.
+    #[arg(long, value_name = "FILE", overrides_with = "no_coverage", hide_short_help = true, help_heading = "Analysis")]
+    coverage: Option<PathBuf>,
+    /// Ignore configured coverage.
+    #[arg(long, overrides_with = "coverage", hide_short_help = true, help_heading = "Analysis")]
+    no_coverage: bool,
+}
+
+#[derive(clap::Args, Debug, Default)]
+pub struct ConfigArgs {
+    #[command(flatten)]
+    analysis: AnalysisArgs,
+    /// Output format (human, concise, json, sarif, github, llm).
+    #[arg(long, alias = "format", value_name = "FORMAT")]
+    output_format: Option<OutputFormat>,
+    /// Compact output for coding agents.
+    #[arg(long, conflicts_with = "output_format")]
+    llm: bool,
+    /// Group human output by category or file.
+    #[arg(long, value_name = "BY", hide_short_help = true)]
+    group_by: Option<GroupBy>,
+    /// Maximum items in agent output (default 50, 0 = all).
+    #[arg(long, value_name = "N", hide_short_help = true)]
+    limit: Option<u32>,
+}
+
+fn tristate(yes: bool, no: bool) -> Option<bool> {
+    (yes || no).then_some(yes)
+}
+
+impl ProjectArgs {
+    pub fn no_deps(&self) -> bool {
+        self.no_deps
+    }
+
+    fn overrides(self, paths: Vec<PathBuf>) -> Overrides {
         Overrides {
-            config_file: self.config,
-            isolated: self.isolated,
             paths,
-            set: self.set,
-            select: self.select,
-            extend_select: self.extend_select,
-            ignore: self.ignore,
-            extend_exclude: self.exclude,
-            presets: self.preset,
-            output_format: if self.llm { Some(OutputFormat::Llm) } else { self.output_format },
-            group_by: self.group_by,
-            color: self.color,
-            limit: self.limit,
-            min_confidence: self.min_confidence,
+            exclude: self.exclude,
+            extend_exclude: self.extend_exclude,
+            respect_gitignore: tristate(self.respect_gitignore, self.no_respect_gitignore),
             cache_dir: self.cache_dir,
             cache: self.no_cache.then_some(false),
             include_deps: tristate(self.deps, self.no_deps),
             include_stdlib: tristate(self.stdlib, self.no_stdlib),
             venv: self.venv,
-            mode: self.mode,
             threads: self.threads,
-            coverage: self.coverage,
-            no_coverage: self.no_coverage,
+            ..crate::settings().overrides.clone()
         }
-    }
-
-    /// Discovers, applies and validates the configuration; prints warnings to stderr.
-    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<Loaded> {
-        let cwd = std::env::current_dir().context("cannot determine the working directory")?;
-        load_overrides(&cwd, &self.into_overrides(paths))
     }
 }
 
-/// [`ConfigArgs::load`] from already built overrides (watch mode loads again on config
-/// changes); prints warnings to stderr.
-pub fn load_overrides(cwd: &std::path::Path, overrides: &Overrides) -> anyhow::Result<Loaded> {
+impl AnalysisArgs {
+    pub fn overrides(self, paths: Vec<PathBuf>) -> Overrides {
+        Overrides {
+            preview: tristate(self.preview, self.no_preview),
+            select: if self.all { Some(vec![RuleSelector::All]) } else { self.select },
+            extend_select: self.extend_select,
+            ignore: self.ignore,
+            presets: self.preset,
+            min_confidence: self.min_confidence,
+            mode: self.mode,
+            coverage: self.coverage,
+            no_coverage: self.no_coverage,
+            ..self.project.overrides(paths)
+        }
+    }
+}
+
+impl ConfigArgs {
+    pub fn into_overrides(self, paths: Vec<PathBuf>) -> Overrides {
+        Overrides {
+            output_format: if self.llm { Some(OutputFormat::Llm) } else { self.output_format },
+            group_by: self.group_by,
+            limit: self.limit,
+            ..self.analysis.overrides(paths)
+        }
+    }
+
+    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<Loaded> {
+        load_overrides(&std::env::current_dir()?, &self.into_overrides(paths))
+    }
+}
+
+pub fn load_overrides(cwd: &Path, overrides: &Overrides) -> anyhow::Result<Loaded> {
     let loaded = config::load(cwd, overrides)?;
-    let mut err = io::stderr().lock();
-    for w in &loaded.warnings {
-        // Ignore write failures: stderr may be closed and there is nowhere else to report.
-        let _ = writeln!(err, "pymapper: warning: {w}");
+    for warning in &loaded.warnings {
+        crate::pipeline::warn(format_args!("{warning}"));
     }
     Ok(loaded)
 }
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Print the fully commented configuration template (every option, its default and cost).
-    #[arg(long, conflicts_with_all = ["paths", "config", "isolated", "set"])]
+    /// Option to describe, e.g. thresholds.max-mccabe.
+    option: Option<String>,
+    /// Print all options with documentation and defaults.
+    #[arg(long, conflicts_with_all = ["option", "isolated", "config"])]
     template: bool,
-    /// Paths to report on (as for `check`); config and project-root discovery start at the
-    /// first (default: working directory).
-    paths: Vec<PathBuf>,
-    #[command(flatten)]
-    config: ConfigArgs,
 }
 
-/// Prints the effective configuration (pymapper.toml syntax) or the template.
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let text = if args.template {
-        config::TEMPLATE.to_owned()
-    } else {
-        let loaded = args.config.load(args.paths)?;
-        if loaded.config.output_format == OutputFormat::Llm {
-            llm_text(&loaded)?
-        } else {
-            let source = match &loaded.project.config_file {
-                Some((path, _)) => path.display().to_string(),
-                None => "none (defaults)".to_owned(),
-            };
-            let mut text = format!(
-                "# Effective pymapper configuration\n# project root: {}\n# config file: {source}\n\n",
-                loaded.project.root.display()
-            );
-            text.push_str(&loaded.config.to_toml());
-            text
+    if args.template {
+        return print_text(config::TEMPLATE);
+    }
+    let mut text = String::new();
+    for &(table, keys) in config::TABLES {
+        for &key in keys {
+            let name = if table.is_empty() { key.to_owned() } else { format!("{table}.{key}") };
+            if let Some(option) = &args.option {
+                if *option == name {
+                    return describe(table, key);
+                }
+            } else {
+                text.push_str(&name);
+                text.push('\n');
+            }
         }
+    }
+    if let Some(option) = args.option {
+        bail!("unknown configuration option `{option}` (run `pymapper config` for a list)");
+    }
+    print_text(&text)
+}
+
+// Keep help in sync with the commented template rather than maintaining a second reference.
+fn describe(table: &str, key: &str) -> anyhow::Result<ExitCode> {
+    if table.is_empty() && config::TABLES.iter().any(|&(t, _)| t == key) {
+        let mut names = String::new();
+        for &(group, keys) in config::TABLES {
+            if group == key {
+                for field in keys {
+                    names.push_str(&format!("{key}.{field}\n"));
+                }
+            }
+        }
+        return print_text(&names);
+    }
+    let section = match table {
+        "" => config::TEMPLATE,
+        "contracts" => config::TEMPLATE.split_once("[[contracts]]").map_or(config::TEMPLATE, |(_, s)| s),
+        _ => config::TEMPLATE.split_once(&format!("\n[{table}]\n")).context("missing template section")?.1,
     };
+    for paragraph in section.split("\n\n") {
+        if paragraph.lines().any(|l| l.trim_start_matches('#').trim_start().strip_prefix(key)
+            .is_some_and(|tail| tail.trim_start().starts_with(['=', '-']))) {
+            let mut text = String::new();
+            for line in paragraph.lines() {
+                text.push_str(line.strip_prefix("# ").unwrap_or(line));
+                text.push('\n');
+            }
+            return print_text(&text);
+        }
+    }
+    bail!("no documentation for `{table}.{key}` in the template")
+}
+
+pub fn show_settings(loaded: &Loaded) -> anyhow::Result<ExitCode> {
+    let source = loaded.project.config_file.as_ref().map_or_else(|| "none (defaults)".to_owned(), |(path, _)| path.display().to_string());
+    let mut text = format!("# Effective pymapper configuration\n# project root: {}\n# config file: {source}\n\n", loaded.project.root.display());
+    text.push_str(&loaded.config.to_toml());
+    print_text(&text)
+}
+
+pub fn print_text(text: &str) -> anyhow::Result<ExitCode> {
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        // A closed pipe (`pymapper config | head`) is not an error.
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e).context("cannot write to stdout"),
         _ => Ok(ExitCode::SUCCESS),
     }
-}
-
-/// `config --llm` (ISSUES O4): the effective configuration as TOML under a header naming the
-/// project root and the config file it came from (paths relative to the working directory).
-fn llm_text(loaded: &Loaded) -> anyhow::Result<String> {
-    use crate::cmd::check::RelPath;
-    let cwd = std::env::current_dir().context("cannot determine the working directory")?;
-    let root = &loaded.project.root;
-    let source = match &loaded.project.config_file {
-        Some((path, _)) => RelPath(path, &cwd).to_string(),
-        None => "none (defaults)".to_owned(),
-    };
-    let mut text = format!(
-        "# pymapper config\nroot: {} · config file: {source}\nEffective configuration in pymapper.toml syntax (config file, then --set and flags applied):\n\n",
-        RelPath(root, &cwd)
-    );
-    text.push_str(&loaded.config.to_toml());
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str("\nNext: `pymapper config --template` for every option with its default and cost · `pymapper check --llm` to run the checks\n");
-    Ok(text)
 }

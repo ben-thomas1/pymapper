@@ -1,0 +1,23 @@
+--- a/pandas/core/roperator.py
++++ b/pandas/core/roperator.py
+@@ -8,0 +9,4 @@
++
++
++def _reverse_shift(left: int, right: int) -> int:
++    return right << left
+--- a/pandas/core/sample.py
++++ b/pandas/core/sample.py
+@@ -6,0 +7 @@
++from math import fsum as _weight_sum
+@@ -123,0 +125,4 @@
++    *,
++    shuffle: bool = True,
++    ordered: bool = False,
++    seed: int | None = None,
+--- a/pandas/util/_validators.py
++++ b/pandas/util/_validators.py
+@@ -28,0 +29,4 @@
++
++
++class _InvalidKeywordError(TypeError):
++    """Raised for an unsupported keyword argument."""

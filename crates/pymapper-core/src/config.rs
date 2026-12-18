@@ -1,8 +1,8 @@
-//! Configuration: `[tool.pymapper]` in `pyproject.toml`, or a standalone `pymapper.toml`
+//! Configuration: `[tool.pymapper]` in `pyproject.toml`, or a standalone `[.]pymapper.toml`
 //! (design: Checks / CLI).
 //!
 //! Precedence, lowest to highest: built-in defaults, the discovered (or explicit) config file,
-//! `--set KEY=VALUE` TOML fragments, typed CLI flags. Every source is validated strictly:
+//! `--config KEY=VALUE` TOML fragments, typed CLI flags. Every source is validated strictly:
 //! unknown keys, wrong types and out-of-range values are errors (with "did you mean"
 //! suggestions), and all errors of a source are reported together with file:line:col.
 //!
@@ -30,6 +30,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
 pub use glob::{Glob, GlobError, GlobSet};
+pub use parse::TABLES;
 pub use presets::Preset;
 
 /// The fully commented configuration template documenting every option.
@@ -37,6 +38,8 @@ pub const TEMPLATE: &str = include_str!("../../../pymapper.toml.template");
 
 /// Standalone config file name (top-level keys, no `[tool.pymapper]` prefix).
 pub const STANDALONE_FILE: &str = "pymapper.toml";
+/// Dot-prefixed standalone config, also valid with the same syntax.
+pub const DOT_FILE: &str = ".pymapper.toml";
 /// Project file name; options live under `[tool.pymapper]`.
 pub const PYPROJECT_FILE: &str = "pyproject.toml";
 /// Default cache directory, relative to the project root.
@@ -263,7 +266,37 @@ impl FromStr for PythonVersion {
     }
 }
 
-/// Selects rules by code prefix: `ALL`, `PM`, `PM1`, `PM10`, `PM101`.
+name_enum!(
+    /// User-facing selectors split PM3xx and PM4xx into distinct checks.
+    RuleGroup, "rule group", {
+        Complexity = "complexity",
+        Coupling = "coupling",
+        Cycles = "cycles",
+        Contracts = "contracts",
+        DeadCode = "deadcode",
+        Imports = "imports",
+        Duplicates = "duplicates",
+        Dependencies = "dependencies",
+    }
+);
+
+impl RuleGroup {
+    pub(crate) const fn of(code: u16) -> Option<Self> {
+        match code {
+            101..=199 => Some(Self::Complexity),
+            201..=299 => Some(Self::Coupling),
+            301 => Some(Self::Cycles),
+            302..=304 => Some(Self::Contracts),
+            401..=404 => Some(Self::DeadCode),
+            405 => Some(Self::Imports),
+            501..=599 => Some(Self::Duplicates),
+            601..=699 => Some(Self::Dependencies),
+            _ => None,
+        }
+    }
+}
+
+/// Selects rules by group, rule name or code prefix.
 ///
 /// Rule codes are `PM` followed by exactly three digits; the numeric part is passed to
 /// [`RuleSelector::matches`] as a `u16` in `0..1000`.
@@ -271,6 +304,8 @@ impl FromStr for PythonVersion {
 pub enum RuleSelector {
     /// Every rule.
     All,
+    /// All the rules in a named group.
+    Group(RuleGroup),
     /// Codes whose first `digits` digits equal `value` (`digits == 0` selects every `PM` rule).
     Prefix {
         /// The prefix digits as a number (`PM01` -> 1).
@@ -283,12 +318,18 @@ pub enum RuleSelector {
 const POW10: [u16; 4] = [1, 10, 100, 1000];
 
 impl RuleSelector {
+    /// A specific category, named rule or numeric prefix opts into preview rules.
+    pub fn is_explicit(self) -> bool {
+        !matches!(self, Self::All | Self::Prefix { digits: 0, .. })
+    }
+
     /// Whether this selector selects rule `PM{code:03}`. `code` must be `< 1000`.
     #[inline]
     pub fn matches(self, code: u16) -> bool {
         debug_assert!(code < 1000, "rule code out of range: {code}");
         match self {
             RuleSelector::All => true,
+            RuleSelector::Group(group) => RuleGroup::of(code) == Some(group),
             RuleSelector::Prefix { value, digits } => code / POW10[3 - digits as usize] == value,
         }
     }
@@ -299,6 +340,7 @@ impl RuleSelector {
     pub fn specificity(self) -> u8 {
         match self {
             RuleSelector::All => 0,
+            RuleSelector::Group(_) => 2,
             RuleSelector::Prefix { digits, .. } => digits + 1,
         }
     }
@@ -308,6 +350,7 @@ impl fmt::Display for RuleSelector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             RuleSelector::All => f.write_str("ALL"),
+            RuleSelector::Group(group) => group.fmt(f),
             RuleSelector::Prefix { digits: 0, .. } => f.write_str("PM"),
             RuleSelector::Prefix { value, digits } => write!(f, "PM{value:0width$}", width = digits as usize),
         }
@@ -316,7 +359,7 @@ impl fmt::Display for RuleSelector {
 
 /// Error for a malformed rule selector.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("invalid rule selector `{value}` (expected `ALL` or `PM` followed by up to 3 digits, e.g. `PM1`, `PM101`)")]
+#[error("invalid rule selector `{value}` (expected `ALL`, a category such as `cycles`, a rule name or a code such as `PM1` or `PM101`)")]
 pub struct RuleSelectorError {
     /// The rejected input.
     pub value: String,
@@ -332,16 +375,23 @@ impl FromStr for RuleSelector {
             return Ok(sel);
         }
         let upper = s.trim().to_ascii_uppercase();
-        let suggestion = parse_selector_exact(&upper).map(|_| upper);
+        let suggestion = parse_selector_exact(&upper).map(|_| upper).or_else(|| {
+            closest(s, RuleGroup::NAMES.iter().copied().chain(crate::rules::all().map(|d| d.name))).map(str::to_owned)
+        });
         Err(RuleSelectorError { value: s.to_owned(), suggestion })
     }
 }
 
-fn parse_selector_exact(s: &str) -> Option<RuleSelector> {
+pub(crate) fn parse_selector_exact(s: &str) -> Option<RuleSelector> {
     if s == "ALL" {
         return Some(RuleSelector::All);
     }
-    let digits = s.strip_prefix("PM")?;
+    let Some(digits) = s.strip_prefix("PM") else {
+        if let Some(&group) = RuleGroup::ALL.iter().find(|g| g.as_str() == s) {
+            return Some(RuleSelector::Group(group));
+        }
+        return crate::rules::lookup_name(s).map(|d| RuleSelector::Prefix { value: d.code, digits: 3 });
+    };
     if digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -657,6 +707,8 @@ pub struct Config {
     pub limit: u32,
     /// Minimum confidence (0-100) for `check` to report a finding.
     pub min_confidence: u8,
+    /// Include preview rules in default and broad selections.
+    pub preview: bool,
     /// Baseline file: findings recorded in it are not reported.
     pub baseline: Option<PathBuf>,
     /// Framework presets, deduplicated, in the order given.
@@ -695,6 +747,7 @@ impl Config {
             color: ColorChoice::Auto,
             limit: DEFAULT_LIMIT,
             min_confidence: DEFAULT_MIN_CONFIDENCE,
+            preview: false,
             baseline: None,
             presets: Vec::new(),
             rules: RuleConfig::default(),
@@ -999,14 +1052,20 @@ pub struct Overrides {
     /// TOML fragments in `pymapper.toml` syntax, e.g. `thresholds.max-mccabe = 12`; applied in
     /// order, before the typed flags below.
     pub set: Vec<String>,
+    /// Replaces `preview`.
+    pub preview: Option<bool>,
     /// Replaces `rules.select`.
     pub select: Option<Vec<RuleSelector>>,
     /// Appended to `rules.extend-select`.
     pub extend_select: Vec<RuleSelector>,
     /// Appended to `rules.ignore`.
     pub ignore: Vec<RuleSelector>,
+    /// Replaces `exclude`, including built-in defaults.
+    pub exclude: Option<Vec<String>>,
     /// Appended to `extend-exclude`.
     pub extend_exclude: Vec<String>,
+    /// Replaces `respect-gitignore`.
+    pub respect_gitignore: Option<bool>,
     /// Appended to `presets`.
     pub presets: Vec<Preset>,
     /// Replaces `output-format`.
@@ -1162,7 +1221,7 @@ pub fn load(cwd: &Path, overrides: &Overrides) -> Result<Loaded, ConfigError> {
     }
 
     for (i, fragment) in overrides.set.iter().enumerate() {
-        let origin = format!("--set #{} `{fragment}`", i + 1);
+        let origin = format!("--config #{} `{fragment}`", i + 1);
         let source = parse::Source { origin: &origin, text: fragment, base: cwd };
         parse::apply_document(&source, &mut config, &mut diagnostics);
     }
@@ -1212,9 +1271,18 @@ fn apply_typed(config: &mut Config, root: &Path, cwd: &Path, o: &Overrides) {
     if let Some(select) = &o.select {
         config.rules.select = Some(select.clone());
     }
+    if let Some(v) = o.preview {
+        config.preview = v;
+    }
     config.rules.extend_select.extend_from_slice(&o.extend_select);
     config.rules.ignore.extend_from_slice(&o.ignore);
+    if let Some(globs) = &o.exclude {
+        config.exclude.clone_from(globs);
+    }
     config.extend_exclude.extend(o.extend_exclude.iter().cloned());
+    if let Some(v) = o.respect_gitignore {
+        config.respect_gitignore = v;
+    }
     for &p in &o.presets {
         if !config.presets.contains(&p) {
             config.presets.push(p);
@@ -1285,9 +1353,20 @@ type Found = (PathBuf, ConfigFileKind, String);
 /// Walks up from `start` looking for a config file.
 fn discover(start: &Path, warnings: &mut Vec<String>) -> Result<Option<Found>, ConfigError> {
     for dir in start.ancestors() {
-        let standalone = dir.join(STANDALONE_FILE);
         let pyproject = dir.join(PYPROJECT_FILE);
-        if standalone.is_file() {
+        for name in [DOT_FILE, STANDALONE_FILE] {
+            let standalone = dir.join(name);
+            if !standalone.is_file() {
+                continue;
+            }
+            let text = read(&standalone)?;
+            if name == DOT_FILE && parse::legacy_dotfile(&text) {
+                warnings.push(format!("ignoring obsolete {} (see `pymapper config --template`)", standalone.display()));
+                continue;
+            }
+            if name == DOT_FILE && dir.join(STANDALONE_FILE).is_file() {
+                warnings.push(format!("{} takes precedence over {STANDALONE_FILE}", standalone.display()));
+            }
             if pyproject.is_file() && pyproject_has_section(&read(&pyproject)?) {
                 warnings.push(format!(
                     "{} takes precedence; ignoring [tool.pymapper] in {}",
@@ -1295,7 +1374,6 @@ fn discover(start: &Path, warnings: &mut Vec<String>) -> Result<Option<Found>, C
                     pyproject.display()
                 ));
             }
-            let text = read(&standalone)?;
             return Ok(Some((standalone, ConfigFileKind::Standalone, text)));
         }
         if pyproject.is_file() {

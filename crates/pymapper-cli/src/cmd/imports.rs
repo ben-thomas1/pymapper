@@ -1,4 +1,4 @@
-//! `pymapper imports` subcommand: module-level import dependencies of a symbol, outgoing
+//! `pymapper analyze imports` subcommand: module-level import dependencies of a symbol, outgoing
 //! (what it imports) and incoming (what imports it), rolled up to packages with `--depth`.
 //!
 //! ```text
@@ -27,7 +27,7 @@ use pymapper_core::rollup::Level;
 use pymapper_core::timing;
 
 use super::query::hops::{self, RowCounts};
-use super::query::{QueryFlags, Session, Writer, finish, llm, origin_str};
+use super::query::{RowFlags, Session, Writer, finish, llm, origin_str};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -48,7 +48,7 @@ pub struct Args {
     #[arg(long)]
     runtime: bool,
     #[command(flatten)]
-    flags: QueryFlags,
+    flags: RowFlags,
 }
 
 fn parse_direction(s: &str) -> Result<Direction, String> {
@@ -69,7 +69,7 @@ struct Side {
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let s = Session::open("imports", args.flags, args.paths)?;
+    let s = Session::open("imports", args.flags.query, args.paths, args.flags.limit)?;
     let q = s.query();
     let target = match s.resolve(&q, "imports", &args.symbol)? {
         Ok(v) => v,
@@ -389,5 +389,5 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, dep
         llm::trailer(w, side.counts.matched, side.counts.shown, side.counts.outside, what);
     }
     let id = llm::qid_arg(w, target);
-    llm::next(w, &format!("`pymapper cycles --symbol {id}` for import cycles through it · `pymapper impact {id}` for what a change can break"));
+    llm::next(w, &format!("`pymapper analyze cycles --symbol {id}` for import cycles through it · `pymapper analyze impact {id}` for what a change can break"));
 }

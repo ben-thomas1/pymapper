@@ -59,7 +59,7 @@ impl Changes<'_> {
 }
 
 /// Files named like this change the configuration.
-const CONFIG_NAMES: [&[u8]; 2] = [b"pyproject.toml", b"pymapper.toml"];
+const CONFIG_NAMES: [&[u8]; 3] = [b"pyproject.toml", b"pymapper.toml", b".pymapper.toml"];
 /// Files named like this change what the walker lists.
 const IGNORE_NAMES: [&[u8]; 2] = [b".gitignore", b".ignore"];
 

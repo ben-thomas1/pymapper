@@ -25,4 +25,4 @@ break one import of the cycle: import inside the function that needs it, or move
 ## Suppress
 add `# pymapper: ignore[PM301]` at the end of repo/order_repo.py:1
 
-Next: `pymapper cycles --llm` for every cycle · `pymapper imports <module>` for one module's imports
+Next: `pymapper analyze cycles --llm` for every cycle · `pymapper analyze imports <module>` for one module's imports

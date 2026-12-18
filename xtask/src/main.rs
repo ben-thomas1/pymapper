@@ -6,6 +6,7 @@ mod bench;
 mod build;
 mod diff_ruff;
 mod digest;
+mod evaluate;
 mod fuzz;
 mod lexdump;
 
@@ -28,6 +29,8 @@ struct Cli {
 enum Command {
     /// Measure time and peak RSS on the benchmark corpora (docs/benchmarks.md).
     Bench(bench::Args),
+    /// Compare the CLI output against manually labelled Python projects.
+    Evaluate(evaluate::Args),
     /// Internal: one measured run in a fresh process; prints a JSON record on stdout.
     #[command(hide = true)]
     BenchRun(bench::RunArgs),
@@ -46,6 +49,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match &cli.command {
         Command::Bench(args) => bench::run(args),
+        Command::Evaluate(args) => evaluate::run(args),
         Command::BenchRun(args) => bench::run_child(args),
         Command::DiffRuff(args) => diff_ruff::run(args),
         Command::LexDump(args) => lexdump::run(args),

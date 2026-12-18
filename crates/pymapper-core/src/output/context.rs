@@ -94,6 +94,11 @@ impl<'a> IndexContext<'a> {
         self
     }
 
+    /// Last occupied `Arg::Name` id. Other analyses may allocate ids above it.
+    pub(crate) fn name_count(&self) -> u32 {
+        self.index.strings().len() as u32
+    }
+
     fn root_path(&self, file: FileId) -> Option<&'a [u8]> {
         if file.0 >= self.index.file_count() {
             return None;

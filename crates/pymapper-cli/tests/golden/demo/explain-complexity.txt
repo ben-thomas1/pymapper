@@ -46,4 +46,4 @@ PM101-312c · Complexity and size · complex-function: services.pricing:calculat
   Suppress
     add `# pymapper: ignore[PM101]` at the end of services/pricing.py:6
 
-Next: `pymapper explain <id>` for one finding · `pymapper impact services.pricing:calculate_price` before changing it
+Next: `pymapper explain <id>` for one finding · `pymapper analyze impact services.pricing:calculate_price` before changing it

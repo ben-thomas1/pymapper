@@ -1,4 +1,4 @@
-# pymapper impact models.base
+# pymapper analyze impact models.base
 target: models.base (module, models/base.py) · root: .
 Affected: 8 (7 symbols, 1 module level) in 6 files, 0 in tests, 8 only through a possible edge · importing modules: 9 (4 direct, 0 in tests)
 Tags are the least sure edge on the path back to the target.
@@ -25,4 +25,4 @@ Most affected modules: app 3, middleware.pipeline 1, repo.order_repo 1
 
 5 more affected symbols not displayed. Use --limit 0 to show all.
 
-Next: `pymapper callers models.base` for the direct call sites · `pymapper explain models.base` for findings on it
+Next: `pymapper analyze callers models.base` for the direct call sites · `pymapper explain models.base` for findings on it

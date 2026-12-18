@@ -323,6 +323,7 @@ fn god_class_needs_wmc_and_class_fan_out() {
     let small = u32::from(fx.ix.metrics().cyclomatic[fx.ix.metrics_row(fx.node("god:Small")).expect("row")]);
     assert!(wmc > small, "{wmc} {small}");
     let mut cfg = config();
+    cfg.preview = true;
     cfg.thresholds.max_class_wmc = small;
     cfg.thresholds.max_class_fan_out = 3;
     let (r, got) = fx.run(&cfg, true);

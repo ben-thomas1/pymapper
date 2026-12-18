@@ -24,7 +24,7 @@ fn demo() -> PathBuf {
 /// Runs `pymapper check --no-cache <args>` in `cwd`; returns (exit code, stdout).
 fn check(cwd: &Path, args: &[&str]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-        .arg("check")
+        .args(["check", "--preview"])
         .arg("--no-cache")
         .args(args)
         .current_dir(cwd)
@@ -63,12 +63,12 @@ fn concise_is_unchanged_from_0_3_0() {
     let (code, out) = check(&demo(), &["--output-format", "concise"]);
     assert_eq!(code, 1);
     golden("concise.txt", &out);
-    let (_, out) = check(&demo(), &["--output-format", "concise", "--set", "analysis.dupes = true", "--min-confidence", "0"]);
+    let (_, out) = check(&demo(), &["--output-format", "concise", "--config", "analysis.dupes = true", "--confidence", "0"]);
     golden("concise-dupes-all.txt", &out);
 }
 
 #[test]
-fn machine_formats_are_unchanged_from_0_3_0() {
+fn machine_formats_match_the_reference() {
     for (format, name) in [("json", "json.json"), ("sarif", "sarif.json"), ("github", "github.txt")] {
         let (code, out) = check(&demo(), &["--output-format", format]);
         assert_eq!(code, 1, "{format}");
@@ -89,7 +89,7 @@ fn text_paths_are_relative_to_the_working_directory() {
     let (_, out) = check(&demo(), &["services", "--output-format", "concise"]);
     assert!(out.contains("Filtered to services ("), "{out}");
     // Messages naming a file follow the same base.
-    let (_, out) = check(&demo().join("services"), &["--output-format", "concise", "--set", "analysis.dupes = true"]);
+    let (_, out) = check(&demo().join("services"), &["--output-format", "concise", "--config", "analysis.dupes = true"]);
     assert!(out.contains("invoice.py:1:1: PM501 12 lines duplicated in pricing.py:39"), "{out}");
 }
 
@@ -151,7 +151,7 @@ fn llm_golden() {
     let (code, out) = check(&demo(), &["--llm", "--limit", "3"]);
     assert_eq!(code, 1);
     golden("llm-limit3.txt", &out);
-    let (_, out) = check(&demo(), &["--llm", "--limit", "0", "--set", "analysis.dupes = true", "--min-confidence", "0"]);
+    let (_, out) = check(&demo(), &["--llm", "--limit", "0", "--config", "analysis.dupes = true", "--confidence", "0"]);
     golden("llm-all.txt", &out);
 }
 
@@ -166,7 +166,7 @@ fn llm_header_states_mode_exit_meaning_and_blind_spots() {
     assert!(head[2].contains("10 below confidence 80 not shown"), "{out}");
     assert!(head[2].ends_with("exit 1 = findings, not an error"), "{out}");
     assert!(head[3].starts_with("Not analysed: notebooks, C extensions, names used only via getattr"), "{out}");
-    assert!(head[4].starts_with("Rules not run: PM501: needs `analysis.dupes = true`"), "{out}");
+    assert!(head[4].starts_with("Rules not run: PM501: use --select duplicates"), "{out}");
     // Sections in priority order; no concise footer or footnote after the trailer.
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing:\n{out}"));
     assert!(at("## Architecture") < at("## Complexity") && at("## Complexity") < at("## Dead code"));
@@ -206,7 +206,7 @@ fn llm_cap_and_trailer() {
 
 #[test]
 fn llm_merges_chains_metrics_and_pairs() {
-    let (_, out) = check(&demo(), &["--llm", "--set", "analysis.dupes = true", "--min-confidence", "0", "--limit", "0"]);
+    let (_, out) = check(&demo(), &["--llm", "--config", "analysis.dupes = true", "--confidence", "0", "--limit", "0"]);
     // A dead chain is one item: the root, then what only it uses.
     assert!(out.contains(
         "middleware/pipeline.py:21 format_receipt (function): never used (conf 100)\n  also dead if it goes: utils/formatting.py: format_currency:5\n"
@@ -222,10 +222,10 @@ fn llm_merges_chains_metrics_and_pairs() {
 
 #[test]
 fn llm_ids_are_stable_and_match_json() {
-    let (_, a) = check(&demo(), &["--llm", "--min-confidence", "0", "--limit", "0"]);
-    let (_, b) = check(&demo(), &["--llm", "--min-confidence", "0", "--limit", "0"]);
+    let (_, a) = check(&demo(), &["--llm", "--confidence", "0", "--limit", "0"]);
+    let (_, b) = check(&demo(), &["--llm", "--confidence", "0", "--limit", "0"]);
     assert_eq!(a, b);
-    let (_, json) = check(&demo(), &["--output-format", "json", "--min-confidence", "0"]);
+    let (_, json) = check(&demo(), &["--output-format", "json", "--confidence", "0"]);
     let ids = llm_ids(&a);
     assert!(ids.len() > 10, "{a}");
     for id in &ids {
@@ -233,7 +233,7 @@ fn llm_ids_are_stable_and_match_json() {
     }
     // The same ids from a subdirectory (ids use root-relative keys; the order follows the
     // displayed paths).
-    let (_, sub) = check(&demo().join("services"), &["--llm", "--min-confidence", "0", "--limit", "0"]);
+    let (_, sub) = check(&demo().join("services"), &["--llm", "--confidence", "0", "--limit", "0"]);
     let (mut want, mut got) = (ids, llm_ids(&sub));
     want.sort();
     got.sort();

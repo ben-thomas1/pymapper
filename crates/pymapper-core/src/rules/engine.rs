@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::config::{AnalysisConfig, Config, RuleConfig, Thresholds};
 
-use super::{FileId, Finding, Findings, Pass, Rule, RuleDef, RuleSet, Suppressions, ThresholdKey};
+use super::{FileId, Finding, Findings, Gate, Pass, Rule, RuleDef, RuleSet, Suppressions, ThresholdKey};
 
 /// Per-run rule state, resolved once from the config. Cheap to share across threads (`Sync`,
 /// no interior mutability); every query is a bit test.
@@ -62,7 +62,7 @@ const UNSET: u32 = u32::MAX;
 impl RuleEngine {
     /// Resolves the rule options of `config`.
     pub fn new(config: &Config) -> RuleEngine {
-        RuleEngine::from_parts(&config.rules, &config.analysis, &config.thresholds, config.min_confidence)
+        RuleEngine::from_parts(&config.rules, &config.analysis, &config.thresholds, config.min_confidence, config.preview)
     }
 
     /// Resolves rule state from the individual option groups. `min_confidence` above 100 is
@@ -72,6 +72,7 @@ impl RuleEngine {
         analysis: &AnalysisConfig,
         thresholds: &Thresholds,
         min_confidence: u8,
+        preview: bool,
     ) -> RuleEngine {
         let mut selected = RuleSet::EMPTY;
         let mut enabled = RuleSet::EMPTY;
@@ -80,8 +81,17 @@ impl RuleEngine {
             if !rules.is_enabled(def.code, def.default_enabled) {
                 continue;
             }
+            let named = rules.select.iter().flatten().chain(&rules.extend_select)
+                .filter(|s| s.matches(def.code)).max_by_key(|s| s.specificity());
+            let gate = def.gate.is_open(analysis);
+            // Specific selections and the legacy dupes toggle opt into that rule.
+            // ALL/PM still respect preview, and preview alone skips expensive passes.
+            let opt_in = named.is_some_and(|s| s.is_explicit()) || (def.gate != Gate::None && gate);
+            if def.preview() && !preview && !opt_in {
+                continue;
+            }
             selected.insert(def.rule());
-            if def.gate.is_open(analysis) {
+            if named.is_some() || gate {
                 enabled.insert(def.rule());
                 passes |= def.pass.bit();
             }
@@ -122,8 +132,7 @@ impl RuleEngine {
         &self.selected
     }
 
-    /// Selected rules that do not run because their gate is closed, for a "PM501 needs
-    /// `analysis.dupes = true`" note.
+    /// Selected rules that do not run because their default cost gate is closed.
     pub fn gated_off(&self) -> impl Iterator<Item = &'static RuleDef> + '_ {
         self.selected.difference(&self.enabled).iter().map(Rule::def)
     }

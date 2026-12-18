@@ -1,0 +1,7 @@
+[
+  {"rule":"PM601", "file":"client/src/client/cli.py", "line":1, "symbol":null, "expected":"reported", "why":"PyYAML is declared by the wrong package."},
+  {"rule":"PM602", "file":"shared/pyproject.toml", "line":4, "symbol":null, "expected":"reported", "why":"Only client imports PyYAML."},
+  {"rule":"PM401", "file":"shared/src/shared/messages.py", "line":4, "symbol":"shared.messages:encode", "expected":"clean", "why":"Public library function called across package boundaries."},
+  {"rule":"PM401", "file":"shared/src/shared/messages.py", "line":8, "symbol":"shared.messages:_archive", "expected":"reported", "why":"Unused private library function."},
+  {"rule":"PM401", "file":"client/src/client/cli.py", "line":5, "symbol":"client.cli:main", "expected":"clean", "why":"Application script inside a mixed workspace."}
+]

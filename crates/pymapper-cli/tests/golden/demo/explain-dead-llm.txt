@@ -25,7 +25,7 @@ not scanned in this repository: 0 notebooks (.ipynb), 0 compiled extensions (.so
 
 ## Verify
 grep -rnw legacy_discount . --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache
-pymapper callers services.pricing:legacy_discount
+pymapper analyze callers services.pricing:legacy_discount
 
 ## Fix
 delete services.pricing:legacy_discount if nothing uses it by name, or declare how it is used ([entrypoints], a preset, __all__)
@@ -33,4 +33,4 @@ delete services.pricing:legacy_discount if nothing uses it by name, or declare h
 ## Suppress
 add `# pymapper: ignore[PM401]` at the end of services/pricing.py:53
 
-Next: run the Verify command, then delete it with what Effect lists · `pymapper callers services.pricing:legacy_discount` to double-check
+Next: run the Verify command, then delete it with what Effect lists · `pymapper analyze callers services.pricing:legacy_discount` to double-check

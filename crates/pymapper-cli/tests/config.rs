@@ -48,7 +48,7 @@ fn effective_config_layers_file_set_and_flags() {
     std::fs::create_dir(t.0.join("pkg")).unwrap();
     let o = run(
         &t.0.join("pkg"),
-        &["config", "--set", "thresholds.max-mccabe = 12", "--select", "PM1,PM20", "--preset", "django", "--deps", "-j", "5"],
+        &["check", "--show-settings", "--config", "thresholds.max-mccabe = 12", "--select", "PM1,PM20", "--preset", "django", "--deps", "-j", "5"],
     );
     let out = stdout(&o);
     assert!(o.status.success(), "{}", stderr(&o));
@@ -70,14 +70,14 @@ fn effective_config_layers_file_set_and_flags() {
 fn invalid_config_exits_2_with_suggestion() {
     let t = TempDir::new("invalid");
     std::fs::write(t.0.join("pymapper.toml"), "[rules]\nselct = [\"PM1\"]\n").unwrap();
-    let o = run(&t.0, &["config"]);
+    let o = run(&t.0, &["check", "--show-settings"]);
     assert_eq!(o.status.code(), Some(2));
     let err = stderr(&o);
     assert!(err.contains("pymapper.toml:2:1: unknown option `rules.selct`"), "{err}");
     assert!(err.contains("help: did you mean `rules.select`?"), "{err}");
 
     // `--isolated` skips the broken file.
-    let o = run(&t.0, &["config", "--isolated"]);
+    let o = run(&t.0, &["check", "--show-settings", "--isolated"]);
     assert!(o.status.success(), "{}", stderr(&o));
 }
 
@@ -87,7 +87,7 @@ fn bad_flag_values_are_usage_errors() {
     for args in [
         &["config", "--select", "pm1"][..],
         &["config", "--output-format", "xml"],
-        &["config", "--min-confidence", "101"],
+        &["config", "--confidence", "101"],
         &["config", "--preset", "rails"],
         &["config", "--template", "--isolated"],
     ] {

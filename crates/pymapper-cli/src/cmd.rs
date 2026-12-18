@@ -12,3 +12,4 @@ pub mod imports;
 pub mod path;
 pub mod query;
 pub mod summary;
+pub mod rule;

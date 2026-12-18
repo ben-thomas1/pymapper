@@ -256,6 +256,8 @@ pub mod import_flags {
     /// Inside a conditional block (if/elif/else, loop, try family, match case) of its own
     /// scope (blocks around an enclosing def do not count).
     pub const CONDITIONAL: u8 = 1 << 4;
+    /// Explicit `lazy import` or `lazy from` (PEP 810).
+    pub const LAZY: u8 = 1 << 5;
 }
 
 /// Call flags.

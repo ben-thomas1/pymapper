@@ -1,0 +1,8 @@
+[
+  {"rule":"PM301", "file":"requests/models.py",          "line":69,  "symbol":"requests.models",                                "expected":"reported", "why":"Moving Response out of TYPE_CHECKING in hooks.py:18 closes a cycle with the existing import of default_hooks."},
+  {"rule":"PM401", "file":"requests/_internal_utils.py", "line":39,  "symbol":"requests._internal_utils:_normalise_header_key", "expected":"reported", "why":"The private header normaliser has no references."},
+  {"rule":"PM405", "file":"requests/auth.py",            "line":13,  "symbol":"requests.auth:_nonce_source",                    "expected":"reported", "why":"The nonce generator still uses os.urandom, leaving the secrets alias unused."},
+  {"rule":"PM105", "file":"requests/adapters.py",        "line":128, "symbol":"requests.adapters:BaseAdapter.send",             "expected":"reported", "why":"Splitting out connect and read timeouts alongside timeout raises the parameter count to eight."},
+  {"rule":"PM401", "file":"requests/_internal_utils.py", "line":43,  "symbol":"requests._internal_utils:unicode_is_ascii",      "expected":"clean",    "why":"The URL preparation path calls this helper in models.py:526."},
+  {"rule":"PM105", "file":"requests/adapters.py",        "line":636, "symbol":"requests.adapters:HTTPAdapter.send",             "expected":"clean",    "why":"The concrete adapter still declares only six parameters after self."}
+]

@@ -81,7 +81,7 @@ fn category_layout() {
     assert!(got.contains("\n  pkg/zeta.py\n     3:1   imports forbidden os (contract: core is independent)"), "{got}");
     assert!(got.contains(
         "\n    20:9   method    Big.run                  has no resolved callers (an unknown decorator may register it) \
-         (confidence 40: unknown-decorator)  PM403-"
+         (confidence 40: unknown-decorator)  [preview] PM403-"
     ), "{got}");
     assert!(got.contains("\n    30:5   function  helper_with_a_long_name  never used"), "{got}");
     assert!(got.contains("\n     1:8   os   "), "{got}");
@@ -140,7 +140,7 @@ fn ids_are_right_aligned_when_they_fit() {
     // Too long for the width: two spaces, nothing cut.
     let narrow = render_with(&sample(), GroupBy::Category, false, 40);
     let line = narrow.lines().find(|l| l.contains("unknown decorator")).expect("long line");
-    assert!(line.contains("unknown-decorator)  PM403-"), "{line}");
+    assert!(line.contains("unknown-decorator)  [preview] PM403-"), "{line}");
     let line = narrow.lines().find(|l| l.contains("PM405-")).expect("import line");
     assert_eq!(line.chars().count(), 40, "{line:?}");
 }
@@ -154,7 +154,7 @@ fn footer_tallies_sections_and_notes() {
         "11 findings in 2 files (1 below confidence 80; 9 files checked) · architecture 2 · complexity 1 function · coupling 1 · \
          duplication 1 pair · dead code 2 · unused imports 1"
     );
-    assert_eq!(tail[1], "2 more below confidence 80 (use --min-confidence 0 to show them)");
+    assert_eq!(tail[1], "2 more below confidence 80 (use --confidence 0 to show them)");
     assert_eq!(tail[0], "Not shown: 2 suppressed, 1 ignored by per-file-ignores.");
     let empty = render(&Findings::new());
     assert!(empty.starts_with("All checks passed! (9 files checked)\n"), "{empty}");

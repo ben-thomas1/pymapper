@@ -429,6 +429,21 @@ fn ternary_and_comprehensions() {
 }
 
 #[test]
+fn unpacking_comprehensions() {
+    let src = "\
+x = [*items(v) for v in stream()]
+y = {**merge(v) for v in values()}
+z = {*v for v in rows()}
+g = (*parts(x) for x in data())
+";
+    assert_eq!(only(src, &["call", "branch", "diag"]),
+        "call items None 1:6\nbranch CompFor\ncall stream None 1:24\n\
+         call merge None 2:7\nbranch CompFor\ncall values None 2:25\n\
+         branch CompFor\ncall rows None 3:17\n\
+         call parts None 4:6\nbranch CompFor\ncall data None 4:24");
+}
+
+#[test]
 fn lambdas_balance_and_colons() {
     let e = only("f = lambda x, y=1: x if y else lambda: y\nd = {1: lambda: 2, 3: 4}\nif lambda: 1:\n    pass\n", &["lambda", "}", "If", "assign"]);
     assert_eq!(

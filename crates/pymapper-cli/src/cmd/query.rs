@@ -34,7 +34,7 @@ mod sites;
 
 pub use render::{Writer, finish, origin_str};
 pub use sites::{Pair, import_site, locate};
-pub use session::{Mode, QueryFlags, Session, WalkFlags, parse_conf};
+pub use session::{Mode, QueryFlags, RowFlags, Session, WalkFlags, parse_conf};
 
 /// Exit code of a query that found nothing it was asked to prove (`path`: no path).
 pub const EXIT_NOT_FOUND: u8 = 1;

@@ -1,0 +1,8 @@
+[
+  {"rule":"PM401", "file":"colorsys.py",     "line":40,  "symbol":"colorsys:_clamp_channel",              "expected":"reported", "why":"No conversion calls the new private clamp helper."},
+  {"rule":"PM402", "file":"statistics.py",   "line":153, "symbol":"statistics:_InvalidKernelError",       "expected":"reported", "why":"No kernel raises this new exception."},
+  {"rule":"PM403", "file":"json/encoder.py", "line":163, "symbol":"json.encoder:JSONEncoder._encode_ascii_text", "expected":"reported", "why":"The JSON encoder still uses encode_basestring_ascii directly."},
+  {"rule":"PM405", "file":"fractions.py",    "line":12,  "symbol":"fractions:_decimal_math",             "expected":"reported", "why":"The explicit Python 3.15 lazy import creates an unused alias."},
+  {"rule":"PM401", "file":"colorsys.py",     "line":113, "symbol":"colorsys:_v",                          "expected":"clean",    "why":"hls_to_rgb calls the private helper three times on line 111."},
+  {"rule":"PM405", "file":"fractions.py",    "line":7,   "symbol":"fractions:math",                      "expected":"clean",    "why":"Fraction construction calls math.gcd on line 305."}
+]

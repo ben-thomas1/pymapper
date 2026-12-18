@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":12, "symbol":"app:status", "expected":"clean", "why":"Decorator registers the handler invoked by the main guard."},
+  {"rule":"PM401", "file":"app.py", "line":6, "symbol":"app:register", "expected":"clean", "why":"Used as a decorator."},
+  {"rule":"PM401", "file":"app.py", "line":16, "symbol":"app:retired", "expected":"reported", "why":"No registration or caller."}
+]

@@ -24,7 +24,7 @@ use pymapper_core::extract::facts::sup_kind;
 use pymapper_core::index::{self, Index, Inputs, LoadOptions};
 use pymapper_core::resolve::{Attribution, Imports, resolve_imports};
 use pymapper_core::roots::{self, ProjectUnits, RootOptions, Roots, Source};
-use pymapper_core::rules::{self, BadCodeKind, Suppressions, SuppressionsBuilder};
+use pymapper_core::rules::{self, BadCodeKind, SuppressionsBuilder};
 use pymapper_core::timing;
 use pymapper_core::walk::{self, PathList, WalkOptions};
 
@@ -43,7 +43,9 @@ pub fn configure_threads(threads: u32) -> anyhow::Result<()> {
 /// Prints a warning on stderr. Write failures are ignored: stderr may be closed and there is
 /// nowhere else to report.
 pub fn warn(msg: std::fmt::Arguments<'_>) {
-    let _ = writeln!(io::stderr().lock(), "pymapper: warning: {msg}");
+    if !crate::quiet() {
+        let _ = writeln!(io::stderr().lock(), "pymapper: warning: {msg}");
+    }
 }
 
 /// Fails when a path to analyse does not exist: a mistyped or stale path must not pass as a
@@ -113,12 +115,18 @@ pub fn load(config: &Config, project_root: &Path, dupes: Option<DupesParams>) ->
     Project { units, index, imports, fingerprints, cache, walk_errors, config_evidence, roots }
 }
 
-/// [`load`] without the import resolution.
-pub fn load_unresolved(config: &Config, project_root: &Path, dupes: Option<DupesParams>) -> Unresolved {
-    let mut roots = timing::time("roots", || roots::discover(project_root, &RootOptions::from_config(config)));
+/// Import roots for loading or listing the project files.
+pub fn discover(config: &Config, project_root: &Path) -> Roots {
+    let roots = timing::time("roots", || roots::discover(project_root, &RootOptions::from_config(config)));
     for d in &roots.diagnostics {
         warn(format_args!("{d}"));
     }
+    roots
+}
+
+/// [`load`] without the import resolution.
+pub fn load_unresolved(config: &Config, project_root: &Path, dupes: Option<DupesParams>) -> Unresolved {
+    let mut roots = discover(config, project_root);
     let (files, pyprojects, mut configs, walk_errors) = timing::time("walk", || collect_files(&roots, config, project_root));
     if let Some(report) = &config.analysis.coverage {
         exclude_file(&mut configs, report);
@@ -274,20 +282,17 @@ fn flush_walk(
         warn(format_args!("{d}"));
     }
     *errors += w.diagnostics.len();
-    for i in 0..w.files.len() {
-        if files.push(w.files.get_bytes(i)).is_err() {
-            *full = true;
-            break;
+    // The default check needs one walk. Reuse its path buffers directly.
+    for (dst, paths) in [(files, w.files), (projects, w.projects), (configs, w.configs)] {
+        if dst.is_empty() {
+            *dst = paths;
+            continue;
         }
-    }
-    for i in 0..w.projects.len() {
-        if projects.push(w.projects.get_bytes(i)).is_err() {
-            break;
-        }
-    }
-    for i in 0..w.configs.len() {
-        if configs.push(w.configs.get_bytes(i)).is_err() {
-            break;
+        for i in 0..paths.len() {
+            if dst.push(paths.get_bytes(i)).is_err() {
+                *full = true;
+                break;
+            }
         }
     }
     pending.clear();
@@ -296,12 +301,7 @@ fn flush_walk(
 /// Inline `# pymapper: ignore[...]` and F401 `# noqa` suppressions of every file, from the facts.
 /// Malformed codes suppress nothing; they, unknown codes and empty lists (`ignore[]`) are passed
 /// to `bad(file, line, code, kind)` (`code` is empty for an empty list), in file and line order.
-pub fn suppressions(ix: &Index, bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> Suppressions {
-    suppressions_builder(ix, bad).build()
-}
-
-/// [`suppressions`] before `build`, so callers can add entries for files beyond the index
-/// (`pyproject.toml` files, with ids above every index file).
+/// The caller may append pyproject suppressions above the index file ids before build.
 pub fn suppressions_builder(ix: &Index, mut bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
     let mut b = SuppressionsBuilder::new();
     let st = &ix.facts().suppressions;

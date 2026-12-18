@@ -1,4 +1,4 @@
-//! End-to-end tests of `pymapper deps --check` (PM601-PM604): the real binary on small projects
+//! End-to-end tests of `pymapper check --select dependencies` (PM601-PM604): the real binary on small projects
 //! with a venv.
 
 use std::path::PathBuf;
@@ -59,7 +59,8 @@ impl Project {
 
     fn run(&self, args: &[&str]) -> Run {
         let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-            .args(["deps", "--check", "--no-cache"])
+            .args(["check", "--no-cache"])
+            .args(if args.contains(&"--select") { &[][..] } else { &["--select", "PM601,PM602,PM603"][..] })
             .args(concise(args))
             .current_dir(&self.dir)
             .env_remove("VIRTUAL_ENV")
@@ -174,7 +175,7 @@ fn reports_undeclared_unused_and_private() {
         r.stdout
     );
     // `toolonly` (no import name) and `orjson` (optional import) are below the gate.
-    let all = p.run(&["--min-confidence", "0"]);
+    let all = p.run(&["--confidence", "0"]);
     let f = all.findings();
     assert!(f.contains(&"pyproject.toml:8:5: PM602 dependency `toolonly` is declared but never imported (confidence 50)"), "{}", all.stdout);
     assert!(f.iter().any(|l| l.starts_with("app/__init__.py:12:12: PM601 `orjson`")), "{}", all.stdout);
@@ -229,10 +230,9 @@ fn json_sarif_github_and_exit_codes() {
     let g = p.run(&["--format", "github", "--select", "PM601"]);
     g.expect_code(1);
     assert!(g.stdout.contains("::error") && g.stdout.contains("PM601"), "{}", g.stdout);
-    // Nothing selected that `--check` runs: a usage error.
+    // Non-dependency checks run through the same command.
     let none = p.run(&["--select", "PM101"]);
-    none.expect_code(2);
-    assert!(none.stderr.contains("none of the selected rules is a dependency rule"), "{}", none.stderr);
+    none.expect_code(0);
     // `--check` conflicts with the listing flags.
     let bad = p.run(&["--score"]);
     bad.expect_code(2);
@@ -241,7 +241,7 @@ fn json_sarif_github_and_exit_codes() {
 #[test]
 fn suppressions_per_file_ignores_and_baselines() {
     let p = project("filters");
-    let r = p.run(&["--set", "rules.per-file-ignores = { \"pyproject.toml\" = [\"PM602\"], \"app/*\" = [\"PM603\"] }"]);
+    let r = p.run(&["--config", "rules.per-file-ignores = { \"pyproject.toml\" = [\"PM602\"], \"app/*\" = [\"PM603\"] }"]);
     r.expect_code(1);
     let f = r.findings();
     assert!(!f.iter().any(|l| l.contains("PM602") || l.contains("PM603")), "{}", r.stdout);
@@ -269,7 +269,7 @@ fn positional_paths_filter_the_report() {
     let r = p.run(&["other"]);
     r.expect_code(1);
     assert_eq!(r.findings(), ["other/mod.py:1:8: PM601 `numpy` is provided by `numpy`, which is not a declared dependency"]);
-    assert!(r.stdout.contains("Filtered to 1 of 3 first-party files"), "{}", r.stdout);
+    assert!(r.stdout.contains("(1 of 3 first-party files)"), "{}", r.stdout);
 }
 
 #[test]
@@ -316,12 +316,12 @@ fn meta_packages_declare_what_they_require() {
         .dist("bundle", "1.0", &[], &["core-impl==1.0", "addon; extra == \"extra\""])
         .dist("core-impl", "1.0", &["core_impl"], &[])
         .dist("addon", "1.0", &["addon"], &[]);
-    let r = p.run(&["--min-confidence", "0"]);
+    let r = p.run(&["--confidence", "0"]);
     r.expect_code(0);
     assert!(r.findings().is_empty(), "{}", r.stdout);
     // Not used through what it requires: unused like any tool without modules (confidence 50).
     p.file("app/__init__.py", "import addon\n");
-    let r = p.run(&["--min-confidence", "0"]);
+    let r = p.run(&["--confidence", "0"]);
     assert_eq!(
         r.findings(),
         [
@@ -332,7 +332,7 @@ fn meta_packages_declare_what_they_require() {
         r.stdout
     );
     p.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"bundle[extra]\"]\n");
-    let r = p.run(&["--min-confidence", "0"]);
+    let r = p.run(&["--confidence", "0"]);
     r.expect_code(0);
     assert!(r.findings().is_empty(), "{}", r.stdout);
 }
@@ -365,7 +365,7 @@ fn namespace_packages_map_to_the_distribution_listing_the_module() {
 fn no_venv_maps_by_name_below_the_gate() {
     let p = Project::new("novenv");
     p.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = []\n").file("app/__init__.py", "import yaml\nimport requests\n");
-    let r = p.run(&["--min-confidence", "0"]);
+    let r = p.run(&["--confidence", "0"]);
     r.expect_code(1);
     assert!(r.stderr.contains("mapped to distributions by name only"), "{}", r.stderr);
     assert_eq!(
@@ -441,7 +441,7 @@ fn llm_mode_groups_sites_and_ends_with_next_step() {
     let r = p.run(&["--llm"]);
     r.expect_code(1);
     let out = &r.stdout;
-    assert!(out.starts_with("# pymapper deps --check · root "), "{out}");
+    assert!(out.starts_with("# pymapper check --select dependencies · root "), "{out}");
     assert!(out.contains("(reached as .)"), "{out}");
     assert!(out.contains("Not analysed: imports in notebooks and imports by name"), "{out}");
     assert!(out.contains("exit 1 = findings, not an error"), "{out}");

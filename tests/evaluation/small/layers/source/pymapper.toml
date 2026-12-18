@@ -1,0 +1,6 @@
+[[contracts]]
+name = "UI and DB stay independent"
+kind = "layers"
+layers = [["ui", "db"], "common"]
+independent-siblings = true
+transitive = true

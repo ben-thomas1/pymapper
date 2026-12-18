@@ -1,0 +1,8 @@
+[
+  {"rule":"PM401", "file":"pandas/core/roperator.py",  "line":11,  "symbol":"pandas.core.roperator:_reverse_shift",         "expected":"reported", "why":"The private reverse shift helper is never registered or called."},
+  {"rule":"PM402", "file":"pandas/util/_validators.py","line":31,  "symbol":"pandas.util._validators:_InvalidKeywordError", "expected":"reported", "why":"Keyword validation still raises TypeError directly."},
+  {"rule":"PM405", "file":"pandas/core/sample.py",     "line":7,   "symbol":"pandas.core.sample:_weight_sum",               "expected":"reported", "why":"Sampling still calls weights.sum() instead of the imported fsum alias."},
+  {"rule":"PM105", "file":"pandas/core/sample.py",     "line":119, "symbol":"pandas.core.sample:sample",                    "expected":"reported", "why":"Three new keyword-only arguments bring the signature to eight parameters."},
+  {"rule":"PM401", "file":"pandas/util/_validators.py","line":35,  "symbol":"pandas.util._validators:_check_arg_length",    "expected":"clean",    "why":"validate_args calls this helper at _validators.py:125."},
+  {"rule":"PM401", "file":"pandas/core/sample.py",     "line":82,  "symbol":"pandas.core.sample:process_sampling_size",     "expected":"clean",    "why":"NDFrame.sample calls through the module at generic.py:5980."}
+]

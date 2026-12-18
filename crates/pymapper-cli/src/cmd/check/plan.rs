@@ -2,7 +2,6 @@
 //!
 //! ```text
 //!   selected rule ──> gate closed (analysis.dupes)     ──> skipped: Gate
-//!                 ──> PM6xx (deps --check)             ──> skipped: Deps
 //!                 ──> PM302-PM304 without [[contracts]] ──> skipped: NoContracts
 //!                 ──> otherwise                         ──> runs
 //! ```
@@ -25,8 +24,6 @@ use crate::pipeline::warn;
 pub enum Skip {
     /// Expensive, and its `[analysis]` toggle (the key) is off.
     Gate(&'static str),
-    /// A dependency-hygiene rule: `pymapper deps --check` runs them.
-    Deps,
     /// A layering-contract rule without any `[[contracts]]`.
     NoContracts,
 }
@@ -49,8 +46,7 @@ pub struct SkipShort(Skip);
 impl fmt::Display for SkipShort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Skip::Gate(key) => write!(f, "needs `{key} = true`"),
-            Skip::Deps => f.write_str("run by `pymapper deps --check`"),
+            Skip::Gate(_) => f.write_str("use --select duplicates"),
             Skip::NoContracts => f.write_str("no [[contracts]]"),
         }
     }
@@ -62,8 +58,7 @@ pub struct SkipWhy(Skip);
 impl fmt::Display for SkipWhy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Skip::Gate(key) => write!(f, "expensive, needs `{key} = true` (e.g. --set '{key} = true')"),
-            Skip::Deps => f.write_str("dependency rules are run by `pymapper deps --check`, not `check`"),
+            Skip::Gate(key) => write!(f, "expensive, use --select duplicates or `{key} = true`"),
             Skip::NoContracts => f.write_str("no [[contracts]] are configured"),
         }
     }
@@ -86,13 +81,22 @@ pub struct RulePlan {
     pub skipped: Vec<(u16, Skip, Option<u8>)>,
     /// The user selected rules (`select` set, or a non-empty `extend-select`).
     pub explicit: bool,
+    /// The user requested a dependency rule or category explicitly.
+    pub deps_requested: bool,
+    /// The only runnable rules are dependency checks.
+    pub deps_only: bool,
+    /// Preview rules opted into by a specific selector without `--preview`.
+    preview: Vec<u16>,
 }
 
 impl RulePlan {
     pub fn new(config: &Config, engine: &RuleEngine) -> RulePlan {
         let r = &config.rules;
         let user: Vec<RuleSelector> = r.select.iter().flatten().chain(&r.extend_select).copied().collect();
-        let mut plan = RulePlan { selected: 0, ran: 0, skipped: Vec::new(), explicit: r.select.is_some() || !r.extend_select.is_empty() };
+        let mut plan = RulePlan {
+            selected: 0, ran: 0, skipped: Vec::new(), explicit: r.select.is_some() || !r.extend_select.is_empty(),
+            deps_requested: false, deps_only: true, preview: Vec::new(),
+        };
         for def in rules::all() {
             if !engine.selected().contains(def.rule()) {
                 continue;
@@ -100,8 +104,6 @@ impl RulePlan {
             plan.selected += 1;
             let skip = if !engine.is_enabled(def.rule()) {
                 Some(Skip::Gate(def.gate.key().unwrap_or("?")))
-            } else if def.pass == Pass::Deps {
-                Some(Skip::Deps)
             } else if def.pass == Pass::Layers && def.code != rules::codes::IMPORT_CYCLE.0 && config.contracts.is_empty() {
                 Some(Skip::NoContracts)
             } else {
@@ -112,7 +114,17 @@ impl RulePlan {
                     let named = user.iter().filter(|s| s.matches(def.code)).map(|s| s.specificity()).max();
                     plan.skipped.push((def.code, why, named));
                 }
-                None => plan.ran += 1,
+                None => {
+                    plan.ran += 1;
+                    if def.pass == Pass::Deps {
+                        plan.deps_requested |= user.iter().any(|s| s.is_explicit() && s.matches(def.code));
+                    } else {
+                        plan.deps_only = false;
+                    }
+                    if !config.preview && def.preview() {
+                        plan.preview.push(def.code);
+                    }
+                }
             }
         }
         plan
@@ -145,10 +157,13 @@ impl RulePlan {
         out
     }
 
-    /// Warns about skipped rules the user named by code or category (`PM501`, `PM6`); `ALL`
+    /// Warns about preview rules and skipped rules the user named by code or category; `ALL`
     /// and `PM` stay quiet (the footer lists them). Contract rules only warn when named by
     /// exact code: `PM3` without contracts is a normal way to ask for cycles.
     pub fn warn_skipped(&self) {
+        if !self.preview.is_empty() {
+            warn(format_args!("selected rules in preview: {}", CodeList(&self.preview)));
+        }
         let mut named: Vec<Group> = Vec::new();
         for &(code, reason, spec) in &self.skipped {
             let min = if reason == Skip::NoContracts { 4 } else { 2 };
@@ -205,7 +220,7 @@ pub fn check_selectors(config: &Config) -> anyhow::Result<()> {
             Some(s) => format!("did you mean `{s}`? "),
             None => String::new(),
         };
-        anyhow::bail!("unknown rule selector `{sel}`: it matches no rule\n  help: {help}`pymapper config --template` and docs/rules.md list every rule");
+        anyhow::bail!("unknown rule selector `{sel}`: it matches no rule\n  help: {help}`pymapper rule --all` and docs/rules.md list every rule");
     }
     Ok(())
 }

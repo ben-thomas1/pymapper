@@ -1,0 +1,4 @@
+[
+  {"rule":"PM405", "file":"app.py", "line":1, "symbol":"app:json", "expected":"reported", "why":"Unused Python 3.15 lazy import."},
+  {"rule":"PM405", "file":"app.py", "line":2, "symbol":"app:Path", "expected":"clean", "why":"The lazy alias is used under the main guard."}
+]

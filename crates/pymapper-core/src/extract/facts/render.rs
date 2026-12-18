@@ -132,6 +132,7 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             (import_flags::TYPE_CHECKING as u16, "type_checking"),
             (import_flags::TRY_IMPORT_ERROR as u16, "try_import_error"),
             (import_flags::CONDITIONAL as u16, "conditional"),
+            (import_flags::LAZY as u16, "lazy"),
         ]);
         out.push('\n');
     }

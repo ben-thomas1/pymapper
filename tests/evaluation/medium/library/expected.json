@@ -1,0 +1,7 @@
+[
+  {"rule":"PM401", "file":"catalog/search.py", "line":4, "symbol":"catalog.search:search", "expected":"clean", "why":"Public API re-exported by the package."},
+  {"rule":"PM401", "file":"catalog/search.py", "line":8, "symbol":"catalog.search:_retired_search", "expected":"reported", "why":"The old private implementation has no callers."},
+  {"rule":"PM401", "file":"catalog/index.py", "line":8, "symbol":"catalog.index:_slow_index", "expected":"reported", "why":"Private fallback has no callers."},
+  {"rule":"PM405", "file":"catalog/normalise.py", "line":1, "symbol":"catalog.normalise:re", "expected":"reported", "why":"The normaliser now uses string operations."},
+  {"rule":"PM402", "file":"catalog/backends.py", "line":1, "symbol":"catalog.backends:_UnusedBackend", "expected":"reported", "why":"Private backend has no registration or clients."}
+]

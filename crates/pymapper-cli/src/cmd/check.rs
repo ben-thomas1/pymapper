@@ -6,7 +6,8 @@
 //!                                                             ├─> layers       (PM302-304, contracts)
 //!                                                             ├─> coupling     (PM201-204; call graph for PM204)
 //!                                                             ├─> dead code    (PM4xx; call resolution)
-//!                                                             └─> duplication  (PM501, gated)
+//!                                                             ├─> duplication  (PM501, gated)
+//!                                                             └─> dependencies (PM6xx)
 //!   findings ──> filter (selection, per-file-ignores, suppressions, confidence)
 //!            ──> report (sorted) ──> baseline ──> output ──> exit 0 clean / 1 findings / 2 error
 //! ```
@@ -18,6 +19,7 @@
 //! Analyses run only when one of their rules is enabled (`RuleEngine::should_run`), and call
 //! resolution only when an enabled rule needs it (dead code, god classes).
 
+mod hygiene;
 pub(crate) mod plan;
 mod watch;
 
@@ -33,59 +35,112 @@ use pymapper_core::analysis::deadcode::{self, DeadCode, DeadCodeOptions, DeadCod
 use pymapper_core::analysis::dupes::{self, DupesParams, Fingerprints};
 use pymapper_core::analysis::{coupling, cycles, hotspot, layers};
 use pymapper_core::cache::CacheStats;
-use pymapper_core::config::{Config, EntrypointMatcher, Loaded, OutputFormat, RuleSelector};
+use pymapper_core::config::{Config, Loaded, OutputFormat, RuleSelector};
+use pymapper_core::deps::{HygieneContext, HygieneStats};
 use pymapper_core::extract::config::ConfigEvidence;
 use pymapper_core::graph::{CallFilter, call_graph};
 use pymapper_core::index::Index;
 use pymapper_core::output::{self, Baseline, IndexContext, Options, Outcome, Report, RunNotes, Summary};
 use pymapper_core::resolve::{Imports, ResolvedCalls, resolve_calls};
-use pymapper_core::roots::{Origin, ProjectUnits};
+use pymapper_core::roots::{Origin, ProjectUnits, Roots};
 use pymapper_core::rules::codes::GOD_CLASS;
-use pymapper_core::rules::{BadCodeKind, FileId, FilterStats, Findings, Pass, RuleEngine};
+use pymapper_core::rules::{self, BadCodeKind, FileId, FilterStats, Findings, Pass, RuleEngine};
 use pymapper_core::timing;
 use pymapper_core::walk::{Gitignore, Match};
 
+use self::hygiene::Hygiene;
 use self::plan::{CodeList, Footnote, RulePlan, check_selectors};
 use super::config::ConfigArgs;
 use crate::pipeline::{self, warn};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Report only findings in these files and directories (default: everything). The whole
-    /// project is analysed either way; config and project-root discovery start at the first.
+    /// Files or directories to report on (default: project root).
+    #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
+    /// Recheck when project files change.
+    #[arg(short = 'w', long)]
+    watch: bool,
+    /// List all Python files loaded for analysis.
+    #[arg(long, conflicts_with_all = ["show_settings", "statistics", "watch"])]
+    show_files: bool,
+    /// Show the effective configuration.
+    #[arg(long, conflicts_with_all = ["output_file", "statistics", "watch"])]
+    show_settings: bool,
     #[command(flatten)]
     config: ConfigArgs,
-    /// Report only findings not recorded in this baseline file (overrides `baseline`).
+    #[command(flatten)]
+    output: OutputArgs,
+    /// Report only findings missing from this baseline.
     #[arg(long, value_name = "FILE", help_heading = "Baseline")]
     baseline: Option<PathBuf>,
-    /// Record every reported finding in this baseline file and exit 0 (no report is written).
-    #[arg(long, value_name = "FILE", help_heading = "Baseline")]
+    /// Write the current findings to the baseline (default: .pymapper-baseline.json).
+    #[arg(long, help_heading = "Baseline", conflicts_with_all = ["watch", "show_files", "show_settings", "statistics", "output_file"])]
+    update_baseline: bool,
+    #[arg(long, hide = true, conflicts_with_all = ["watch", "show_files", "show_settings", "update_baseline", "statistics", "output_file", "baseline"])]
     save_baseline: Option<PathBuf>,
+    /// Exit successfully even when checks find problems.
+    #[arg(short = 'e', long, help_heading = "Miscellaneous")]
+    exit_zero: bool,
+}
+
+#[derive(clap::Args)]
+struct OutputArgs {
+    /// Write the report to a file instead of stdout.
+    #[arg(short = 'o', long, value_name = "FILE", help_heading = "Output")]
+    output_file: Option<PathBuf>,
+    /// Show finding counts by rule (text or JSON).
+    #[arg(long, help_heading = "Output")]
+    statistics: bool,
     /// Print phase timings, counters and peak RSS to stderr.
-    #[arg(long)]
+    #[arg(long, hide_short_help = true, help_heading = "Miscellaneous")]
     stats: bool,
-    /// Keep running: check again whenever a file of the project changes (incremental update
-    /// of the loaded program). Stop with Ctrl-C.
-    #[arg(long, conflicts_with = "save_baseline")]
-    watch: bool,
 }
 
 /// Runs `check`. Configuration, baseline and output errors, paths that do not exist, unknown
 /// rule selectors and selections of which no rule can run are fatal (exit 2); unreadable files
 /// and directories are warnings. With `--watch`, see [`watch`].
-pub fn run(args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
+    args.output.stats |= crate::verbose();
     if args.watch {
-        return watch::run(args);
+        let exit_zero = args.exit_zero;
+        let code = watch::run(args)?;
+        return Ok(if exit_zero { ExitCode::SUCCESS } else { code });
     }
     let t0 = Instant::now();
-    if args.stats {
+    if args.output.stats {
         timing::enable(true);
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let explicit = !args.paths.is_empty();
-    let loaded = timing::time("config", || args.config.load(args.paths))?;
-    let setup = Setup::new(loaded, &cwd, explicit, args.baseline.as_deref(), args.save_baseline.is_some())?;
+    let mut loaded = timing::time("config", || args.config.load(args.paths))?;
+    if args.show_settings {
+        if let Some(path) = args.baseline {
+            loaded.config.baseline = Some(cwd.join(path));
+        }
+        check_selectors(&loaded.config)?;
+        return super::config::show_settings(&loaded);
+    }
+    if args.show_files {
+        let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
+        pipeline::require_paths(&loaded.scope, true, None)?;
+        pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
+        pipeline::configure_threads(loaded.config.threads)?;
+        let root = &loaded.project.root;
+        let roots = pipeline::discover(&loaded.config, root);
+        let (files, _, _, _) = pipeline::collect_files(&roots, &loaded.config, root);
+        write_output(args.output.output_file.as_deref(), |out| {
+            let mut buf = io::BufWriter::new(out);
+            for path in files.iter() {
+                writeln!(buf, "{}", path.display())?;
+            }
+            buf.flush()?;
+            Ok(Outcome::Written)
+        })?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let saving = args.update_baseline || args.save_baseline.is_some();
+    let setup = Setup::new(loaded, &cwd, explicit, args.baseline.as_deref(), saving)?;
     pipeline::configure_threads(setup.config().threads)?;
     let mut project = pipeline::load(setup.config(), setup.root(), DupesParams::from_engine(&setup.engine));
     // Matching consumes the fingerprints.
@@ -95,15 +150,20 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         imp: &project.imports,
         calls: None,
         units: &project.units,
+        roots: Some(&project.roots),
         config_evidence: project.config_evidence.as_ref(),
     };
-    let save = args.save_baseline.as_deref().map(|p| cwd.join(p));
-    let done = setup.check(&input, fps, save.as_deref(), args.stats)?;
-    if args.stats {
+    let save = if args.update_baseline {
+        Some(setup.config().baseline.clone().unwrap_or_else(|| setup.root().join(".pymapper-baseline.json")))
+    } else {
+        args.save_baseline.map(|p| cwd.join(p))
+    };
+    let done = setup.check(&input, fps, save.as_deref(), &args.output)?;
+    if args.output.stats {
         let extra = Extra { cache: project.cache.as_ref(), walk_errors: project.walk_errors, config_evidence: project.config_evidence.as_ref() };
         print_stats(t0, &setup, &input, &done, &extra);
     }
-    Ok(ExitCode::from(done.status.code()))
+    Ok(if args.exit_zero { ExitCode::SUCCESS } else { ExitCode::from(done.status.code()) })
 }
 
 /// Everything `check` derives from the configuration before loading the project.
@@ -128,6 +188,8 @@ pub(crate) struct Input<'a> {
     /// Call resolution done by the caller (`None`: resolved here when a rule needs it).
     pub calls: Option<&'a ResolvedCalls>,
     pub units: &'a ProjectUnits,
+    /// Distribution metadata for dependency checks. `explain` currently covers PM1xx-PM5xx.
+    pub roots: Option<&'a Roots>,
     pub config_evidence: Option<&'a ConfigEvidence>,
 }
 
@@ -141,6 +203,7 @@ pub(crate) struct Done {
     pub filter: FilterStats,
     pub dead: Option<DeadCodeStats>,
     pub coverage: Option<CoverageStats>,
+    pub deps: Option<(HygieneStats, u64)>,
     pub modes: Vec<String>,
     /// Output went to a closed pipe.
     pub closed: bool,
@@ -166,6 +229,7 @@ pub(crate) struct Analysed {
     pub dead_code: Option<DeadCode>,
     pub coverage: Option<CoverageStats>,
     pub modes: Vec<String>,
+    hygiene: Option<Hygiene>,
 }
 
 /// Load counters for `--stats` that the [`Input`] does not carry.
@@ -215,6 +279,10 @@ impl Setup {
             std::fs::File::open(path)
                 .with_context(|| format!("cannot read coverage report {} (create it with `coverage json`)", path.display()))?;
         }
+        // Skip collecting config evidence during the walk when the pass consuming it is off.
+        if !engine.should_run(Pass::DeadCode) || !config.analysis.name_fallback {
+            loaded.config.analysis.config_evidence = false;
+        }
         Ok(Setup { loaded, scope, engine, plan, per_file, baseline, coverage_path, cwd: cwd.to_path_buf() })
     }
 
@@ -241,39 +309,52 @@ impl Setup {
         let (config, engine, root) = (self.config(), &self.engine, self.root());
         let scope = &self.scope[..];
         let ix = input.ix;
-        let matcher = config.entrypoint_matcher();
         let coverage = match &self.coverage_path {
             Some(path) => Some(timing::time("coverage", || load_coverage(ix, path, root))?),
             None => None,
         };
         // The llm header states the dead-code mode of every unit, as `--stats` does.
         let llm = config.output_format == OutputFormat::Llm;
-        let (mut findings, dead, modes) =
-            analyse(config, engine, input, &matcher, coverage.as_ref(), scope, fps, describe_modes || llm);
-        if dead.is_some() {
-            for (key, pattern) in matcher.unmatched() {
-                warn(format_args!(
-                    "entrypoint pattern `{pattern}` (`entrypoints.{key}`) matches nothing in the project{}",
-                    if key == "names" { "; name patterns match a bare name (`main`), a qualified id (`pkg.mod:func`) or a module (`pkg.mod`)" } else { "" }
-                ));
-            }
-        }
+        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || llm);
+        let hygiene = input.roots.filter(|_| engine.should_run(Pass::Deps))
+            .map(|roots| Hygiene::analyse(self, input, roots, &mut findings));
+        let decls = hygiene.as_ref().map(|h| &h.decls);
         // The whole project was analysed; report only what lies under the positional paths.
         let in_scope = file_scope(ix, scope);
         let (files_checked, files_total) = first_party_files(ix, in_scope.as_deref());
+        let in_project = |path: &Path| scope.is_empty() || scope.iter().any(|s| path.starts_with(s));
+        let manifest = |f| decls.and_then(|d| d.unit_of_file(f).map(|u| d.unit(u).path.as_path()));
         if let Some(sc) = &in_scope {
-            findings.retain(|f, _| f.loc.file.0 < ix.file_count() && sc[f.loc.file.0 as usize]);
+            findings.retain(|f, _| match manifest(f.loc.file) {
+                Some(path) => in_project(path),
+                None => sc.get(f.loc.file.0 as usize).copied().unwrap_or(false),
+            });
         }
         let suppressions = timing::time("suppressions", || {
-            pipeline::suppressions(ix, |f, line, code, kind| {
+            let mut b = pipeline::suppressions_builder(ix, |f, line, code, kind| {
                 if ix.file_origin(f) == Origin::FirstParty && in_scope.as_ref().is_none_or(|sc| sc[f as usize]) {
                     warn_bad_suppression(ix, root, f, line, code, kind);
                 }
-            })
+            });
+            if let Some(d) = decls {
+                for u in 0..d.len() {
+                    let unit = d.unit(u);
+                    b.push_file(d.file_id(u), &unit.suppressions);
+                    if in_project(&unit.path) {
+                        for (line, code, kind) in &unit.bad_suppressions {
+                            warn_bad_code(display_rel(&unit.path, root), *line, code, *kind);
+                        }
+                    }
+                }
+            }
+            b.build()
         });
         let per_file = &self.per_file;
         let filter = timing::time("filter", || {
-            engine.filter(&mut findings, &suppressions, keep.below_confidence, |f, i| per_file_matches(ix, root, &per_file[i], f))
+            engine.filter(&mut findings, &suppressions, keep.below_confidence, |f, i| match manifest(f) {
+                Some(path) => per_file_path_matches(path, root, &per_file[i]),
+                None => per_file_matches(ix, root, &per_file[i], f),
+            })
         });
         let stats = dead.as_ref().map(|d| *d.stats());
         Ok(Analysed {
@@ -285,29 +366,42 @@ impl Setup {
             dead_code: if keep.dead_code { dead } else { None },
             coverage: coverage.map(|c| *c.stats()),
             modes,
+            hygiene,
         })
     }
 
     /// Analyses `input`, filters and reports the findings (or saves them to the baseline
-    /// `save`), and returns the outcome. `describe_modes`: collect the dead-code mode lines
-    /// for `--stats`.
-    pub fn check(&self, input: &Input<'_>, fps: Option<Fingerprints>, save: Option<&Path>, describe_modes: bool) -> anyhow::Result<Done> {
+    /// `save`), and returns the outcome.
+    fn check(&self, input: &Input<'_>, fps: Option<Fingerprints>, save: Option<&Path>, args: &OutputArgs) -> anyhow::Result<Done> {
         let (config, root) = (self.config(), self.root());
         let scope = &self.scope[..];
         let ix = input.ix;
-        let Analysed { findings, filter, files_checked, files_total, dead, coverage, modes, .. } =
-            self.analyse(input, fps, describe_modes, Keep::default())?;
+        if args.statistics && matches!(config.output_format, OutputFormat::Github | OutputFormat::Sarif) {
+            anyhow::bail!("--statistics requires text or JSON output");
+        }
+        let Analysed { findings, filter, files_checked, files_total, dead, coverage, modes, hygiene, .. } =
+            self.analyse(input, fps, args.stats, Keep::default())?;
 
         // Text formats show paths relative to the working directory; json and sarif keep the
         // project root.
         let text = !matches!(config.output_format, OutputFormat::Json | OutputFormat::Sarif);
         let llm = config.output_format == OutputFormat::Llm;
-        let mut ctx = IndexContext::new(ix, root, &config.contracts);
-        if text {
-            ctx = ctx.relative_to(&self.cwd);
-        }
-        let mut report = timing::time("report", || Report::new(&findings, &ctx));
-        if files_checked == 0 {
+        let mut base = IndexContext::new(ix, root, &config.contracts);
+        let mut mixed;
+        let ctx: &dyn output::Context = if let Some(h) = &hygiene {
+            mixed = HygieneContext::new(base, &h.names, &h.decls, root);
+            if text {
+                mixed = mixed.relative_to(&self.cwd);
+            }
+            &mixed
+        } else {
+            if text {
+                base = base.relative_to(&self.cwd);
+            }
+            &base
+        };
+        let mut report = timing::time("report", || Report::new(&findings, ctx));
+        if files_checked == 0 && report.is_empty() {
             let under = if scope.is_empty() { &config.paths } else { scope };
             warn(format_args!(
                 "no first-party Python files found under {} (check `paths`, `src`, `exclude` and .gitignore files)",
@@ -317,32 +411,39 @@ impl Setup {
         let mut closed = false;
         let status = if let Some(path) = save {
             save_baseline(&report, path)?;
-            let _ = writeln!(io::stderr().lock(), "pymapper: saved {} finding(s) to baseline {}", report.len(), path.display());
+            if !crate::quiet() {
+                let _ = writeln!(io::stderr().lock(), "pymapper: saved {} finding(s) to baseline {}", report.len(), path.display());
+            }
             output::ExitStatus::Clean
         } else {
             if let Some(b) = &self.baseline {
                 report.apply_baseline(b);
             }
-            let opts = Options::from_config(config, io::stdout().is_terminal());
+            let mut opts = Options::from_config(config, args.output_file.is_none() && io::stdout().is_terminal());
+            opts.footer = !crate::quiet();
             let notes = LlmNotes::new(self, &modes, files_checked, files_total);
-            let summary = Summary { files_checked, filter, notes: notes.as_run_notes() };
+            let summary = Summary { files_checked, filter, notes: notes.as_run_notes(self.plan.deps_only) };
             // A closed pipe (`pymapper check | head`) is not an error (`Outcome::Closed`); the
             // exit status still reflects the findings.
-            let mut out = io::stdout().lock();
-            let outcome = timing::time("output", || report.write(&opts, &summary, &mut out)).context("cannot write to stdout")?;
-            closed = outcome == Outcome::Closed;
-            // The llm format states the filter and skipped rules in its header and must end
-            // with its own trailer.
-            if outcome == Outcome::Written && text && !llm {
-                let note = Footnote { scope, base: &self.cwd, files_checked, files_total, plan: &self.plan };
-                match write!(out, "{note}").and_then(|()| out.flush()) {
-                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => closed = true,
-                    Err(e) => return Err(e).context("cannot write to stdout"),
-                    Ok(()) => {}
+            let outcome = timing::time("output", || write_output(args.output_file.as_deref(), |out| {
+                if args.statistics {
+                    write_statistics(&report, opts.format, out)?;
+                    return Ok(Outcome::Written);
                 }
-            }
+                let result = report.write(&opts, &summary, out)?;
+                if result == Outcome::Written && opts.footer && text && !llm {
+                    let note = Footnote { scope, base: &self.cwd, files_checked, files_total, plan: &self.plan };
+                    write!(out, "{note}")?;
+                }
+                Ok(result)
+            }))?;
+            closed = outcome == Outcome::Closed;
             report.exit_status(opts.min_confidence)
         };
+        let deps = hygiene.as_ref().filter(|_| args.stats).map(|h| {
+            let count = (0..h.decls.len()).map(|u| h.decls.deps(u).len() as u64).sum();
+            (h.stats, count)
+        });
         Ok(Done {
             status,
             files_checked,
@@ -352,10 +453,61 @@ impl Setup {
             filter,
             dead,
             coverage,
+            deps,
             modes,
             closed,
         })
     }
+}
+
+/// Open only once configuration and analysis have succeeded. A closed pipe stops watch mode.
+fn write_output(path: Option<&Path>, write: impl FnOnce(&mut dyn Write) -> io::Result<Outcome>) -> anyhow::Result<Outcome> {
+    let (mut file, mut stdout);
+    let out: &mut dyn Write = match path {
+        Some(p) => {
+            file = std::fs::File::create(p).with_context(|| format!("cannot create output file {}", p.display()))?;
+            &mut file
+        }
+        None => {
+            stdout = io::stdout().lock();
+            &mut stdout
+        }
+    };
+    match write(out).and_then(|s| out.flush().map(|()| s)) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(Outcome::Closed),
+        result => result.with_context(|| match path {
+            Some(p) => format!("cannot write to {}", p.display()),
+            None => "cannot write to stdout".to_string(),
+        }),
+    }
+}
+
+fn write_statistics(report: &Report<'_>, format: OutputFormat, out: &mut dyn Write) -> io::Result<()> {
+    let mut counts = [0usize; rules::CODE_SPACE];
+    for f in report.iter() {
+        counts[f.rule.code() as usize] += 1;
+    }
+    let mut rows: Vec<_> = rules::all().filter(|d| counts[d.code as usize] != 0).collect();
+    rows.sort_unstable_by_key(|d| (std::cmp::Reverse(counts[d.code as usize]), d.code));
+    let json = format == OutputFormat::Json;
+    if json {
+        write!(out, "[")?;
+    }
+    for (i, def) in rows.iter().enumerate() {
+        let count = counts[def.code as usize];
+        let (code, name) = (def.rule(), def.name);
+        if json {
+            let sep = if i == 0 { "" } else { "," };
+            write!(out, r#"{sep}{{"code":"{code}","name":"{name}","count":{count}}}"#)?;
+        } else {
+            let tag = if def.preview() { " [preview]" } else { "" };
+            writeln!(out, "{count:>6}  {code}  {name}{tag}")?;
+        }
+    }
+    if json {
+        writeln!(out, "]")?;
+    }
+    Ok(())
 }
 
 /// Owned text behind the [`RunNotes`] of the llm header: the root as reached from the working
@@ -393,8 +545,9 @@ impl LlmNotes {
         LlmNotes { root, modes, skipped, filter }
     }
 
-    fn as_run_notes(&self) -> RunNotes<'_> {
-        RunNotes { command: "check", root: &self.root, modes: &self.modes, skipped: &self.skipped, filter: &self.filter }
+    fn as_run_notes(&self, deps_only: bool) -> RunNotes<'_> {
+        let command = if deps_only { "check --select dependencies" } else { "check" };
+        RunNotes { command, root: &self.root, modes: &self.modes, skipped: &self.skipped, filter: &self.filter }
     }
 }
 
@@ -428,6 +581,15 @@ pub(crate) fn print_stats(t0: Instant, setup: &Setup, input: &Input<'_>, done: &
     }
     if let Some(cs) = extra.cache {
         counters.extend([("cache_hits", cs.hits + cs.verified), ("cache_misses", cs.misses), ("cache_written_kb", cs.written_bytes / 1000)]);
+    }
+    if let Some((hs, count)) = done.deps {
+        counters.extend([
+            ("units", u64::from(input.units.len())),
+            ("declared_dependencies", count),
+            ("third_party_imports", u64::from(hs.third_party_rows)),
+            ("undeclared_unit_files", u64::from(hs.undeclared_files)),
+            ("metadata_reads", u64::from(hs.metadata_reads)),
+        ]);
     }
     if let Some(s) = &done.coverage {
         counters.extend([
@@ -577,12 +739,10 @@ fn load_coverage(ix: &Index, path: &Path, root: &Path) -> anyhow::Result<Coverag
 /// dead-code result (when that pass ran) and, with `describe_modes`, one line per project
 /// unit with files describing its dead-code mode and why. `coverage`: dead-code evidence from
 /// a coverage report.
-#[allow(clippy::too_many_arguments)]
 fn analyse(
     config: &Config,
     engine: &RuleEngine,
     p: &Input<'_>,
-    matcher: &EntrypointMatcher,
     coverage: Option<&Coverage>,
     scope: &[PathBuf],
     fps: Option<Fingerprints>,
@@ -620,12 +780,19 @@ fn analyse(
         timing::time("coupling", || coupling::analyse(ix, imp, cg.as_ref(), engine, &mut out));
     }
     if let (true, Some(calls)) = (dead_code, &calls) {
+        let matcher = config.entrypoint_matcher();
         let scripts: Vec<&[u8]> = p.units.all_scripts().iter().map(|s| s.as_bytes()).collect();
-        let opts = DeadCodeOptions::from_config(config, matcher, Some(p.units), &scripts)
+        let opts = DeadCodeOptions::from_config(config, &matcher, Some(p.units), &scripts)
             .with_config_evidence(p.config_evidence)
             .with_coverage(coverage);
         let dc = timing::time("deadcode", || deadcode::analyse(ix, imp, calls, &opts, engine, &mut out));
         warn_no_entry_points(&dc, p.units, scope);
+        for (key, pattern) in matcher.unmatched() {
+            warn(format_args!(
+                "entrypoint pattern `{pattern}` (`entrypoints.{key}`) matches nothing in the project{}",
+                if key == "names" { "; name patterns match a bare name (`main`), a qualified id (`pkg.mod:func`) or a module (`pkg.mod`)" } else { "" }
+            ));
+        }
         if describe_modes {
             let m = dc.modes();
             for u in (0..m.units()).filter(|&u| dc.unit_flags(u) & unit_flags::FILES != 0) {
@@ -710,7 +877,7 @@ pub(crate) fn per_file_path_matches(path: &Path, root: &Path, gi: &Gitignore) ->
 
 pub(crate) fn read_baseline(path: &Path) -> anyhow::Result<Baseline> {
     let text = std::fs::read(path).with_context(|| {
-        format!("cannot read baseline {} (create it with `pymapper check --save-baseline FILE`)", path.display())
+        format!("cannot read baseline {} (create it with `pymapper check --baseline FILE --update-baseline`)", path.display())
     })?;
     Baseline::parse(&text).with_context(|| format!("invalid baseline {}", path.display()))
 }

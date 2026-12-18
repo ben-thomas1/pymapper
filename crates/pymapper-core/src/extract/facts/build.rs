@@ -628,6 +628,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if i.star {
             flags |= import_flags::STAR;
         }
+        if i.lazy {
+            flags |= import_flags::LAZY;
+        }
         if self.cur & B_TC != 0 {
             flags |= import_flags::TYPE_CHECKING;
         }

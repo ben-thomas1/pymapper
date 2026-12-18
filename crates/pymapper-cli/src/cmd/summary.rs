@@ -1,4 +1,4 @@
-//! `pymapper summary` subcommand: the program at a glance for an agent or a human starting on
+//! `pymapper analyze summary` subcommand: the program at a glance for an agent or a human starting on
 //! a codebase.
 //!
 //! ```text
@@ -33,7 +33,7 @@ pub struct Args {
     /// Rank test code too.
     #[arg(long)]
     include_tests: bool,
-    /// Rank third-party and stdlib code too (when loaded with --deps / --stdlib).
+    /// Rank third-party and stdlib code too (when loaded with --include-deps / --include-stdlib).
     #[arg(long)]
     all_origins: bool,
     #[command(flatten)]
@@ -43,7 +43,7 @@ pub struct Args {
 const ORIGINS: [&str; 3] = ["first-party", "third-party", "stdlib"];
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    let s = Session::open("summary", args.flags, args.paths)?;
+    let s = Session::open("summary", args.flags, args.paths, None)?;
     let q = s.query();
     let opts = SummaryOptions { top: args.top, first_party_only: !args.all_origins, include_tests: args.include_tests };
     let sum = timing::time("query", || q.summary_where(&opts, |f| s.file_in_scope(f)));
@@ -354,5 +354,5 @@ fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, 
             w.end_line();
         }
     }
-    llm::next(w, "`pymapper check --llm` for findings · `pymapper callers <symbol>` / `pymapper impact <symbol>` before changing a hub");
+    llm::next(w, "`pymapper check --llm` for findings · `pymapper analyze callers <symbol>` / `pymapper analyze impact <symbol>` before changing a hub");
 }

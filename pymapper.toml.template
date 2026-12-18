@@ -1,19 +1,19 @@
 # pymapper configuration template
 # ================================
 #
-# Copy this file to `pymapper.toml` at your project root, or put the same options in
+# Copy this file to `pymapper.toml` or `.pymapper.toml` at your project root, or put the same options in
 # `pyproject.toml` under `[tool.pymapper]` (sections become `[tool.pymapper.rules]`,
 # `[tool.pymapper.thresholds]`, `[[tool.pymapper.contracts]]`, ...). A standalone
 # `pymapper.toml` uses top-level keys only: do not add a `[tool.pymapper]` header to it.
 #
 # Discovery: pymapper walks up from the first path given on the command line (or the working
-# directory). In each directory `pymapper.toml` wins over a `pyproject.toml` that has a
-# `[tool.pymapper]` table; a `pyproject.toml` without one is skipped. The directory holding the
+# directory). In each directory it tries `.pymapper.toml`, `pymapper.toml`, then a
+# `pyproject.toml` containing a `[tool.pymapper]` table. The directory holding the
 # config file is the project root. `--config FILE` picks a file explicitly, `--isolated` ignores
 # config files entirely.
 #
-# Precedence (lowest to highest): built-in defaults, this file, `--set 'KEY = VALUE'` fragments
-# (same syntax as this file, e.g. `--set 'thresholds.max-mccabe = 12'`), typed CLI flags.
+# Precedence (lowest to highest): built-in defaults, this file, `--config 'KEY = VALUE'` fragments
+# (same syntax as this file, e.g. `--config 'thresholds.max-mccabe = 12'`), typed CLI flags.
 #
 # Validation is strict: unknown keys, wrong types and out-of-range values are errors, reported
 # together with file:line:col and a "did you mean" suggestion.
@@ -49,7 +49,7 @@
 # exclude = [".bzr", ".direnv", ".eggs", ".git", ".hg", ".mypy_cache", ".nox", ".pants.d", ".pymapper_cache", ".pytest_cache", ".pytype", ".ruff_cache", ".svn", ".tox", ".venv", "__pycache__", "__pypackages__", "_build", "buck-out", "build", "dist", "node_modules", "site-packages", "venv"]
 # cost: O(1) per path checked; excluded directories are never entered (saves time).
 
-# Globs added to `exclude` (CLI: `--exclude`).
+# Globs added to `exclude` (CLI: `--extend-exclude`).
 # extend-exclude = []
 #   extend-exclude = ["migrations", "**/generated/*.py"]
 # cost: as `exclude`.
@@ -63,10 +63,10 @@
 # ---------------------------------------------------------------------------------------------
 
 # Analyse third-party packages from the virtualenv, link first-party code to them and score
-# them (`pymapper deps --score`). Third-party findings never affect the `check` exit code.
-# Not needed by `pymapper deps --check` (dependency hygiene, PM6xx), which maps imports to
+# them (`pymapper analyze deps --score`). Third-party findings never affect the `check` exit code.
+# Not needed by `pymapper check --select dependencies` (PM6xx), which maps imports to
 # distributions through the venv's installed metadata.
-# (CLI: `--deps` / `--no-deps`.)
+# (CLI: `--include-deps`.)
 # include-deps = false
 # cost: proportional to the size of site-packages (a large venv can be 60k files / 17M LOC);
 #       cached per distribution, so only the first run pays. Measured on a 478k-LOC project
@@ -74,7 +74,7 @@
 #       vs 0.16 s / 0.10 s and 45 MB without them. Third-party files come from RECORD file
 #       lists (no walk).
 
-# Analyse the standard library of the target interpreter. (CLI: `--stdlib` / `--no-stdlib`.)
+# Analyse the standard library of the target interpreter. (CLI: `--include-stdlib`.)
 # include-stdlib = false
 # cost: ~300-440k LOC for CPython 3.13 (305k measured for an install without the test
 #       suite: 54 ms uncached, 20 ms cached, 25 MB peak); cached per Python version.
@@ -157,9 +157,15 @@
 
 # Minimum confidence (0-100) a finding needs for `check` to report it. Dead-code findings are
 # scored by how sure the analysis is (resolved references, dynamic access, name fallback...).
-# (CLI: `--min-confidence`.)
+# (CLI: `--confidence`.)
 # min-confidence = 80
 # cost: none.
+
+# Include preview rules in default checks and broad selections (CLI: `--preview`).
+# Select a specific rule, category or PM prefix to opt into just those preview rules.
+# `--all` selects all stable rules. `--all --preview` also runs expensive and preview rules.
+# preview = false
+# cost: can enable call resolution and whole-program dead-code analysis.
 
 # Baseline file: findings recorded in it (by stable id) are not reported.
 #   baseline = "pymapper-baseline.json"
@@ -188,16 +194,17 @@
 # ---------------------------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------------------------
-# Rules are identified by codes `PMxxx` (reference: docs/rules.md). Selectors are code
-# prefixes: "ALL", "PM", "PM1", "PM10", "PM101". When a rule matches both a select and an ignore
-# selector, the more specific selector wins; on a tie, ignore wins. Rules whose cost class is
-# "expensive" also need their analysis toggle (see [analysis]) to run; turning the toggle on is
-# enough to enable them unless they are ignored.
+# Selectors accept "ALL", "PM", a code or prefix ("PM1", "PM10", "PM101"), a rule name
+# ("unused-function") or a group ("complexity", "coupling", "cycles", "contracts",
+# "deadcode", "imports", "duplicates", "dependencies"). See docs/rules.md.
+# "deadcode" covers PM401–404. "imports" covers PM405. "PM4" covers both groups.
+# The most specific selector wins. Named groups count as one-digit prefixes,
+# and ignore wins a tie.
 [rules]
 
 # Rules to enable. Unset = the default rule set (the rules marked "on" in docs/rules.md).
 # (CLI: `--select`, replaces this list.)
-#   select = ["PM1", "PM2"]
+#   select = ["cycles", "deadcode"]
 # cost: each enabled rule declares its own cost class (O(n), O(V+E) or expensive).
 
 # Rules enabled on top of `select` (or of the default set). (CLI: `--extend-select`.)
@@ -267,7 +274,7 @@
 # max-class-wmc = 47
 # max-class-fan-out = 5
 
-# Duplicate detection (needs `analysis.dupes = true`): shortest reported duplicate, in tokens
+# Duplicate detection (`--select duplicates`): shortest reported duplicate, in tokens
 # (at least 10) and in lines (at least 2). Lower values find more, smaller duplicates and cost
 # more time and memory.
 # dupes-min-tokens = 50
@@ -319,7 +326,7 @@
 # ---------------------------------------------------------------------------------------------
 [analysis]
 
-# Duplicate-code detection (token-window hashing across all first-party files).
+# Include duplicate detection in the defaults. Selecting "duplicates" also runs it.
 # dupes = false
 # cost: EXPENSIVE - O(tokens) time with a large hash table; memory grows with codebase size
 #       and falls as dupes-min-tokens rises. Measured: 305k LOC +20-30 ms, +6 MB peak;
@@ -398,7 +405,7 @@
 # ---------------------------------------------------------------------------------------------
 # Rules about which modules may import which. A module name covers its submodules. Each
 # contract is a `[[contracts]]` table (in pyproject.toml: `[[tool.pymapper.contracts]]`).
-#
+
 # Keys shared by all kinds:
 #   name                - unique name, shown in findings (required).
 #   kind                - "layers", "forbidden" or "independence" (required).
@@ -410,7 +417,7 @@
 #   ignore-imports      - exempt edges, "importer -> imported"; `*` matches exactly one
 #                         segment, `**` zero or more, so "a.**" also matches "a" itself
 #                         (default []).
-#
+
 # kind = "layers": highest layer first; a layer may import any lower layer, never a higher
 # one. A layer is a module or a list of sibling modules.
 #   layers               - the ordered layers (required, at least two; a layer may not be
@@ -418,7 +425,7 @@
 #   containers           - when set, the layers are relative to each container
 #                          (`container.layer`), e.g. one layering per app (default []).
 #   independent-siblings - siblings in one layer may not import each other (default false).
-#
+
 #   [[contracts]]
 #   name = "architecture"
 #   kind = "layers"
@@ -428,25 +435,25 @@
 #   allow-type-checking = true
 #   transitive = false
 #   ignore-imports = ["myapp.db.migrations -> myapp.api.**"]
-#
+
 # kind = "forbidden": `source` modules may not import `forbidden` modules.
 #   source    - importing modules (required, not empty).
 #   forbidden - modules they may not import (required, not empty).
-#
+
 #   [[contracts]]
 #   name = "core stays pure"
 #   kind = "forbidden"
 #   source = ["myapp.core"]
 #   forbidden = ["django", "requests"]
-#
+
 # kind = "independence": none of `modules` may import another.
 #   modules - the mutually independent modules (required, at least two).
-#
+
 #   [[contracts]]
 #   name = "plugins are independent"
 #   kind = "independence"
 #   modules = ["myapp.plugins.a", "myapp.plugins.b", "myapp.plugins.c"]
-#
+
 # cost: O(import edges) per contract (O(V + E) with `transitive`, per container for `layers`
 #       with `containers`). Measured on a 17M-LOC venv: 4 contracts (one covering every
 #       module) in 5 ms, 24 ms with `transitive` (most of it building the import graph).

@@ -192,6 +192,9 @@ impl<'r, 'a> Writer<'r, 'a> {
     /// Ends the line with the item's id (right-aligned when it fits) and writes it.
     pub(super) fn end(&mut self, it: &Item, out: &mut Out<'_>) {
         self.tmp.clear();
+        if self.fs[it.pos as usize..(it.pos + it.len) as usize].iter().any(|f| f.rule.def().preview()) {
+            self.tmp.extend_from_slice(b"[preview] ");
+        }
         self.ids.get(it.pos as usize).push(&mut self.tmp);
         for k in 1..it.len {
             self.tmp.extend_from_slice(if k == 1 { b" +" } else { b"," });
@@ -274,7 +277,7 @@ fn count_text(section: Section, (n, modules): (u32, u32), buf: &mut Vec<u8>) {
 ///
 /// ```text
 /// 26 findings in 15 files (23 files checked) · architecture 2 · complexity 1 function · dead code 16
-/// 10 more below confidence 80 (use --min-confidence 0 to show them)
+/// 10 more below confidence 80 (use --confidence 0 to show them)
 /// Not shown: 1 suppressed, 2 baselined.
 /// ```
 pub(super) fn footer(r: &Report<'_>, opts: &Options, summary: &Summary, items: &[Item], fs: &[&Finding], out: &mut Out<'_>) {
@@ -325,7 +328,7 @@ pub(super) fn footer(r: &Report<'_>, opts: &Options, summary: &Summary, items: &
         push_u32(&mut b, hidden_below);
         b.extend_from_slice(b" more below confidence ");
         push_u32(&mut b, u32::from(opts.min_confidence));
-        b.extend_from_slice(b" (use --min-confidence 0 to show them)\n");
+        b.extend_from_slice(b" (use --confidence 0 to show them)\n");
     }
     let hidden = [
         (summary.filter.suppressed, "suppressed"),

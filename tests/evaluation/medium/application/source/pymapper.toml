@@ -1,0 +1,7 @@
+mode = "auto"
+
+[[contracts]]
+name = "Keep persistence outside the domain model"
+kind = "forbidden"
+source = ["ledger.model"]
+forbidden = ["ledger.store"]

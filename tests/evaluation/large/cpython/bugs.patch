@@ -1,0 +1,24 @@
+--- a/colorsys.py
++++ b/colorsys.py
+@@ -38,0 +39,4 @@
++
++def _clamp_channel(value: float) -> float:
++    return min(1.0, max(0.0, value))
++
+--- a/fractions.py
++++ b/fractions.py
+@@ -11,0 +12 @@
++lazy import decimal as _decimal_math
+--- a/json/encoder.py
++++ b/json/encoder.py
+@@ -161,0 +162,3 @@
++
++    def _encode_ascii_text(self, text: str) -> str:
++        return encode_basestring_ascii(text)
+--- a/statistics.py
++++ b/statistics.py
+@@ -151,0 +152,4 @@
++
++class _InvalidKernelError(ValueError):
++    """An unsupported density kernel was requested."""
++

@@ -1,4 +1,4 @@
-# pymapper summary
+# pymapper analyze summary
 root: .
 first-party: 23 files, 362 lines, 18 modules, 5 classes, 51 functions
 imports: 34 rows, 0 unresolved · import cycles: 1 (largest 2 modules)
@@ -43,4 +43,4 @@ utils.formatting: 2
 utils.validation: 2
 cycles: 1
 
-Next: `pymapper check --llm` for findings · `pymapper callers <symbol>` / `pymapper impact <symbol>` before changing a hub
+Next: `pymapper check --llm` for findings · `pymapper analyze callers <symbol>` / `pymapper analyze impact <symbol>` before changing a hub

@@ -1,4 +1,4 @@
-//! End-to-end tests of `pymapper deps`: the real binary on a small project with a venv.
+//! End-to-end tests of `pymapper analyze deps`: the real binary on a small project with a venv.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -49,7 +49,7 @@ impl Project {
 
     fn run(&self, args: &[&str]) -> Run {
         let out = Command::new(env!("CARGO_BIN_EXE_pymapper"))
-            .arg("deps")
+            .args(["analyze", "deps"])
             .args(args)
             .current_dir(&self.dir)
             .env_remove("VIRTUAL_ENV")
@@ -220,7 +220,7 @@ fn deps_are_always_loaded_and_unsupported_formats_are_usage_errors() {
         assert!(r.stderr.contains("concise and json"), "{}", r.stderr);
         assert!(r.stdout.is_empty());
     }
-    let bad = p.run(&["--set", "no-such-option = 1"]);
+    let bad = p.run(&["--config", "no-such-option = 1"]);
     assert_eq!(bad.code, 2, "{}", bad.stderr);
 }
 
@@ -243,7 +243,7 @@ fn llm_listing_and_scorecards() {
     let r = p.run(&["--no-cache", "--llm"]);
     r.expect_code(0);
     let want = "\
-# pymapper deps
+# pymapper analyze deps
 root: . · 2 of 3 distributions used by first-party code (3 first-party files) · listed: 2
 Usage counts static imports and resolved calls from first-party code; dynamic imports, CLI tools, plugins and unresolved calls are not seen. Scorecards are information, never findings (exit 0).
 
@@ -252,7 +252,7 @@ fastlib 3.0: importers 1 · 1 import row · code not loaded
 
 1 unused distribution not listed (--all lists every one).
 
-Next: `pymapper deps --score --llm` for scorecards · `pymapper deps --check --llm` for undeclared and unused dependencies
+Next: `pymapper analyze deps --score --llm` for scorecards · `pymapper check --select dependencies --llm` for undeclared and unused dependencies
 ";
     assert_eq!(r.stdout, want);
     let r = p.run(&["--no-cache", "--llm", "--limit", "1", "--all"]);
@@ -262,7 +262,7 @@ Next: `pymapper deps --score --llm` for scorecards · `pymapper deps --check --l
     assert!(r.stdout.contains("\n2 more distributions not displayed. Use --limit 0 to show all.\n"), "{}", r.stdout);
     let r = p.run(&["--no-cache", "--llm", "--score"]);
     r.expect_code(0);
-    assert!(r.stdout.starts_with("# pymapper deps --score\n"), "{}", r.stdout);
+    assert!(r.stdout.starts_with("# pymapper analyze deps --score\n"), "{}", r.stdout);
     let foo = r.stdout.lines().find(|l| l.starts_with("foo 1.0: grade ")).unwrap_or_else(|| panic!("{}", r.stdout));
     assert!(foo.contains(" · importers 1 · names used 1 (public api 2) · loc reached 8/12 (67%)"), "{foo}");
     assert!(r.stdout.contains("\nfastlib 3.0: grade - (code not loaded) · importers 1 ·"), "{}", r.stdout);

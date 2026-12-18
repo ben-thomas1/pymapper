@@ -47,7 +47,7 @@ mod tests;
 
 use std::fmt;
 
-use crate::config::{AnalysisConfig, RuleSelector, Thresholds};
+use crate::config::{AnalysisConfig, RuleGroup, RuleSelector, Thresholds};
 
 pub use docs::render_markdown;
 pub use engine::{FilterStats, RuleEngine, Verdict};
@@ -196,7 +196,7 @@ impl CostClass {
     }
 }
 
-/// An `[analysis]` toggle that must be on for an expensive rule (or pass) to run.
+/// An `[analysis]` toggle to include an expensive pass in default checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gate {
     /// Not gated.
@@ -403,11 +403,11 @@ pub struct RuleDef {
     pub fix: &'static str,
     /// Severity of every finding.
     pub severity: Severity,
-    /// Enabled when `select` is unset (expensive rules additionally need their gate).
+    /// Enabled with `select` unset, subject to preview and cost gates.
     pub default_enabled: bool,
     /// Cost class of the work behind the rule.
     pub cost: CostClass,
-    /// Toggle required to run; [`Gate::None`] unless `cost` is [`CostClass::Expensive`].
+    /// Default cost gate. Explicit selection always enables the required analysis.
     pub gate: Gate,
     /// The pass that produces the rule.
     pub pass: Pass,
@@ -418,6 +418,44 @@ pub struct RuleDef {
 }
 
 impl RuleDef {
+    /// Named group accepted by the selection flags and TOML.
+    pub fn group(&self) -> RuleGroup {
+        RuleGroup::of(self.code).expect("registered rules have a group")
+    }
+
+    /// Known limitation keeping this rule out of the stable set.
+    pub const fn preview_reason(&self) -> Option<&'static str> {
+        match self.limitation() {
+            Some((_, reason)) => Some(reason),
+            _ => None,
+        }
+    }
+
+    pub const fn preview(&self) -> bool {
+        self.limitation().is_some()
+    }
+
+    /// ISSUES.md fragment and short explanation for the CLI and rule reference.
+    const fn limitation(&self) -> Option<(&'static str, &'static str)> {
+        let metrics = "f9-output-metric-and-query-defects";
+        let deps = "f10-deps-defects";
+        Some(match self.code {
+            204 => (metrics, "Override dispatch can inflate class coupling."),
+            301 => ("f4-import-cycles-mix-eager-deferred-and-type-only-edges",
+                    "A cycle can close through deferred imports and missing submodules."),
+            304 => ("f14-transitive-sibling-independence-violations-are-missed",
+                    "Transitive imports between independent siblings can escape detection."),
+            401..=404 => ("f3-functions-and-classes-used-as-values-are-not-references",
+                         "Inferred entry points, callbacks and dynamic imports can obscure live code."),
+            405 => ("f5-dynamic-loading-patterns-are-not-recognised",
+                    "Dynamic access and annotation references can hide import usage."),
+            501 => (metrics, "Docstrings can inflate clone sizes and both copies can be reported."),
+            602 => (deps, "Runtime plugins and command-line tools can appear unused."),
+            604 => (deps, "Transitive dependencies through extras need further validation."),
+            _ => return None,
+        })
+    }
+
     /// The rule handle.
     #[inline]
     pub fn rule(&self) -> Rule {
@@ -451,6 +489,7 @@ const fn build_table(groups: &'static [&'static [RuleDef]]) -> [Option<&'static 
         while i < group.len() {
             let def = &group[i];
             let code = def.code;
+            assert!(RuleGroup::of(code).is_some(), "missing rule group");
             assert!((code as usize) < CODE_SPACE, "rule code out of range");
             assert!(!code.is_multiple_of(100),"codes ending in 00 are reserved");
             assert!(code > prev, "rule groups must be sorted by code");

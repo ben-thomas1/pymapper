@@ -1,0 +1,3 @@
+[
+  {"rule":"PM304", "file":"ui.py", "line":1, "symbol":"ui", "expected":"reported", "why":"ui reaches its independent sibling db through bridge. Known miss F14."}
+]

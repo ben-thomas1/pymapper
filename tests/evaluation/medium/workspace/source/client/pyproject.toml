@@ -1,0 +1,7 @@
+[project]
+name = "client"
+version = "1.0"
+dependencies = ["shared"]
+
+[project.scripts]
+submit = "client.cli:main"
