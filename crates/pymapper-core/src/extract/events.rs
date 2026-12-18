@@ -52,6 +52,8 @@ pub struct Decorator<'a> {
     pub names: &'a [Token],
     /// The chain is followed by a call (`@app.route("/")`).
     pub called: bool,
+    /// Direct reference to typing.overload or typing_extensions.overload.
+    pub overload: bool,
 }
 
 /// Parameter kind, as in Python's `inspect.Parameter.kind`.
@@ -148,9 +150,9 @@ pub enum BlockKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IfCond {
     Other,
-    /// `TYPE_CHECKING` or `<name>.TYPE_CHECKING`.
+    /// A typing guard known to be false at runtime.
     TypeChecking,
-    /// `not TYPE_CHECKING` / `not <name>.TYPE_CHECKING`.
+    /// A typing guard known to be true at runtime.
     NotTypeChecking,
     /// `__name__ == "__main__"` (either operand order, either quote style).
     MainGuard,
@@ -164,7 +166,7 @@ pub struct Block<'a> {
     pub pos: Pos,
     /// `async for` / `async with`.
     pub is_async: bool,
-    /// `If`/`Elif`: condition shape.
+    /// `If`/`Elif`/`IfElse`: guard including any preceding negated typing test.
     pub cond: IfCond,
     /// `Except`: `except*`.
     pub star: bool,

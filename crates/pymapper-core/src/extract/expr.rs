@@ -10,6 +10,7 @@
 
 use super::events::{Assign, AssignKind, BoolOp, BranchKind, Call, DiagKind, Receiver, Value, Visitor};
 use super::parser::Parser;
+use super::typing::Binding;
 use crate::lex::{Token, TokenKind as K};
 
 /// Stop conditions for [`Parser::expr`], checked at bracket depth 0 (relative
@@ -28,6 +29,8 @@ pub(super) const S_AS: Stop = 8;
 pub(super) const S_IN: Stop = 16;
 /// `if` (case guard).
 pub(super) const S_IF: Stop = 32;
+/// Collect an if-condition or parenthesised decorator in the reusable target buffer.
+pub(super) const S_CAPTURE: Stop = 64;
 
 /// Shape of a scanned expression (see [`Parser::expr`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -210,6 +213,7 @@ impl<V: Visitor> Parser<'_, V> {
     /// `self.tgt` / `self.tgt_recs`.
     pub(super) fn expr(&mut self, stop: Stop) -> Shape {
         let base = self.levels.len();
+        let capture = self.pattern || stop & S_CAPTURE != 0;
         self.levels.push(Level::default());
         self.shape.clear();
         self.strings.clear();
@@ -251,7 +255,7 @@ impl<V: Visitor> Parser<'_, V> {
             if self.collect {
                 self.target_step(&mut s, t);
             }
-            if self.pattern {
+            if capture {
                 self.tgt.push(t);
             }
             if k == K::Name && s.post != Post::Dot && self.keyword_arg_at(&mut s, t) {
@@ -487,6 +491,7 @@ impl<V: Visitor> Parser<'_, V> {
             }
             K::ColonEqual if post == Post::Names && self.chain.len() == 1 => {
                 let target = self.chain[0];
+                self.typing.bind(target.text(self.src), Binding::Other);
                 let pos = self.pos(target.start);
                 self.v.assign(&Assign {
                     kind: AssignKind::Walrus,
@@ -639,6 +644,9 @@ impl<V: Visitor> Parser<'_, V> {
         };
         for r in &self.tgt_recs[from..to] {
             let target = &self.tgt[r.start as usize..(r.start + r.len) as usize];
+            if let [name] = target {
+                self.typing.bind(name.text(self.src), Binding::Other);
+            }
             let pos = self.lines.pos(target[0].start);
             self.v.assign(&Assign { kind, target, unpacked: r.unpacked, starred: r.starred, op, value, pos });
         }

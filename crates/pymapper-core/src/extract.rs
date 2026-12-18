@@ -18,6 +18,7 @@ mod soft;
 pub(crate) mod splice;
 mod stmt;
 mod tee;
+mod typing;
 
 #[cfg(test)]
 mod metrics_tests;

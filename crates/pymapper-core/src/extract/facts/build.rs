@@ -19,8 +19,6 @@ struct Frame {
     kind: BlockKind,
     /// Context flags inside this block.
     flags: u8,
-    /// `If`/`Elif`: the condition shape.
-    cond: IfCond,
     /// `Try`: first import row (store-absolute) of the try body.
     imp_start: u32,
 }
@@ -159,8 +157,6 @@ struct Builder<'a, S: StrSink> {
     lambdas: u32,
     /// Base rows pushed since the last `def_enter` (owner not yet known).
     pending_bases: u32,
-    /// Last closed `if`/`elif` at block depth `.0` and its condition.
-    last_if: Option<(usize, IfCond)>,
     /// Last closed `try` at block depth `.0`: its body's import rows.
     last_try: Option<(usize, u32, u32)>,
     /// Two most recent chains (dedup of repeated chains by token position).
@@ -213,7 +209,6 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         cur: 0,
         lambdas: 0,
         pending_bases: 0,
-        last_if: None,
         last_try: None,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
@@ -389,6 +384,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let chain = self.chain(dec.names);
         let mut flags = if dec.called { dec_flags::CALLED } else { 0 };
         let def = match dec.names.last() {
+            _ if dec.overload => def_flags::OVERLOAD,
             Some(&last) => decorator_flags(self.text(last), dec.names.len()),
             None => {
                 flags |= dec_flags::COMPLEX;
@@ -495,11 +491,11 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let mut flags = self.cur;
         let mut imp_start = 0;
         match b.kind {
-            BlockKind::If => {
+            BlockKind::If | BlockKind::Elif | BlockKind::IfElse => {
                 flags |= B_COND;
                 match b.cond {
                     IfCond::TypeChecking => flags |= B_TC,
-                    IfCond::MainGuard if self.scope() == 0 => {
+                    IfCond::MainGuard if self.scope() == 0 && b.kind == BlockKind::If && flags & B_TC == 0 => {
                         flags |= B_MAIN;
                         if self.file_flags & file_flags::MAIN_GUARD == 0 {
                             self.main_line = b.pos.line;
@@ -507,18 +503,6 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
                         self.file_flags |= file_flags::MAIN_GUARD;
                     }
                     _ => {}
-                }
-            }
-            BlockKind::Elif => {
-                flags |= B_COND;
-                if b.cond == IfCond::TypeChecking {
-                    flags |= B_TC;
-                }
-            }
-            BlockKind::IfElse => {
-                flags |= B_COND;
-                if self.last_if == Some((depth, IfCond::NotTypeChecking)) {
-                    flags |= B_TC;
                 }
             }
             BlockKind::Try => {
@@ -547,18 +531,13 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             | BlockKind::Case => flags |= B_COND,
             BlockKind::With | BlockKind::Match => {}
         }
-        self.sc.blocks.push(Frame { kind: b.kind, flags, cond: b.cond, imp_start });
+        self.sc.blocks.push(Frame { kind: b.kind, flags, imp_start });
         self.cur = flags;
     }
 
     fn block_exit(&mut self, _kind: BlockKind, _end: End, _last_case: bool) {
-        if let Some(f) = self.sc.blocks.pop() {
-            let depth = self.sc.blocks.len();
-            match f.kind {
-                BlockKind::If | BlockKind::Elif => self.last_if = Some((depth, f.cond)),
-                BlockKind::Try => self.last_try = Some((depth, f.imp_start, self.st.imports.len())),
-                _ => {}
-            }
+        if let Some(f) = self.sc.blocks.pop() && f.kind == BlockKind::Try {
+            self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
         }
         // Blocks below the current def's start belong to enclosing scopes.
         self.cur = match (self.sc.scopes.last(), self.sc.blocks.last()) {
@@ -1064,7 +1043,6 @@ fn decorator_flags(last: &[u8], chain_len: usize) -> u16 {
         b"setter" | b"getter" | b"deleter" if chain_len >= 2 => PROPERTY,
         b"staticmethod" => STATICMETHOD,
         b"classmethod" => CLASSMETHOD,
-        b"overload" => OVERLOAD,
         b"abstractmethod" => ABSTRACT,
         b"abstractproperty" => ABSTRACT | PROPERTY,
         b"abstractclassmethod" => ABSTRACT | CLASSMETHOD,

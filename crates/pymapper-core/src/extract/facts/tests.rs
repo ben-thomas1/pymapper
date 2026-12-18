@@ -1050,6 +1050,8 @@ fn main_guard_line_is_recorded() {
     assert_eq!(ff.main_line, 5);
     let ff = extract(b"def f():\n    if __name__ == '__main__':\n        pass\n", &mut st, &mut spans);
     assert_eq!(ff.main_line, 0);
+    let ff = extract(b"if TYPE_CHECKING:\n    if (__name__ == '__main__'): pass\n", &mut st, &mut spans);
+    assert_eq!(ff.main_line, 0);
 }
 
 /// The one-pass string classifier agrees with the straightforward multi-pass definitions.

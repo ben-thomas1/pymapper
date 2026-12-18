@@ -221,6 +221,7 @@ impl<V: Visitor> Parser<'_, V> {
             }
             let alias = self.alias();
             let pos = self.pos(self.names[0].start);
+            self.typing.import(self.src, &self.names, 0, None, alias);
             self.v.import(&Import {
                 module: &self.names,
                 name: None,
@@ -297,6 +298,7 @@ impl<V: Visitor> Parser<'_, V> {
             };
             let alias = self.alias();
             let pos = self.pos(name.start);
+            self.typing.import(self.src, &self.names, level, Some(name), alias);
             self.v.import(&Import {
                 module: &self.names,
                 name: Some(name),

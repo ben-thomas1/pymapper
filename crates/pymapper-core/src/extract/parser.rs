@@ -43,6 +43,7 @@ pub struct Parser<'src, V: Visitor> {
     pub(super) v: V,
     /// Enclosing definitions (0 = module level).
     pub(super) def_depth: u32,
+    pub(super) typing: super::typing::Typing<'src>,
     // Reusable scratch buffers (never shrink; no per-statement allocation).
     pub(super) chain: Vec<Token>,
     pub(super) names: Vec<Token>,
@@ -83,6 +84,7 @@ impl<'src, V: Visitor> Parser<'src, V> {
             lines: LineCursor::new(src),
             v,
             def_depth: 0,
+            typing: super::typing::Typing::default(),
             chain: Vec::new(),
             names: Vec::new(),
             params: Vec::new(),

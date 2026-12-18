@@ -76,6 +76,47 @@ fn type_checking_imports_are_exempt_unless_disallowed() {
 }
 
 #[test]
+fn type_only_guards_require_a_typing_flag_and_an_unreachable_runtime_branch() {
+    let app = "\
+from typing import TYPE_CHECKING as TC
+import typing_extensions as t
+if (TC): import db
+if True and t.TYPE_CHECKING: import db
+if not (TC): import db
+else: import db
+if TC or enabled: import db
+if TC and (enabled or pending): import db
+if not TC and enabled: pass
+else: import db
+class X: TYPE_CHECKING = True
+if X.TYPE_CHECKING: import db
+def run(TC):
+    if TC: import db
+if TC: import db
+TC = True
+if TC: import db
+if t.TYPE_CHECKING or False: import db
+if not t.TYPE_CHECKING: pass
+elif debug: import db
+else: import db
+if False: import db
+if t.TYPE_CHECKING: import other as t
+if t.TYPE_CHECKING: import db
+if t.TYPE_CHECKING is not False: import db
+if True == t.TYPE_CHECKING: import db
+";
+    let f = fx(&[("app.py", app), ("db.py", "")]);
+    let mut c = forbidden("ban", &["app"], &["db"]);
+    let (_, lines) = check(&f, std::slice::from_ref(&c));
+    assert_eq!(lines.len(), 7, "{lines:?}");
+    for n in [5, 7, 10, 12, 14, 17, 22] {
+        assert!(lines.iter().any(|l| l.starts_with(&format!("app.py:{n}:"))), "{lines:?}");
+    }
+    c.allow_type_checking = false;
+    assert_eq!(check(&f, &[c]).1.len(), 18);
+}
+
+#[test]
 fn transitive_layers_follow_unlisted_modules() {
     let f = fx(APP);
     let mut c = layers("arch", &[&["myapp.api"], &["myapp.service"], &["myapp.db"]]);
