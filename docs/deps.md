@@ -209,6 +209,14 @@ transitively, honouring requested extras (`requests[socks]` pulls in `PySocks`; 
 alone does not), and names the declared dependency that pulls the import in. The `METADATA`
 headers are read lazily, once per distribution reached, and only when an import is undeclared.
 
+PM604 evaluates common [environment markers](https://packaging.python.org/en/latest/specifications/dependency-specifiers/#defined-environment-marker-fields)
+without running Python. It uses the virtual environment for Python versions and the host
+for platform checks. Each distribution accumulates requested extras across dependency paths.
+Only equality tests activate an extra. Version checks support numeric release versions,
+wildcard equality and compatible releases. Unsupported comparisons, unknown fields,
+prerelease versions and malformed or excessively nested markers cannot establish a
+transitive dependency. An undeclared import can still produce PM601 in these cases.
+
 PM603 flags a component starting with `_` in the import path or the imported name of
 third-party code (`pkg._internal`, `from pkg import _helper`), reported up to that component
 (a private module once per statement, at the module; a private name at the name);

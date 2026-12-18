@@ -18,13 +18,12 @@ const PREFIX: u64 = 16 * 1024;
 /// Larger metadata files are not read past the prefix.
 const MAX: u64 = 16 * 1024 * 1024;
 
-/// One `Requires-Dist` entry: the required name, the extras it requests (`req[extra]`), and the
-/// extras of the requiring distribution that enable it (`; extra == "x"`; empty: always).
+/// One `Requires-Dist` entry, including the full marker that conditions this edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Requirement {
     pub norm: Sym,
     pub extras: Vec<Sym>,
-    pub when_extra: Vec<Sym>,
+    pub marker: Option<Sym>,
 }
 
 /// Calls `f(name, extras, marker)` for every `Requires-Dist` header of an RFC 822 header block
@@ -41,6 +40,7 @@ pub fn for_each_requires_dist(headers: &[u8], mut f: impl FnMut(&[u8], &[u8], &[
         }
         let val = line[colon + 1..].trim_ascii();
         let (req, marker) = match val.iter().position(|&b| b == b';') {
+            Some(i) if val[i + 1..].trim_ascii().is_empty() => continue,
             Some(i) => (&val[..i], val[i + 1..].trim_ascii()),
             None => (val, &b""[..]),
         };
@@ -49,51 +49,6 @@ pub fn for_each_requires_dist(headers: &[u8], mut f: impl FnMut(&[u8], &[u8], &[
             f(name.as_bytes(), extras.as_bytes(), marker);
         }
     }
-}
-
-/// The values compared with `extra` in a PEP 508 marker (`extra == "socks"`, also
-/// `'socks' == extra`), unnormalised.
-pub fn marker_extras(marker: &[u8], mut f: impl FnMut(&[u8])) {
-    let mut i = 0;
-    while let Some(at) = find(&marker[i..], b"extra") {
-        let s = i + at;
-        i = s + 5;
-        // `extra` as a whole word.
-        let before = s.checked_sub(1).map(|j| marker[j]);
-        let after = marker.get(i).copied();
-        let word = |c: Option<u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_');
-        if word(before) || word(after) {
-            continue;
-        }
-        // Forward: `extra == "x"`.
-        let rest = marker[i..].trim_ascii_start();
-        if let Some(rest) = rest.strip_prefix(b"==")
-            && let Some(v) = quoted(rest.trim_ascii_start())
-        {
-            f(v);
-            continue;
-        }
-        // Backward: `"x" == extra`.
-        let head = marker[..s].trim_ascii_end();
-        if let Some(head) = head.strip_suffix(b"==") {
-            let head = head.trim_ascii_end();
-            if let Some(&q) = head.last()
-                && (q == b'"' || q == b'\'')
-                && let Some(open) = head[..head.len() - 1].iter().rposition(|&c| c == q)
-            {
-                f(&head[open + 1..head.len() - 1]);
-            }
-        }
-    }
-}
-
-fn quoted(s: &[u8]) -> Option<&[u8]> {
-    let q = *s.first()?;
-    if q != b'"' && q != b'\'' {
-        return None;
-    }
-    let end = s[1..].iter().position(|&c| c == q)?;
-    Some(&s[1..1 + end])
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -160,11 +115,11 @@ impl RequiresCache {
                 normalize_name(s, scratch);
                 names.intern(scratch)
             };
-            let mut r = Requirement { norm: norm(name, names), extras: Vec::new(), when_extra: Vec::new() };
+            let marker = (!marker.is_empty()).then(|| names.intern(marker));
+            let mut r = Requirement { norm: norm(name, names), extras: Vec::new(), marker };
             for e in extras.split(|&b| b == b',').map(<[u8]>::trim_ascii).filter(|e| !e.is_empty()) {
                 r.extras.push(norm(e, names));
             }
-            marker_extras(marker, |e| r.when_extra.push(norm(e, names)));
             out.push(r);
         });
         out
@@ -183,14 +138,25 @@ fn requires_lines(dists: &Distributions, d: DistId, buf: &mut Vec<u8>, out: &mut
     if read_headers(&path, buf).is_err() {
         return;
     }
+    let mut requirement = false;
     for line in buf.split(|&b| b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() {
             break;
         }
-        if line.len() > 13 && line[..13].eq_ignore_ascii_case(b"requires-dist") {
-            out.extend_from_slice(line);
-            out.push(b'\n');
+        if matches!(line.first(), Some(b' ' | b'\t')) {
+            if requirement {
+                out.push(b' ');
+                out.extend_from_slice(line.trim_ascii());
+            }
+        } else {
+            requirement = line.len() > 13 && line[..13].eq_ignore_ascii_case(b"requires-dist");
+            if requirement {
+                if !out.is_empty() {
+                    out.push(b'\n');
+                }
+                out.extend_from_slice(line);
+            }
         }
     }
 }
@@ -230,17 +196,5 @@ Requires-Dist: foo[bar, baz] ; python_version < \"3.9\"\n\nRequires-Dist: body-i
         ];
         let got: Vec<(&str, &str, &str)> = got.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())).collect();
         assert_eq!(got, want);
-    }
-
-    #[test]
-    fn marker_extra_values() {
-        let mut got = Vec::new();
-        marker_extras(b"extra == \"socks\" or extra=='Use-Chardet' or \"x\" == extra", |e| got.push(s(e)));
-        assert_eq!(got, ["socks", "Use-Chardet", "x"]);
-        got.clear();
-        marker_extras(b"python_version < \"3.9\" and platform_extra == \"no\"", |e| got.push(s(e)));
-        assert!(got.is_empty());
-        marker_extras(b"", |e| got.push(s(e)));
-        assert!(got.is_empty());
     }
 }

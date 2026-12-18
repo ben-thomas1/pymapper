@@ -217,6 +217,52 @@ fn extras_gate_requirements() {
 }
 
 #[test]
+fn transitive_markers_use_the_environment_and_all_requested_extras() {
+    let p = Project::new("markers");
+    p.file("pyproject.toml", "[project]\nname = 'app'\ndependencies = ['base[opt]', 'later']\n")
+        .file("app.py", "import active, blocked, unknown, nested, alternate, negated\n")
+        .file(".venv/pyvenv.cfg", "version_info = 3.12.4.final.0\n")
+        .dist("base", "1.0", &["base"], &[
+            "active; extra == 'opt' and (python_version >= '3.10' or os_name == 'nt')",
+            "blocked; extra == 'opt'\n    and python_version < '2'",
+            "unknown; extra == 'opt' and new_field == 'x'",
+            "alternate; extra == 'different' or python_full_version == '3.12.4'",
+            "negated; extra != 'opt'",
+            "middle[first]",
+        ])
+        .dist("later", "1.0", &["later"], &["second"])
+        .dist("second", "1.0", &["second"], &["middle[data_set]"])
+        .dist("middle", "1.0", &["middle"], &["nested; 'Data-Set' == extra and extra == 'first'", "later"]);
+    for name in ["active", "blocked", "unknown", "nested", "alternate", "negated"] {
+        p.dist(name, "1.0", &[name], &[]);
+    }
+    let r = p.run(&["--select", "PM601,PM604"]);
+    r.expect_code(1);
+    for name in ["active", "alternate", "nested"] {
+        assert!(r.stdout.contains(&format!("PM604 `{name}`")), "{}", r.stdout);
+    }
+    for name in ["blocked", "unknown", "negated"] {
+        assert!(r.stdout.contains(&format!("PM601 `{name}`")), "{}", r.stdout);
+    }
+    assert!(r.stdout.contains("dependency of `later`"), "{}", r.stdout);
+}
+
+#[test]
+fn inactive_declarations_do_not_enable_transitive_or_meta_dependencies() {
+    let p = Project::new("root-markers");
+    p.file("pyproject.toml", "[project]\nname = 'app'\ndependencies = [\"base; python_version < '3'\", 'meta[opt]']\n")
+        .file("app.py", "import indirect, child\n")
+        .file(".venv/pyvenv.cfg", "version = 3.12.4\n")
+        .dist("base", "1.0", &["base"], &["indirect"])
+        .dist("meta", "1.0", &[], &["child; extra == 'opt' and os_name == 'nt'"])
+        .dist("indirect", "1.0", &["indirect"], &[])
+        .dist("child", "1.0", &["child"], &[]);
+    let r = p.run(&["--select", "PM601,PM604"]);
+    assert_eq!(r.findings().len(), 2, "{}", r.stdout);
+    assert!(r.findings().iter().all(|f| f.contains("PM601")), "{}", r.stdout);
+}
+
+#[test]
 fn json_sarif_github_and_exit_codes() {
     let p = project("formats");
     let j = p.run(&["--format", "json", "--select", "PM602"]);

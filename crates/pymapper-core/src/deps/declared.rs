@@ -10,9 +10,9 @@
 //!                                       `# pymapper: ignore[...]` comments      suppressions by line
 //! ```
 //!
-//! Requirement strings are PEP 508: only the name and the extras matter (`requests[socks]>=2`
-//! declares `requests` with extra `socks`). Names are PEP 503 normalised and interned in the
-//! caller's [`Interner`] (the hygiene names, rendered by [`super::hygiene::HygieneContext`]).
+//! PEP 508 requirement strings carry the name, extras and optional marker
+//! (`requests[socks]>=2` declares `requests` with extra `socks`). Names are PEP 503 normalised
+//! and interned in the caller's [`Interner`] (rendered by [`super::hygiene::HygieneContext`]).
 //!
 //! A unit that declares nothing (no `[project]` table and no poetry dependencies) inherits the
 //! declarations of the nearest enclosing unit that does ([`Declarations::effective`]); one whose
@@ -55,6 +55,8 @@ pub struct DeclaredDep {
     /// Requested extras (normalised): `extras[start..start + len]` of [`Declarations::extras`].
     pub extras_start: u32,
     pub extras_len: u32,
+    /// An environment marker gates indirect requirements of this declaration.
+    pub marker: Option<Sym>,
     pub kind: DepKind,
     /// 1-based line and byte column of the requirement in `pyproject.toml`.
     pub line: u32,
@@ -443,7 +445,9 @@ impl Parser<'_> {
             }
             let mut kind = kind;
             let mut extras: &[Spanned<DeValue<'_>>] = &[];
+            let mut marker = None;
             if let DeValue::Table(spec) = v.get_ref() {
+                marker = get(spec, "markers").and_then(|v| as_str(v.get_ref()));
                 if kind == DepKind::Main && get(spec, "optional").is_some_and(|o| matches!(o.get_ref(), DeValue::Boolean(true))) {
                     kind = DepKind::Optional;
                 }
@@ -460,7 +464,7 @@ impl Parser<'_> {
                     self.extras.push(s);
                 }
             }
-            self.push(name, extras_start, k.span().start, kind);
+            self.push(name, extras_start, k.span().start, kind, marker);
         }
     }
 
@@ -471,15 +475,17 @@ impl Parser<'_> {
             let s = self.norm(e.as_bytes());
             self.extras.push(s);
         }
-        self.push(name, extras_start, off, kind);
+        let marker = req.split_once(';').map(|(_, m)| m.trim());
+        self.push(name, extras_start, off, kind, marker);
     }
 
-    fn push(&mut self, name: &str, extras_start: u32, off: usize, kind: DepKind) {
+    fn push(&mut self, name: &str, extras_start: u32, off: usize, kind: DepKind, marker: Option<&str>) {
         let norm = self.norm(name.as_bytes());
         let name = self.names.intern(name.as_bytes());
         let (line, col) = self.lines.pos(off);
         let extras_len = self.extras.len() as u32 - extras_start;
-        self.deps.push(DeclaredDep { name, norm, extras_start, extras_len, kind, line, col });
+        let marker = marker.map(|m| self.names.intern(m.as_bytes()));
+        self.deps.push(DeclaredDep { name, norm, extras_start, extras_len, marker, kind, line, col });
     }
 }
 

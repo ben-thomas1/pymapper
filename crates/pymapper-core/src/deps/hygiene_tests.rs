@@ -14,7 +14,7 @@ use crate::intern::Interner;
 use crate::output::{Context, IndexContext};
 use crate::resolve::{Attribution, resolve_imports};
 use crate::roots::{self, ProjectUnits, RootOptions};
-use crate::rules::{BadCodeKind, FileId, Findings, Rule};
+use crate::rules::{Arg, ArgResolver, BadCodeKind, FileId, Findings, Rule};
 use crate::walk::PathList;
 
 /// Declarations of units given as `(text, parent)`; `None` text: no `pyproject.toml`.
@@ -281,6 +281,10 @@ impl Proj {
     /// Runs every hygiene rule over the first-party files; findings rendered as
     /// `path:line:col PMxxx confidence message`, sorted.
     fn analyse(&self) -> Vec<String> {
+        self.inspect(|_, _, _| {})
+    }
+
+    fn inspect(&self, check: impl FnOnce(&Findings, &HygieneContext<'_>, &Declarations)) -> Vec<String> {
         let mut roots = roots::discover(&self.0, &RootOptions::default());
         let (mut files, mut pyprojects) = (PathList::default(), PathList::default());
         collect(&self.0, &mut files, &mut pyprojects);
@@ -290,10 +294,11 @@ impl Proj {
         let imp = resolve_imports(&ix, &Attribution::from_roots(&roots));
         let mut names = Interner::new();
         let decls = Declarations::load(&units, ix.file_count(), &mut names);
-        let cx = HygieneCtx { ix: &ix, imp: &imp, dists: &roots.dists, units: &units, decls: &decls };
+        let cx = HygieneCtx { ix: &ix, imp: &imp, dists: &roots.dists, units: &units, decls: &decls, venv: roots.venv.as_ref() };
         let mut out = Findings::new();
         analyse(&cx, HygieneRules::ALL, &mut names, &mut out);
         let ctx = HygieneContext::new(IndexContext::new(&ix, &self.0, &[]), &names, &decls, &self.0);
+        check(&out, &ctx, &decls);
         let mut got: Vec<String> = out
             .iter()
             .map(|(f, _)| {
@@ -358,6 +363,41 @@ fn analyse_meta_packages_and_transitive_dependencies() {
         p.analyse(),
         ["app/__init__.py:2:8 PM604 100 `helper` is provided by `helper`, installed only as a dependency of `bundle`"]
     );
+}
+
+#[test]
+fn finding_evidence_tracks_the_manifest_mapping_and_activating_route() {
+    let p = Proj::new("evidence");
+    p.file("pyproject.toml", "[project]\nname = 'app'\ndependencies = ['base', 'later', 'tool']\n")
+        .file("app.py", "import base._private, later, target\ntry:\n    import yaml\nexcept ImportError: pass\n")
+        .dist("base", &["base"], &["middle[first]"])
+        .dist("middle", &["middle"], &["target; extra == 'first' and extra == 'opt'"])
+        .dist("later", &["later"], &["intermediate"])
+        .dist("intermediate", &["intermediate"], &["middle[opt]"])
+        .dist("target", &["target"], &[])
+        .dist("tool", &[], &[]);
+    p.inspect(|out, ctx, decls| {
+        assert_eq!(out.len(), 4);
+        for (f, _) in out.iter() {
+            let extra = out.extra(f);
+            assert_eq!(extra[0], Arg::File(decls.file_id(0)));
+            assert_eq!(extra[1], Arg::U32(if f.rule.0 == 601 { 90 } else { 100 }));
+            match f.rule.0 {
+                601 | 602 => assert_eq!(f.confidence, 50),
+                603 => assert_eq!(extra.len(), 2),
+                604 => {
+                    let mut via = String::new();
+                    for &arg in &extra[2..] {
+                        let Arg::Name(id) = arg else { panic!("expected distribution") };
+                        ctx.write_name(id, &mut via).unwrap();
+                        via.push('/');
+                    }
+                    assert_eq!(via, "intermediate/middle/");
+                }
+                _ => panic!("unexpected finding"),
+            }
+        }
+    });
 }
 
 #[test]

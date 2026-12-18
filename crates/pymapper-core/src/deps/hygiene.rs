@@ -31,6 +31,7 @@ use std::fmt;
 use std::path::Path;
 
 use super::declared::{DeclStatus, Declarations, DepKind, display_path};
+use super::markers::Environment;
 use super::names::{self, Known, Mapping};
 use super::requires::RequiresCache;
 use crate::analysis::testfiles::is_test_file;
@@ -39,7 +40,7 @@ use crate::index::{FileId as IxFile, Index, NONE, NodeId};
 use crate::intern::{FxHashMap, FxHashSet, Interner, Sym};
 use crate::output::{Context, IndexContext};
 use crate::resolve::{ImportStatus, Imports};
-use crate::roots::{DistId, Distributions, Origin, ProjectUnits};
+use crate::roots::{DistId, Distributions, Origin, ProjectUnits, Venv};
 use crate::rules::codes::{PRIVATE_IMPORT, TRANSITIVE_DEPENDENCY, UNDECLARED_DEPENDENCY, UNUSED_DEPENDENCY};
 use crate::rules::{Arg, ArgResolver, FileId, Findings, Location, RuleEngine, SymbolId};
 
@@ -55,6 +56,7 @@ pub struct HygieneCtx<'a> {
     pub dists: &'a Distributions,
     pub units: &'a ProjectUnits,
     pub decls: &'a Declarations,
+    pub venv: Option<&'a Venv>,
 }
 
 /// Which rules to report.
@@ -184,16 +186,24 @@ struct Analysis<'c, 'a> {
     unit_files: Vec<u32>,
     /// Normalised `[project]` names of every unit: imports of them are never undeclared.
     projects: FxHashSet<Sym>,
-    /// Per unit, once computed: distributions required (transitively) by its declared
-    /// dependencies -> the declared dependency (display name) that pulls each in.
-    closures: FxHashMap<u32, FxHashMap<Sym, Sym>>,
+    /// Per unit, computed only if PM604 encounters an undeclared import.
+    closures: FxHashMap<u32, Closure>,
     /// `(unit, distribution)` -> the declared meta-package of the unit that requires it
     /// directly (see [`Analysis::meta_packages`]).
     meta: FxHashMap<(u32, Sym), Sym>,
     requires: RequiresCache,
+    env: Environment<'a>,
     stmt: Stmt,
     scratch: Vec<u8>,
     stats: HygieneStats,
+}
+
+/// Store predecessors per expansion, not per distribution. The same package may be
+/// reached through a second root with new extras that enable a different edge.
+#[derive(Default)]
+struct Closure {
+    reached: FxHashMap<Sym, usize>,
+    visits: Vec<(Sym, Option<usize>)>,
 }
 
 /// What the import statement being scanned has reported.
@@ -209,6 +219,13 @@ impl<'c, 'a> Analysis<'c, 'a> {
     fn name(&self, s: Sym) -> Arg {
         let base = self.cx.ix.strings().len() as u32;
         Arg::Name(base.checked_add(s.to_raw()).expect("more than u32::MAX output names"))
+    }
+
+    /// PM6 evidence is kept out of the stable message and baseline arguments.
+    /// PM604 appends the intermediate distributions in dependency order.
+    fn evidence(&self, unit: u32, mapping: u8) -> [Arg; 2] {
+        let id = if unit == NONE { FileId::NONE } else { self.cx.decls.file_id(unit) };
+        [Arg::File(id), Arg::U32(u32::from(mapping))]
     }
 
     fn new(cx: &'c HygieneCtx<'a>, rules: HygieneRules) -> Analysis<'c, 'a> {
@@ -230,6 +247,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
             closures: FxHashMap::default(),
             meta: FxHashMap::default(),
             requires: RequiresCache::default(),
+            env: Environment::new(cx.venv),
             stmt: Stmt::default(),
             scratch: Vec::new(),
             stats: HygieneStats::default(),
@@ -261,6 +279,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
         let ix = self.cx.ix;
         let st = &ix.facts().imports;
         let file_units = self.file_units();
+        let mut via_evidence = Vec::new();
         for f in 0..ix.file_count() {
             let unit = file_units[f as usize];
             if unit == NONE {
@@ -304,7 +323,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 let loc = Location::new(FileId(f), mline, mcol + 1);
                 if self.rules.private && third.known {
                     let name_loc = Location::new(FileId(f), st.line[row], st.col[row] + 1);
-                    self.private(row, chain, third, loc, name_loc, names, out);
+                    self.private(eu, row, chain, third, loc, name_loc, names, out);
                 }
                 if eu == NONE {
                     continue;
@@ -338,26 +357,38 @@ impl<'c, 'a> Analysis<'c, 'a> {
                     continue;
                 }
                 self.stmt.dists.push(third.norm);
-                let mut conf = third.mapping.confidence();
+                let mapping = third.mapping.confidence();
+                let mut conf = mapping;
                 if st.flags[row] & import_flags::TRY_IMPORT_ERROR != 0 {
                     conf = conf.min(OPTIONAL_IMPORT_CONFIDENCE);
                 }
-                let via = if self.rules.transitive { self.required_by(eu, third.norm, names) } else { None };
+                let evidence = self.evidence(eu, mapping);
+                let via = if self.rules.transitive {
+                    via_evidence.clear();
+                    via_evidence.extend_from_slice(&evidence);
+                    self.required_by(eu, third.norm, names, &mut via_evidence)
+                } else {
+                    None
+                };
                 let module = self.dotted(chain, chain.len(), None, names);
                 match via {
-                    Some(via) => out.push(
+                    Some(via) => out.push_ext(
                         TRANSITIVE_DEPENDENCY,
                         loc,
+                        0,
                         SymbolId::NONE,
                         conf,
                         &[self.name(module), self.name(third.display), self.name(via)],
+                        &via_evidence,
                     ),
-                    None if self.rules.undeclared => out.push(
+                    None if self.rules.undeclared => out.push_ext(
                         UNDECLARED_DEPENDENCY,
                         loc,
+                        0,
                         SymbolId::NONE,
                         conf,
                         &[self.name(module), self.name(third.display)],
+                        &evidence,
                     ),
                     None => {}
                 }
@@ -395,9 +426,12 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 if dists.top_level(d).len() > 0 || dists.is_editable(d) || self.projects.contains(&dep.norm) {
                     continue;
                 }
+                if !self.env.active(dep.marker, &[], names) {
+                    continue;
+                }
                 let extras = decls.extras(dep);
                 for r in self.requires.get(dists, d, names) {
-                    if r.when_extra.is_empty() || r.when_extra.iter().any(|e| extras.contains(e)) {
+                    if self.env.active(r.marker, extras, names) {
                         self.meta.entry((u, r.norm)).or_insert(dep.norm);
                     }
                 }
@@ -523,6 +557,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
     #[allow(clippy::too_many_arguments)]
     fn private(
         &mut self,
+        unit: u32,
         row: usize,
         chain: &[Sym],
         third: Third,
@@ -548,7 +583,8 @@ impl<'c, 'a> Analysis<'c, 'a> {
             }
             self.stmt.private_modules.push(path);
         }
-        out.push(PRIVATE_IMPORT, loc, SymbolId::NONE, 100, &[self.name(path), self.name(third.display)]);
+        let evidence = self.evidence(unit, third.mapping.confidence());
+        out.push_ext(PRIVATE_IMPORT, loc, 0, SymbolId::NONE, 100, &[self.name(path), self.name(third.display)], &evidence);
     }
 
     /// `chain[..n]` (and `.name`) joined with dots, interned in `names`.
@@ -566,25 +602,34 @@ impl<'c, 'a> Analysis<'c, 'a> {
 
     /// The declared dependency (display name) of unit `u` that requires `norm`, directly or
     /// transitively, through installed `Requires-Dist` metadata (extras honoured).
-    fn required_by(&mut self, u: u32, norm: Sym, names: &mut Interner) -> Option<Sym> {
+    fn required_by(&mut self, u: u32, norm: Sym, names: &mut Interner, evidence: &mut Vec<Arg>) -> Option<Sym> {
         if !self.closures.contains_key(&u) {
             let c = self.closure(u, names);
             self.closures.insert(u, c);
         }
-        self.closures[&u].get(&norm).copied()
+        let closure = &self.closures[&u];
+        let mut visit = *closure.reached.get(&norm)?;
+        let start = evidence.len();
+        while let (name, Some(parent)) = closure.visits[visit] {
+            evidence.push(self.name(name));
+            visit = parent;
+        }
+        evidence[start..].reverse();
+        Some(closure.visits[visit].0)
     }
 
     /// Breadth-first search over `Requires-Dist` from the installed declared dependencies of
     /// unit `u`. A distribution reached again with new extras is expanded again.
-    fn closure(&mut self, u: u32, names: &mut Interner) -> FxHashMap<Sym, Sym> {
+    fn closure(&mut self, u: u32, names: &mut Interner) -> Closure {
         let (dists, decls) = (self.cx.dists, self.cx.decls);
-        let mut reached: FxHashMap<Sym, Sym> = FxHashMap::default();
-        // Extras requested so far per installed distribution.
+        let mut closure = Closure::default();
         let mut seen: FxHashMap<DistId, Vec<Sym>> = FxHashMap::default();
-        let mut queue: Vec<(DistId, Vec<Sym>, Sym)> = Vec::new();
+        let mut queue = Vec::new();
         for dep in decls.deps(u) {
             let Some(d) = dists.by_name(names.resolve(dep.norm)) else { continue };
-            queue.push((d, decls.extras(dep).to_vec(), dep.name));
+            if self.env.active(dep.marker, &[], names) {
+                queue.push((d, decls.extras(dep).to_vec(), dep.name, None));
+            }
         }
         let mut head = 0;
         // Entries of the current breadth-first level not processed yet.
@@ -599,46 +644,39 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 self.requires.prefetch(dists, &level, names);
             }
             level_left -= 1;
-            let (d, via) = (queue[head].0, queue[head].2);
+            let (d, display, parent) = (queue[head].0, queue[head].2, queue[head].3);
             let extras = std::mem::take(&mut queue[head].1);
             head += 1;
             // Expand on the first visit, and again only when new extras enable more.
-            let expand = match seen.get_mut(&d) {
-                None => {
-                    seen.insert(d, extras);
-                    true
-                }
-                Some(known) => {
-                    let before = known.len();
-                    for e in extras {
-                        if !known.contains(&e) {
-                            known.push(e);
-                        }
+            if let Some(known) = seen.get_mut(&d) {
+                let before = known.len();
+                for e in extras {
+                    if !known.contains(&e) {
+                        known.push(e);
                     }
-                    known.len() > before
                 }
-            };
-            if !expand {
-                continue;
-            }
-            let all = &seen[&d];
-            for r in self.requires.get(dists, d, names) {
-                if !r.when_extra.is_empty() && !r.when_extra.iter().any(|w| all.contains(w)) {
+                if known.len() == before {
                     continue;
                 }
-                reached.entry(r.norm).or_insert(via);
-                if let Some(rd) = dists.by_name(names.resolve(r.norm)) {
-                    let more = match seen.get(&rd) {
-                        None => true,
-                        Some(k) => r.extras.iter().any(|e| !k.contains(e)),
-                    };
-                    if more {
-                        queue.push((rd, r.extras.clone(), via));
-                    }
+            } else {
+                seen.insert(d, extras);
+            }
+            let visit = closure.visits.len();
+            closure.visits.push((display, parent));
+            let all = &seen[&d];
+            for r in self.requires.get(dists, d, names) {
+                if !self.env.active(r.marker, all, names) {
+                    continue;
+                }
+                let Some(rd) = dists.by_name(names.resolve(r.norm)) else { continue };
+                closure.reached.entry(r.norm).or_insert(visit);
+                if seen.get(&rd).is_none_or(|k| r.extras.iter().any(|e| !k.contains(e))) {
+                    let (_, display) = self.dist_names.get(dists, rd, names);
+                    queue.push((rd, r.extras.clone(), display, Some(visit)));
                 }
             }
         }
-        reached
+        closure
     }
 
     /// PM602: `[project]` (and poetry main) dependencies of each unit that no file of the unit
@@ -663,9 +701,9 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 if dep.kind != DepKind::Main || self.used.contains(&(u, dep.norm)) || !reported.insert(dep.norm) {
                     continue;
                 }
-                let conf = match dists.by_name(names.resolve(dep.norm)) {
-                    Some(d) if dists.top_level(d).len() == 0 => NO_IMPORT_NAME_CONFIDENCE,
-                    Some(_) => Mapping::Metadata.confidence(),
+                let (mapping, conf) = match dists.by_name(names.resolve(dep.norm)) {
+                    Some(d) if dists.top_level(d).len() == 0 => (Mapping::Metadata, NO_IMPORT_NAME_CONFIDENCE),
+                    Some(_) => (Mapping::Metadata, Mapping::Metadata.confidence()),
                     None => {
                         // Not installed: look for imports of its probable names.
                         let mut used = false;
@@ -678,11 +716,12 @@ impl<'c, 'a> Analysis<'c, 'a> {
                         if used {
                             continue;
                         }
-                        mapping.confidence()
+                        (mapping, mapping.confidence())
                     }
                 };
                 let loc = Location::new(decls.file_id(u), dep.line, dep.col);
-                out.push(UNUSED_DEPENDENCY, loc, SymbolId::NONE, conf, &[self.name(dep.name)]);
+                let evidence = self.evidence(u, mapping.confidence());
+                out.push_ext(UNUSED_DEPENDENCY, loc, 0, SymbolId::NONE, conf, &[self.name(dep.name)], &evidence);
             }
         }
     }
