@@ -162,7 +162,7 @@ impl<V: Visitor> Parser<'_, V> {
             }
             K::Return | K::Raise | K::Del | K::Assert => {
                 let keyword = self.bump();
-                let shape = self.expr(0);
+                let shape = self.expr(if keyword.kind == K::Return { super::expr::S_RETURN } else { 0 });
                 if keyword.kind == K::Return && self.def_depth == 1 && shape == super::expr::Shape::Name
                     && let [name] = *self.shape
                 {

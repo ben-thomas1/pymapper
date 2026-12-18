@@ -38,6 +38,8 @@ const S_LITERAL: Stop = 256;
 const S_EXPORT: Stop = 512;
 /// A potential assignment target needs the target records, never a value shape.
 const S_SKIP_SHAPE: Stop = 1024;
+/// A return expression, outside calls and subscripts.
+pub(super) const S_RETURN: Stop = 2048;
 
 /// Shape of a scanned expression (see [`Parser::expr`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -249,6 +251,8 @@ impl<V: Visitor> Parser<'_, V> {
             StringRole::Literal
         } else if stop & S_EXPORT != 0 {
             StringRole::Export
+        } else if stop & S_RETURN != 0 {
+            StringRole::Returned
         } else {
             StringRole::Unknown
         };
@@ -548,7 +552,7 @@ impl<V: Visitor> Parser<'_, V> {
                 // A subscript inside print() can still look up a name dynamically.
                 let mut first_type = false;
                 let strings = match self.top().strings {
-                    StringRole::Literal if subscript => StringRole::Unknown,
+                    StringRole::Literal | StringRole::Returned if subscript => StringRole::Unknown,
                     StringRole::Annotation if subscript => {
                         let kind = self.typing.reference(self.src, &self.chain);
                         first_type = kind == Binding::Annotated;

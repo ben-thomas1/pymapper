@@ -639,6 +639,18 @@ fn loop_bindings_do_not_hide_reads_of_the_iterable_or_after_the_loop() {
 }
 
 #[test]
+fn returning_a_label_does_not_use_an_import_with_the_same_spelling() {
+    let f = fx(&[("app.py", "import math, os, sys, json, time, pathlib\n\
+        def label(): return 'math'\ndef label2(): return ('os')\n\
+        def get(): return globals()['sys']\n\
+        def run(value: 'json.JSONDecoder'): pass\n__all__ = ['time']\n\
+        def real(): return pathlib.Path('pathlib')\n")]);
+    let (_, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:math", "app:os"]);
+}
+
+#[test]
 fn literal_python_keeps_real_names_without_treating_prose_as_code() {
     let f = fx(&[("app.py", "import math, json, os\nprint(eval('math.sqrt(9)'))\nexec('json.dumps(1)')\nprint('os.getcwd()')\n")]);
     let (_, rows) = collect(&f, &app_opts());

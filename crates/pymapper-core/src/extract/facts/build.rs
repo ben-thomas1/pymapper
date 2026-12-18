@@ -1486,6 +1486,14 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         let src = self.src;
         let scope = self.scope();
         let text = &src[s as usize..(s + l) as usize];
+        // Retain a returned label as weak name evidence without crediting
+        // the import of an unrelated object with the same spelling.
+        if role == StringRole::Returned && !text.is_empty() && text.len() <= MAX_EVIDENCE_STR
+            && text.iter().copied().all(is_ident_byte) && !text[0].is_ascii_digit()
+        {
+            self.sc.member_hashes.push(evidence_hash(text));
+            return;
+        }
         // A literal read from an imported receiver has an owner. Recording
         // it as free text would also grant every unrelated module a hit.
         if self.ga_len > 0 {

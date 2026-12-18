@@ -365,6 +365,8 @@ pub enum StringRole {
     Literal,
     /// A literal in an assignment to `__all__`.
     Export,
+    /// A returned value can be a dispatch key without reading a Python binding.
+    Returned,
 }
 
 /// How a module was loaded outside ordinary import syntax.
