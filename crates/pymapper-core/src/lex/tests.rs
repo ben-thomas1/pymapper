@@ -835,6 +835,9 @@ fn suppression_comments() {
     assert_eq!(v, [("# pymapper: ignore[PM101, PM202]".to_owned(), vec!["PM101".to_owned(), "PM202".to_owned()], false)]);
     // Compact spacing, empty entries, bare ignore (all codes).
     assert_eq!(sups("#pymapper:ignore[PM1,,PM2 ,]\n")[0].1, ["PM1", "PM2"]);
+    assert_eq!(sups("x # pymapper: ignore \t [ PM101, PM202 ]\n")[0].1, ["PM101", "PM202"]);
+    assert!(!sups("x # pymapper: ignore []\n")[0].2);
+    assert!(sups("x # pymapper: ignore [PM101\n").is_empty());
     assert!(sups("y  # pymapper: ignore\n")[0].2);
     assert!(sups("y  # pymapper: ignore  # why\n")[0].2);
     assert_eq!(sups("y  #\tpymapper:\tignore[PM9]\n")[0].1, ["PM9"]);

@@ -6,8 +6,8 @@
 /// Recognised forms, each starting at a `#` (the comment's own or a later one in the same
 /// comment, e.g. `# type: ignore  # noqa: F401`) followed by optional spaces/tabs:
 ///
-/// - `pymapper:`, optional spaces/tabs, `ignore`, then either `[CODES]` (comma-separated) or
-///   the end of the directive (end of comment, whitespace or `#`), which suppresses all codes.
+/// - `pymapper:`, optional spaces/tabs, `ignore`, then an optional comma-separated `[CODES]`
+///   list. Spaces/tabs may precede the list. A bare `ignore` suppresses all codes.
 /// - `noqa` (any case, as ruff), then either `:` (optionally surrounded by spaces/tabs) and a
 ///   list of codes (`[A-Za-z]+[0-9]+`, separated by commas and/or whitespace; the list ends at
 ///   the first word that is not a code), or the end of the directive (bare `noqa`). `noqa:`
@@ -86,12 +86,13 @@ fn parse(c: &[u8], hash: usize) -> Option<Suppression> {
     j = skip_ws(c, j);
     j += c[j..].starts_with(b"ignore").then_some(6)?;
     let start = hash as u32;
+    let list = skip_ws(c, j);
+    if c.get(list) == Some(&b'[') {
+        let open = list + 1;
+        let close = open + c[open..].iter().position(|&b| b == b']')?;
+        return Some(Suppression { start, codes_start: open as u32, codes_len: (close - open) as u32, all: false, noqa: false });
+    }
     match c.get(j) {
-        Some(b'[') => {
-            let open = j + 1;
-            let close = open + c[open..].iter().position(|&b| b == b']')?;
-            Some(Suppression { start, codes_start: open as u32, codes_len: (close - open) as u32, all: false, noqa: false })
-        }
         None | Some(b' ' | b'\t' | b'#') => Some(Suppression { start, codes_start: j as u32, codes_len: 0, all: true, noqa: false }),
         // `ignored`, `ignore-file`, `ignore:` ... are not directives.
         Some(_) => None,
