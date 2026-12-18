@@ -211,15 +211,38 @@ impl RuleEngine {
         findings: &mut Findings,
         suppressions: &Suppressions,
         keep_below_confidence: bool,
+        path_matches: impl FnMut(FileId, usize) -> bool,
+    ) -> FilterStats {
+        self.filter_scoped(findings, suppressions, keep_below_confidence, None, path_matches)
+    }
+
+    /// Count only files in scope. A report that needs stable ids retains out-of-scope and
+    /// below-threshold findings until after sorting. Suppressions still apply everywhere.
+    pub fn filter_scoped(
+        &self,
+        findings: &mut Findings,
+        suppressions: &Suppressions,
+        keep_hidden: bool,
+        scope: Option<&[bool]>,
         mut path_matches: impl FnMut(FileId, usize) -> bool,
     ) -> FilterStats {
         let mut stats = FilterStats::default();
+        let mut hidden = FilterStats::default();
         // file id -> index into `masks`, filled lazily.
         let mut mask_of: Vec<u32> = Vec::new();
         let mut masks: Vec<RuleSet> = Vec::new();
         let mut mask_ids: HashMap<RuleSet, u32> = HashMap::new();
         findings.retain(|f, _| {
             let file = f.loc.file;
+            let stats = match scope {
+                Some(sc) if !sc.get(file.0 as usize).copied().unwrap_or(false) => {
+                    if !keep_hidden {
+                        return false;
+                    }
+                    &mut hidden
+                }
+                _ => &mut stats,
+            };
             let ignored = if file != FileId::NONE && self.per_file_any.contains(f.rule) {
                 let idx = file.0 as usize;
                 if idx >= mask_of.len() {
@@ -243,7 +266,7 @@ impl RuleEngine {
                 }
                 Verdict::BelowConfidence => {
                     stats.below_confidence += 1;
-                    keep_below_confidence
+                    keep_hidden
                 }
                 Verdict::Disabled => {
                     stats.disabled += 1;

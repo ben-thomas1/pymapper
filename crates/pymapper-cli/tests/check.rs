@@ -445,6 +445,20 @@ fn cache_is_written_reused_and_optional() {
 }
 
 #[test]
+fn ids_remain_unique_when_paths_and_confidence_hide_a_collision() {
+    let p = Project::new("id-prefix");
+    // Both PM405 keys start with 7be6. Filtering by path or confidence hides one.
+    p.file("app59.py", "if maybe:\n    import json\n");
+    p.file("app129.py", "import json\n");
+    for filter in [&["app129.py"][..], &["--confidence", "100"]] {
+        let args = [&["--select", "PM405", "--format", "json"][..], filter].concat();
+        let run = p.check(&args);
+        assert!(run.expect_code(1).stdout.contains("PM405-7be6e"), "{}", run.stdout);
+        assert!(!run.stdout.contains("PM405-7be60"));
+    }
+}
+
+#[test]
 fn confidence_gate_and_threads() {
     let p = simple_project("confidence");
     // A nested function returned by its parent looks used only through the return value.

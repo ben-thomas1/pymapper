@@ -6,18 +6,16 @@
 //!
 //! ```text
 //!   config ──> Setup (as check) ──> load ──> calls ──> Setup::analyse (findings below the
-//!   gate and the dead-code result kept) ──> Report (all) + ids (gated report, as check)
-//!   TARGET ──┬─ id ─────> FindingIds::find (gated ids, then all) ──> the finding (+ the other
+//!   gate and the dead-code result kept) ──> Report + ids before filtering
+//!   TARGET ──┬─ id ─────> FindingIds::find (all ids) ──> the finding (+ the other
 //!            │            metric findings of its symbol)
 //!            └─ symbol ─> Query::resolve (ambiguous / unknown: candidates, exit 2) ──> its
 //!                         findings + connectivity (callers, callees, importers)
 //!   ──> per family sections (family modules below) ──> human | llm ──> exit 0
 //! ```
 //!
-//! The ids match `check`'s for the same options: they are computed over the findings at or
-//! above the confidence gate (a baseline is not applied, so baselined findings stay
-//! explainable); findings below the gate get the ids `check --confidence 0` shows. Source
-//! lines are re-read from disk. Exit codes: 0 explained, 2 usage error, unknown or ambiguous
+//! Ids include the whole report before display filters, just as in `check`.
+//! Source lines are re-read from disk. Exit codes: 0 explained, 2 usage error, unknown or ambiguous
 //! target. Dependency findings (PM6xx) come from `check --select dependencies` and are not covered.
 
 mod arch;
@@ -35,7 +33,7 @@ use pymapper_core::analysis::deadcode::DeadCode;
 use pymapper_core::analysis::dupes::DupesParams;
 use pymapper_core::config::{Config, OutputFormat};
 use pymapper_core::index::{Index, NodeId, NodeKind};
-use pymapper_core::output::{self, FindError, FindingId, FindingIds, IndexContext, Report};
+use pymapper_core::output::{self, FindError, FindingIds, IndexContext, Report};
 use pymapper_core::query::{LookupOptions, Query, Resolved};
 use pymapper_core::resolve::{Confidence, Imports, resolve_calls};
 use pymapper_core::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE};
@@ -76,7 +74,7 @@ pub(crate) struct Cx<'a> {
     pub ctx: &'a IndexContext<'a>,
     /// Every finding (gated or not) in output order, and its id.
     pub items: Vec<&'a Finding>,
-    pub ids: Vec<FindingId>,
+    pub ids: FindingIds,
     pub min_confidence: u8,
     pub dead: Option<&'a DeadCode>,
     /// Dead-code mode per project unit (`check --stats` lines).
@@ -176,7 +174,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         units: &project.units,
         config_evidence: project.config_evidence.as_ref(),
     };
-    let keep = Keep { below_confidence: true, dead_code: true };
+    let keep = Keep { ids: true, dead_code: true };
     let analysed = setup.analyse(&input, fps, true, keep)?;
     let config = setup.config();
     let root = setup.root();
@@ -184,22 +182,8 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let ctx = IndexContext::new(ix, root, &config.contracts).relative_to(&cwd);
     let all = Report::new(&analysed.findings, &ctx);
     let min = config.min_confidence;
-    let mut gated = Report::new(&analysed.findings, &ctx);
-    gated.retain(|f| f.confidence >= min);
-    let (all_ids, gated_ids) = (all.ids(), gated.ids());
-    // Display ids: the gated report's for findings at or above the gate (as `check`), the full
-    // report's below it. Both reports share one order, so the gated one is a subsequence.
-    let items: Vec<&Finding> = all.iter().collect();
-    let mut ids = Vec::with_capacity(items.len());
-    let mut gated_pos = Vec::with_capacity(gated_ids.len());
-    for (i, f) in items.iter().enumerate() {
-        if f.confidence >= min {
-            ids.push(gated_ids.get(gated_pos.len()));
-            gated_pos.push(i);
-        } else {
-            ids.push(all_ids.get(i));
-        }
-    }
+    let items = all.iter().collect();
+    let ids = all.ids();
     let q = Query::new(ix, &project.imports, &calls);
     let cx = Cx {
         ix,
@@ -216,9 +200,9 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         modes: &analysed.modes,
     };
     let target = args.target.trim();
-    let selected = match lookup_id(target, &gated_ids, &all_ids, &gated_pos) {
-        Some(Ok(pos)) => Selection::Finding(pos),
-        Some(Err(e)) => {
+    let selected = match cx.ids.find(target) {
+        Ok(pos) => Selection::Finding(pos),
+        Err(e @ (FindError::NotFound | FindError::Ambiguous)) => {
             let hint = match e {
                 FindError::NotFound if target.to_ascii_uppercase().starts_with("PM6") => {
                     " (dependency findings come from `pymapper check --select dependencies`; explain does not cover them yet)"
@@ -230,7 +214,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             };
             return fail(&format!("`{target}`: {e}{hint}"));
         }
-        None => match q.resolve(target.as_bytes(), &LookupOptions::default()) {
+        Err(FindError::Malformed) => match q.resolve(target.as_bytes(), &LookupOptions::default()) {
             Resolved::Unique(v) => Selection::Symbol(v),
             Resolved::Ambiguous(m) => return candidates(ix, &cwd, &project.roots, target, true, &m),
             Resolved::NotFound(m) if !m.is_empty() => return candidates(ix, &cwd, &project.roots, target, false, &m),
@@ -285,17 +269,6 @@ fn candidates(
     })
 }
 
-/// `target` as a finding id: `None` when it is not one (a symbol), else the position in the
-/// full report: looked up among the gated ids (as `check` shows them) first, then among all.
-fn lookup_id(target: &str, gated: &FindingIds, all: &FindingIds, gated_pos: &[usize]) -> Option<Result<usize, FindError>> {
-    match gated.find(target) {
-        Ok(j) => Some(Ok(gated_pos[j])),
-        Err(FindError::Malformed) => None,
-        Err(FindError::Ambiguous) => Some(Err(FindError::Ambiguous)),
-        Err(FindError::NotFound) => Some(all.find(target)),
-    }
-}
-
 /// The family a finding is explained by.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
@@ -324,7 +297,7 @@ fn family(f: &Finding) -> Family {
 fn head_line(cx: &Cx<'_>, pos: usize) -> String {
     let f = cx.items[pos];
     let category = f.rule.category().map_or("Other", Category::title);
-    format!("{} · {category} · {}: {}", cx.ids[pos], f.rule.def().name, cx.message(f))
+    format!("{} · {category} · {}: {}", cx.ids.get(pos), f.rule.def().name, cx.message(f))
 }
 
 /// The location and confidence line under a head.
@@ -477,7 +450,7 @@ fn render(cx: &Cx<'_>, doc: &mut Doc, group: &[usize]) {
     doc.head(&head_line(cx, pos));
     for &other in &group[1..] {
         let g = cx.items[other];
-        doc.sub(&format!("also {} · {}: {}", cx.ids[other], g.rule.def().name, cx.message(g)));
+        doc.sub(&format!("also {} · {}: {}", cx.ids.get(other), g.rule.def().name, cx.message(g)));
     }
     head_details(cx, doc, pos);
     let mut sources = Sources::default();
@@ -530,7 +503,7 @@ fn next_step(cx: &Cx<'_>, doc: &Doc, pos: usize) -> String {
     let sym = Cx::node(f).map(|v| qid_arg(cx.ix, v));
     match (family(f), sym) {
         (Family::DeadCode, Some(s)) => format!("run the Verify command, then delete it with what Effect lists · `pymapper analyze callers {s}` to double-check"),
-        (Family::Complexity, Some(s)) => format!("`pymapper analyze impact {s}` before refactoring · re-run `pymapper explain {}` afterwards", cx.ids[pos]),
+        (Family::Complexity, Some(s)) => format!("`pymapper analyze impact {s}` before refactoring · re-run `pymapper explain {}` afterwards", cx.ids.get(pos)),
         (Family::Cycle | Family::Contract, _) => "`pymapper analyze cycles --llm` for every cycle · `pymapper analyze imports <module>` for one module's imports".to_owned(),
         _ => format!("`pymapper check --llm {}` to see what is left", cx.root_arg(doc)),
     }

@@ -12,7 +12,8 @@
 //!   the others are unaffected.
 //! - **Equal keys** (e.g. the same name imported twice in one module) are told apart by their
 //!   occurrence in output order: the n-th repeat (n >= 1) hashes the key followed by n, so the
-//!   first keeps the plain key's id.
+//!   first keeps the plain key's id. Occurrences and prefix lengths are computed before
+//!   positional, confidence and baseline filtering.
 //!
 //! # Lookup
 //!
@@ -82,12 +83,17 @@ pub struct FindingIds {
 
 impl FindingIds {
     pub(super) fn build(r: &Report<'_>) -> FindingIds {
+        if r.is_empty() {
+            return FindingIds::default();
+        }
+        let order = r.id_order.as_deref().unwrap_or(&r.order);
         let mut keys = KeyBuf::new();
         // Occurrences of each (code, key hash) so far, to tell equal keys apart.
-        let mut seen: FxHashMap<(u16, u64), u32> = FxHashMap::with_capacity_and_hasher(r.len(), Default::default());
-        let mut ids = Vec::with_capacity(r.len());
+        let mut seen: FxHashMap<(u16, u64), u32> = FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
+        let mut ids = Vec::with_capacity(order.len());
         let mut scratch = Vec::with_capacity(super::SCRATCH);
-        for f in r.iter() {
+        for &i in order {
+            let f = &r.findings.as_slice()[i as usize];
             let key = keys.build(r, f);
             let base = stable_hash(key);
             let n = seen.entry((f.rule.code(), base)).or_insert(0);
@@ -103,6 +109,18 @@ impl FindingIds {
             ids.push(FindingId { code: f.rule.code(), hash, digits: MIN_ID_DIGITS });
         }
         extend(&mut ids);
+        if order.len() != r.len() {
+            // Visible indices are a subsequence of the original order.
+            let mut visible = 0;
+            for (i, &index) in order.iter().enumerate() {
+                if r.order.get(visible) == Some(&index) {
+                    ids[visible] = ids[i];
+                    visible += 1;
+                }
+            }
+            debug_assert_eq!(visible, r.len());
+            ids.truncate(visible);
+        }
         FindingIds { ids }
     }
 

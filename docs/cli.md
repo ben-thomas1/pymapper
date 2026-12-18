@@ -213,8 +213,11 @@ updating the file. A partial run can replace entries from other checks.
 
 Baseline keys include the rule, qualified symbol or path, and stable message
 arguments. Moving a function or changing the value of an existing metric
-violation typically leaves the baseline key unchanged. For repeated findings
-with identical keys, verify the location when using `explain` after filtering.
+violation typically leaves the baseline key unchanged. Repeated findings with the same key receive distinct IDs
+in source order. The baseline hides the first matching occurrences. Positional
+filters, confidence and baseline filtering preserve the surviving IDs, including
+any extra digits needed to tell similar IDs apart. SARIF keeps the original
+`pymapperKey/v1` fingerprint and adds `pymapperOccurrence/v1` for individual sites.
 
 ## Watch mode
 

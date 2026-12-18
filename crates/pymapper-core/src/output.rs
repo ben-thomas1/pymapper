@@ -276,6 +276,8 @@ pub struct Report<'a> {
     paths: Paths,
     /// Indices into `findings.as_slice()`, in output order.
     order: Vec<u32>,
+    /// Original sorted indices, only when filtering. Equal keys keep their occurrence numbers.
+    id_order: Option<Vec<u32>>,
     /// Findings removed by [`Report::apply_baseline`].
     baselined: u32,
 }
@@ -308,7 +310,7 @@ impl<'a> Report<'a> {
             }
             i = j;
         }
-        Report { findings, ctx, paths, order, baselined: 0 }
+        Report { findings, ctx, paths, order, id_order: None, baselined: 0 }
     }
 
     /// Number of findings to be written.
@@ -367,6 +369,9 @@ impl<'a> Report<'a> {
     /// share a key than the baseline counted, the first ones in output order are dropped and
     /// the rest reported. Returns the number dropped.
     pub fn apply_baseline(&mut self, baseline: &Baseline) -> u32 {
+        if !baseline.is_empty() {
+            self.id_order.get_or_insert_with(|| self.order.clone());
+        }
         let dropped = baseline.filter(self);
         self.baselined += dropped;
         dropped
@@ -505,6 +510,7 @@ impl<'a> Report<'a> {
     /// Keeps the findings for which `keep` is true (e.g. to hide findings below the gate).
     pub fn retain(&mut self, mut keep: impl FnMut(&Finding) -> bool) {
         let items = self.findings.as_slice();
+        self.id_order.get_or_insert_with(|| self.order.clone());
         self.order.retain(|&i| keep(&items[i as usize]));
     }
 }

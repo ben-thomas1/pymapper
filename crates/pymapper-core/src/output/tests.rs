@@ -496,7 +496,9 @@ fn baseline_counts_duplicate_keys() {
         push(&mut three, line);
     }
     let mut r = Report::new(&three, &c);
+    let third = r.ids().get(2);
     assert_eq!(r.apply_baseline(&b), 2);
+    assert_eq!(r.ids().get(0), third);
     // The first two in output order are baselined; the last is reported.
     assert_eq!(r.iter().map(|x| x.loc.line).collect::<Vec<_>>(), [9]);
 

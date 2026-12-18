@@ -208,11 +208,11 @@ pub(crate) struct Done {
     pub closed: bool,
 }
 
-/// What [`Setup::analyse`] keeps beyond `check`'s needs.
+/// Extra data needed for stable ids or explanations.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Keep {
-    /// Findings below the confidence gate (counted in the filter stats either way).
-    pub below_confidence: bool,
+    /// Preserve occurrence numbers even when a path or confidence filter hides other findings.
+    pub ids: bool,
     /// The dead-code result ([`Analysed::dead_code`]).
     pub dead_code: bool,
 }
@@ -220,6 +220,7 @@ pub(crate) struct Keep {
 /// The filtered findings of one analysis and what `check` reports about them.
 pub(crate) struct Analysed {
     pub findings: Findings,
+    in_scope: Option<Vec<bool>>,
     pub filter: FilterStats,
     pub files_checked: u32,
     pub files_total: u32,
@@ -301,7 +302,7 @@ impl Setup {
     }
 
     /// Analyses `input` and filters the findings as `check` does (positional paths,
-    /// suppressions, per-file ignores, the confidence gate unless `keep_below`), without
+    /// suppressions, per-file ignores, deferring path and confidence cuts for ids), without
     /// reporting them. `describe_modes`: collect the dead-code mode lines (`--stats`,
     /// `explain`); `keep`: what to keep beyond `check`'s needs (`explain`).
     pub fn analyse(&self, input: &Input<'_>, fps: Option<Fingerprints>, describe_modes: bool, keep: Keep) -> anyhow::Result<Analysed> {
@@ -319,15 +320,15 @@ impl Setup {
             .map(|roots| Hygiene::analyse(self, input, roots, &mut findings));
         let decls = hygiene.as_ref().map(|h| &h.decls);
         // The whole project was analysed; report only what lies under the positional paths.
-        let in_scope = file_scope(ix, scope);
+        let mut in_scope = file_scope(ix, scope);
         let (files_checked, files_total) = first_party_files(ix, in_scope.as_deref());
         let in_project = |path: &Path| scope.is_empty() || scope.iter().any(|s| path.starts_with(s));
         let manifest = |f| decls.and_then(|d| d.unit_of_file(f).map(|u| d.unit(u).path.as_path()));
-        if let Some(sc) = &in_scope {
-            findings.retain(|f, _| match manifest(f.loc.file) {
-                Some(path) => in_project(path),
-                None => sc.get(f.loc.file.0 as usize).copied().unwrap_or(false),
-            });
+        if let (Some(sc), Some(d)) = (&mut in_scope, decls) {
+            for u in 0..d.len() {
+                debug_assert_eq!(d.file_id(u).0 as usize, sc.len());
+                sc.push(in_project(&d.unit(u).path));
+            }
         }
         let suppressions = timing::time("suppressions", || {
             let mut b = pipeline::suppressions_builder(ix, |f, line, code, kind| {
@@ -350,7 +351,7 @@ impl Setup {
         });
         let per_file = &self.per_file;
         let filter = timing::time("filter", || {
-            engine.filter(&mut findings, &suppressions, keep.below_confidence, |f, i| match manifest(f) {
+            engine.filter_scoped(&mut findings, &suppressions, keep.ids, in_scope.as_deref(), |f, i| match manifest(f) {
                 Some(path) => per_file_path_matches(path, root, &per_file[i]),
                 None => per_file_matches(ix, root, &per_file[i], f),
             })
@@ -358,6 +359,7 @@ impl Setup {
         let stats = dead.as_ref().map(|d| *d.stats());
         Ok(Analysed {
             findings,
+            in_scope,
             filter,
             files_checked,
             files_total,
@@ -378,8 +380,9 @@ impl Setup {
         if args.statistics && matches!(config.output_format, OutputFormat::Github | OutputFormat::Sarif) {
             anyhow::bail!("--statistics requires text or JSON output");
         }
-        let Analysed { findings, filter, files_checked, files_total, dead, coverage, modes, hygiene, .. } =
-            self.analyse(input, fps, args.stats, Keep::default())?;
+        let ids = save.is_none() && !args.statistics && !matches!(config.output_format, OutputFormat::Concise | OutputFormat::Github);
+        let Analysed { findings, filter, files_checked, files_total, dead, coverage, modes, hygiene, in_scope, .. } =
+            self.analyse(input, fps, args.stats, Keep { ids, dead_code: false })?;
 
         // Text formats show paths relative to the working directory; json and sarif keep the
         // project root.
@@ -400,6 +403,10 @@ impl Setup {
             &base
         };
         let mut report = timing::time("report", || Report::new(&findings, ctx));
+        if ids && (in_scope.is_some() || filter.below_confidence > 0) {
+            report.retain(|f| f.confidence >= config.min_confidence
+                && in_scope.as_ref().is_none_or(|sc| sc.get(f.loc.file.0 as usize).copied().unwrap_or(false)));
+        }
         if files_checked == 0 && report.is_empty() {
             let under = if scope.is_empty() { &config.paths } else { scope };
             warn(format_args!(

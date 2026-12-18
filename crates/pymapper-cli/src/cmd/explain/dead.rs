@@ -167,7 +167,7 @@ fn callers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
 /// Whether node `c` is live, in doubt or reported unused (with the finding's id).
 fn liveness(cx: &Cx<'_>, c: NodeId) -> String {
     if let Some(p) = cx.finding_on(c, |g| (401..=404).contains(&g.rule.code())) {
-        return format!("itself unused ({}, confidence {})", cx.ids[p], cx.items[p].confidence);
+        return format!("itself unused ({}, confidence {})", cx.ids.get(p), cx.items[p].confidence);
     }
     match cx.dead {
         Some(dc) if dc.level(c) >= 100 => "live".to_owned(),
@@ -320,7 +320,7 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
     } else {
         doc.line(&format!("also unused once it goes ({}):", chain.len()));
         for &w in chain.iter().take(MAX_ROWS) {
-            let id = cx.finding_on(w, |g| (401..=404).contains(&g.rule.code())).map_or(String::new(), |p| format!(" {}", cx.ids[p]));
+            let id = cx.finding_on(w, |g| (401..=404).contains(&g.rule.code())).map_or(String::new(), |p| format!(" {}", cx.ids.get(p)));
             doc.line(&format!("  {} at {}{id}", ix.qid_string(w), cx.def_at(doc, w)));
         }
     }

@@ -13,6 +13,7 @@
 //! - `logicalLocations[0].fullyQualifiedName`: the symbol's stable qualified id.
 //! - `partialFingerprints["pymapperKey/v1"]`: hash of the baseline key (rule + stable id +
 //!   stable arguments), so code-scanning services track a finding across runs and edits.
+//! - `pymapperOccurrence/v1`: stable finding hash distinguishing repeated baseline keys.
 //! - `properties.confidence`: 0-100.
 
 use super::baseline::KeyBuf;
@@ -89,6 +90,7 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
 
     let mut msg = String::with_capacity(super::SCRATCH);
     let mut sym = Vec::with_capacity(super::SCRATCH);
+    let ids = r.ids();
     let mut keybuf = KeyBuf::new();
     for (i, f) in r.iter().enumerate() {
         r.message(f, &mut msg);
@@ -139,6 +141,8 @@ pub(super) fn write(r: &Report<'_>, out: &mut Out<'_>) {
         key(b, "partialFingerprints", false);
         b.extend_from_slice(b"{\"pymapperKey/v1\":\"");
         push_hex64(b, hash);
+        b.extend_from_slice(b"\",\"pymapperOccurrence/v1\":\"");
+        push_hex64(b, ids.get(i).hash);
         b.extend_from_slice(b"\"}");
         key(b, "properties", false);
         b.extend_from_slice(b"{\"confidence\":");
