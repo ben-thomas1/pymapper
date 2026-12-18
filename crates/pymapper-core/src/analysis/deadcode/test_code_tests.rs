@@ -140,6 +140,58 @@ fn tests_importing_through_sys_path_tricks() {
 }
 
 #[test]
+fn production_only_ignores_test_roots_name_evidence_and_importers() {
+    let f = fx(&[
+        ("app/__init__.py", ""),
+        ("app/api.py", "import json\n\ndef used(): pass\ndef direct(): helper()\ndef helper(): pass\ndef weak(): pass\n\
+                        def via_export(): pass\ndef at_import(): pass\ndef via_path(): pass\n"),
+        ("app/only_tested.py", "def run(): pass\n"),
+        ("main.py", "from app.api import used\nif __name__ == '__main__': used()\n"),
+        ("integration_tests/__init__.py", "from app.api import via_export\n"),
+        ("integration_tests/testcase.py",
+            "from app.api import direct, used, at_import, json\nimport app.only_tested\nat_import()\n\
+             def integrate_test_upload(x):\n    direct()\n    used()\n    app.only_tested.run()\n    return x.weak\n\
+             def _unused_helper(): pass\n"),
+        ("tests/nested/test_stub.pyi", "mod = 'app.api.via_path'\n"),
+    ]);
+    let (all, rows) = collect(&f, &app_opts());
+    assert!(all.roots().contains(f.node("integration_tests.testcase:integrate_test_upload")));
+    assert_eq!(all.level(f.node("app.api:helper")), level::LIVE);
+    assert_eq!(all.why(f.node("app.api:weak")), Why::TestLinked);
+    assert!(find(&rows, "app.api:json").is_none());
+    assert!(find(&rows, "integration_tests.testcase:_unused_helper").is_some());
+    let (prod, rows) = collect(&f, &DeadCodeOptions { production_only: true, ..app_opts() });
+    let get = |id| find(&rows, id).unwrap_or_else(|| panic!("{id}: {rows:?}"));
+    for id in ["app.api:direct", "app.api:at_import"] {
+        assert_eq!((get(id).conf, get(id).reasons), (100, reason::TEST_CALLER), "{id}");
+    }
+    for id in ["app.api:weak", "app.api:via_export", "app.api:via_path", "app.api:json"] {
+        assert_eq!((get(id).conf, get(id).reasons), (100, reason::NO_REFERENCES), "{id}");
+    }
+    assert_eq!(get("app.api:helper").reasons, reason::ONLY_USED_BY_UNUSED_CODE);
+    assert_eq!(get("app.only_tested").reasons, reason::TEST_IMPORTER);
+    assert_eq!(prod.level(f.node("app.api:used")), level::LIVE);
+    assert!(!rows.iter().any(|r| r.qid.starts_with("integration_tests")), "{rows:?}");
+}
+
+#[test]
+fn production_only_does_not_export_test_package_bindings_as_library_api() {
+    let f = fx(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/_impl.py", "def _through_tests(): pass\ndef _through_api(): pass\n"),
+        ("pkg/public.py", "from pkg._impl import _through_api as public\n__all__ = ['public']\n"),
+        ("tests/__init__.py", "from pkg._impl import _through_tests as export\n__all__ = ['export']\n"),
+    ]);
+    let opts = DeadCodeOptions { mode: Mode::Library, ..app_opts() };
+    let (all, _) = collect(&f, &opts);
+    let (prod, rows) = collect(&f, &DeadCodeOptions { production_only: true, ..opts });
+    assert!(all.roots().contains(f.node("pkg._impl:_through_tests")));
+    assert!(!prod.roots().contains(f.node("pkg._impl:_through_tests")));
+    assert!(prod.roots().contains(f.node("pkg._impl:_through_api")));
+    assert_eq!(find(&rows, "pkg._impl:_through_tests").map(|r| r.conf), Some(100), "{rows:?}");
+}
+
+#[test]
 fn module_names_only_in_tests() {
     let f = fx(&[
         ("pkg/__init__.py", ""),

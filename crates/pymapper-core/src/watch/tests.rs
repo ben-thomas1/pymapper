@@ -315,6 +315,7 @@ fn inputs_of_reproduces_the_loaded_inputs() {
     let ix = index::load(rewalk(d.path()));
     let again = inputs_of(&ix);
     assert_eq!(again.len(), original.len());
+    assert_eq!(again.project_root, original.project_root);
     assert_eq!(again.groups(), original.groups());
     for f in 0..original.len() as u32 {
         assert_eq!(again.path(f), original.path(f));
@@ -345,6 +346,7 @@ fn update_applies_edits_additions_and_rescans() {
     let (diff, st) = update(&mut p, &c, || panic!("no rewalk for a content edit"));
     assert_eq!(st.reextracted, 1);
     assert_eq!(p.index().node_count(), nodes0 + 1);
+    assert_eq!(p.index().project_path(0), Some(&b"pkg/a.py"[..]));
     assert!(!diff.added.is_empty());
 
     // A new file: rewalk, then the update loads it.

@@ -237,6 +237,43 @@ fn select_and_ignore() {
 }
 
 #[test]
+fn production_review_changes_only_pm4_and_filters_test_config() {
+    let p = simple_project("production");
+    p.file("app/util.py", "def helper(): pass\ndef tested(): pass\ndef for_tests(): pass\ndef for_app(): pass\n")
+        .file("integration_tests/testcase.py", "from app.util import tested\ndef integrate_test_upload(a,b,c,d,e,f,g,h): tested()\n")
+        .file("integration_tests/plugin.yaml", "target: app.util.for_tests\n")
+        .file("integration_tests/plugin/pyproject.toml", "[project]\nname = 'plugin'\n[project.scripts]\ncmd = 'app.util:for_tests'\n")
+        .file("app/plugin.yaml", "target: app.util.for_app\n");
+    p.check(&["--select", "PM105,PM401"]).expect_code(0);
+    let r = p.check(&["--select", "PM105,PM401", "--production-only"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM401", "PM401"], "{}", r.stdout);
+    assert!(r.stdout.contains("resolved test caller") && r.stdout.contains("app.util:for_tests"));
+    p.file("pymapper.toml", "src = ['integration_tests', '.']\n[analysis]\nproduction-only = true\n");
+    let r = p.check(&["--select", "PM105,PM401"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM401", "PM401"], "{}", r.stdout);
+    let r = p.check(&["--select", "PM105,PM401", "--config", "analysis.include-tests-in-metrics=true"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM401", "PM401", "PM105"], "{}", r.stdout);
+}
+
+#[test]
+fn fixture_imports_are_checked_on_request_and_in_real_scripts() {
+    let p = simple_project("fixtures");
+    p.file("test-examples/x.py", "import os\n")
+        .file("test-examples/guard.py", "import os\nif __name__ == '__main__': pass\n")
+        .file("test-examples/shebang.py", "#!/usr/bin/env python3\nimport os\n")
+        .file("test-examples/runner.py", "import os\nprint(1)\n")
+        .file("scripts/bump-version.py", "import os\n")
+        .file("other-test-examples/x.py", "import os\n");
+    let r = p.check(&["--select", "PM405", "."]);
+    assert_eq!(r.expect_code(1).codes(), ["PM405"; 5], "{}", r.stdout);
+    assert!(!r.findings().iter().any(|s| s.starts_with("test-examples/x.py:")));
+    for path in ["test-examples/x.py", "test-examples"] {
+        let r = p.check(&["--select", "PM405", path]);
+        assert!(r.expect_code(1).findings().iter().any(|s| s.starts_with("test-examples/x.py:")));
+    }
+}
+
+#[test]
 fn inline_suppressions_and_per_file_ignores() {
     let p = simple_project("suppress");
     let suppressed = COMPLEX.replacen("def tangled(a, b, c):", "def tangled(a, b, c):  # pymapper: ignore[PM101, PM102]", 1);

@@ -159,7 +159,7 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
     }
     if engine.should_run(Pass::DeadCode) {
         let matcher = config.entrypoint_matcher();
-        let scripts: Vec<&[u8]> = a.units.all_scripts().iter().map(|s| s.as_bytes()).collect();
+        let scripts = DeadCodeOptions::project_scripts(config, &a.units);
         let coverage = config.analysis.coverage.as_ref().and_then(|path| match Coverage::load(ix, path, &a.root) {
             Ok(c) => {
                 let s = c.stats();

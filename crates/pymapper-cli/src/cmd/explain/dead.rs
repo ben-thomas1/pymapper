@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use pymapper_core::analysis::deadcode::Why;
+use pymapper_core::analysis::testfiles::is_test_file;
 use pymapper_core::extract::config::{MAX_CONFIG_BYTES, config_tokens, is_tool_output};
 use pymapper_core::extract::facts::evidence_hash;
 use pymapper_core::index::{NodeId, NodeKind};
@@ -186,6 +187,9 @@ fn callers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
 
 /// Whether node `c` is live, in doubt or reported unused (with the finding's id).
 fn liveness(cx: &Cx<'_>, c: NodeId) -> String {
+    if cx.config.analysis.production_only && cx.ix.file(c).is_some_and(|f| is_test_file(cx.ix, f)) {
+        return "test code excluded from production review".to_owned();
+    }
     if let Some(p) = cx.finding_on(c, |g| (401..=404).contains(&g.rule.code())) {
         if cx.items[p].confidence < cx.min_confidence {
             return format!("below the gate ({}, confidence {})", cx.ids.get(p), cx.items[p].confidence);
@@ -481,6 +485,9 @@ pub fn unused_import(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Find
         doc.quote(src, f.loc.line, f.loc.line, &[f.loc.line]);
     }
     doc.section("Evidence");
+    if cx.config.analysis.production_only {
+        doc.line("production review excludes uses from test files");
+    }
     let row = ix.file_facts(fl).imports.range().find(|&r| ix.facts().imports.line[r] == f.loc.line && ix.facts().imports.col[r] + 1 == f.loc.col);
     if let Some(row) = row {
         let mut kind = String::new();

@@ -100,6 +100,7 @@ pub(super) fn to_toml(c: &Config) -> String {
     w.raw("unique-method-fallback", a.unique_method_fallback);
     w.raw("type-checking-cycles", a.type_checking_cycles);
     w.raw("include-tests-in-metrics", a.include_tests_in_metrics);
+    w.raw("production-only", a.production_only);
     if let Some(v) = &a.coverage {
         w.path("coverage", v);
     }

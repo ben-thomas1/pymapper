@@ -103,6 +103,9 @@ pub struct AnalysisArgs {
     /// Dead-code mode (auto, application, library).
     #[arg(long, help_heading = "Analysis")]
     mode: Option<Mode>,
+    /// Review dead code and unused imports without counting tests as uses (PM4 only).
+    #[arg(long, help_heading = "Analysis")]
+    production_only: bool,
     /// Enable framework conventions (flask, fastapi, django, click, pytest, pydantic).
     #[arg(long, value_delimiter = ',', value_name = "PRESET", hide_short_help = true, help_heading = "Analysis")]
     preset: Vec<Preset>,
@@ -168,6 +171,7 @@ impl AnalysisArgs {
             presets: self.preset,
             min_confidence: self.min_confidence,
             mode: self.mode,
+            production_only: self.production_only,
             coverage: self.coverage,
             no_coverage: self.no_coverage,
             ..self.project.overrides(paths)
@@ -233,6 +237,9 @@ pub(super) fn explain_args(cwd: &Path, o: &Overrides) -> Option<String> {
     }
     if let Some(mode) = o.mode {
         add("--mode", mode.as_str());
+    }
+    if o.production_only {
+        add("", "--production-only");
     }
     for preset in &o.presets {
         add("--preset", preset.as_str());

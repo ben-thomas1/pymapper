@@ -144,12 +144,12 @@ pub(super) fn build(
     let mut nodes = nodes;
     let chain = finish(&mut nodes);
 
-    let Inputs { paths, groups, group, status, .. } = inputs;
+    let Inputs { paths, project_root, groups, group, status, .. } = inputs;
     Index {
         strings,
         paths,
         groups,
-        files: Files { facts: files, group, status, module, node: file_node },
+        files: Files { facts: files, project_root, group, status, module, node: file_node },
         facts,
         metrics,
         nodes,

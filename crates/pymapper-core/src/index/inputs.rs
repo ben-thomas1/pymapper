@@ -1,7 +1,7 @@
 //! What to load: the seam between import roots and the loader.
 
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::FileId;
 use crate::intern::{FxHashMap, FxHashSet};
@@ -25,6 +25,8 @@ pub struct Group {
 #[derive(Default, Debug)]
 pub struct Inputs {
     pub(crate) paths: PathList,
+    /// For recognising test directories above an import root.
+    pub(crate) project_root: PathBuf,
     /// Dotted module names, parallel to `paths`: `mod_bytes[mod_ends[i - 1]..mod_ends[i]]`.
     mod_bytes: Vec<u8>,
     mod_ends: Vec<usize>,
@@ -104,6 +106,7 @@ impl Inputs {
     /// rules (package beats module, several roots) need [`Inputs::from_roots`].
     pub fn from_root_dir(root: &Path, files: &PathList, origin: Origin, name: &[u8]) -> Inputs {
         let mut inp = Inputs::new();
+        inp.project_root = root.to_path_buf();
         let g = inp.add_group(name, origin, None);
         let rb = root.as_os_str().as_bytes();
         let rb = rb.strip_suffix(b"/").unwrap_or(rb);
@@ -133,6 +136,7 @@ impl Inputs {
     pub fn from_roots(roots: &Roots, files: &PathList) -> Inputs {
         let map = roots.module_map(files);
         let mut inp = Inputs::new();
+        inp.project_root = roots.project_root.clone();
         let mut by_key: FxHashMap<(Origin, Option<u32>), u32> = FxHashMap::default();
         let mut buf = Vec::new();
         for i in 0..files.len() {

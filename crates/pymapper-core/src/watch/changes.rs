@@ -295,6 +295,7 @@ impl<'a> Known<'a> {
 /// no I/O.
 pub fn inputs_of(ix: &Index) -> Inputs {
     let mut inputs = Inputs::new();
+    inputs.project_root = ix.project_root().to_path_buf();
     for g in ix.groups() {
         inputs.add_group(&g.name, g.origin, g.dist);
     }

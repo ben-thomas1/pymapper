@@ -81,6 +81,8 @@ pub struct WalkOptions {
     /// [`Walk::configs`] (config-file evidence for dead code). Empty (default): none. Ignore
     /// files and excludes apply; lockfiles ([`is_lockfile`]) are never listed.
     pub configs: Vec<String>,
+    /// Skip test inputs when collecting configuration evidence for PM4xx.
+    pub production_configs: bool,
 }
 
 impl Default for WalkOptions {
@@ -96,6 +98,7 @@ impl Default for WalkOptions {
             projects: false,
             notebooks: false,
             configs: Vec::new(),
+            production_configs: false,
         }
     }
 }
@@ -111,6 +114,7 @@ impl WalkOptions {
             projects: true,
             notebooks: true,
             configs: if config.analysis.config_evidence { config.analysis.config_evidence_globs.clone() } else { Vec::new() },
+            production_configs: config.analysis.production_only,
             ..WalkOptions::default()
         }
     }
@@ -637,6 +641,13 @@ pub fn walk<P: AsRef<Path>>(roots: &[P], opts: &WalkOptions) -> Walk {
     configs.sort_unstable_by(|a, b| path_cmp(a, b));
     configs.dedup();
     for p in &configs {
+        if opts.production_configs
+            && let Some(base) = &opts.exclude_base
+            && let Ok(rel) = bytes_path(p).strip_prefix(base)
+            && crate::analysis::testfiles::is_test_config(rel.as_os_str().as_bytes())
+        {
+            continue;
+        }
         if out.configs.push(p).is_err() {
             break;
         }

@@ -591,6 +591,12 @@ fn test_importers_are_separate_from_test_callers() {
     assert!(r.stdout.contains("\"test_callers\":0") && r.stdout.contains("\"test_importers\":1"), "{}", r.stdout);
     let text = p.run(&["impact", "app:f"]);
     assert!(text.stdout.contains("0 resolved test callers") && text.stdout.contains("1 test importer"), "{}", text.stdout);
+    p.file("integration_tests/testcase.py", "from app import f\ndef integrate_test_upload(): f()\n");
+    let r = p.run(&["impact", "app:f", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"test_callers\":1") && r.stdout.contains("\"test_importers\":2"), "{}", r.stdout);
+    p.run(&["summary"]).lacks("integrate_test_upload");
+    let r = p.run(&["summary", "--include-tests"]);
+    assert!(r.stdout.contains("integrate_test_upload"), "{}", r.stdout);
 }
 
 #[test]

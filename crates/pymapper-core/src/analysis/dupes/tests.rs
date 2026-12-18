@@ -855,7 +855,7 @@ fn stubs_tests_and_overloads_are_skipped_by_analyse() {
         ("pkg/o1.py", overloads("reset", "value")),
         ("pkg/o2.py", overloads("clear", "strict or limit")),
         ("tests/test_one.py", func("test_one", "t")),
-        ("tests/test_two.py", func("test_two", "u")),
+        ("integration_tests/testcase.py", func("integrate_test_upload", "u")),
     ];
     let params = DupesParams::new(30, 4);
     let (dir, inputs) = temp_inputs("skip", &files);

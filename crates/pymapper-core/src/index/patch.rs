@@ -368,8 +368,8 @@ impl Index {
                 *v = shift.apply(*v);
             }
         }
-        let Inputs { paths, groups, group, status, .. } = inputs;
-        let files = Files { facts: headers, group, status, module: files.module, node };
+        let Inputs { paths, project_root, groups, group, status, .. } = inputs;
+        let files = Files { facts: headers, project_root, group, status, module: files.module, node };
         // Distribution nodes keep their order (they only move by offsets), so the groups do too.
         let mut ix = Index {
             strings,

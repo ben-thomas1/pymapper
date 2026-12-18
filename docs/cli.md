@@ -209,6 +209,32 @@ warnings. A leading `%%` skips a cell. A leading `%`, `!` or `?` skips a line.
 `analyze imports` sets `partial` on a notebook target. Source positions refer
 to saved code, independent of cell execution counters.
 
+### Reviewing production use
+
+```sh
+pymapper check --select PM4 --production-only
+pymapper explain app.api:upload --select PM4 --production-only
+pymapper analyze impact app.api:upload
+```
+
+Normally a certain or likely call from a reachable test keeps the target and
+its callees live. A name seen only in tests is weaker evidence. Those findings
+carry `used-only-in-tests` and typically appear at `--confidence 10` or `50`.
+
+`--production-only` (`analysis.production-only = true`) changes PM401–PM405.
+It omits findings in test files and ignores their roots, calls, imports,
+exports and name references. It also skips test configuration files with
+[test directory or file names](rules.md#test-code), `pytest.ini` and commands
+declared by nested test projects.
+`test-caller` and `test-importer` identify direct test references set aside
+when scoring a definition or module. A score of 100 can still mean deleting
+the symbol would break a test. Inspect `explain` or `analyze impact` first.
+
+Coverage still counts execution of production code. If your coverage report
+includes test runs, use `--no-coverage` or supply a production trace.
+Test files stay in the index for other rules and queries. The option leaves
+rule selection and `analysis.include-tests-in-metrics` unchanged.
+
 ### Choosing the mode of a workspace member
 
 Each file belongs to its nearest project unit. In auto mode, commands declared
@@ -356,7 +382,7 @@ directory. Unconfigured files outside the input trees are ignored.
 PM401-e3b2` reanalyses the project, finds the corresponding ID and shows
 source, evidence and related code. A symbol such as `app:main` is also valid.
 Use `--llm` to request agent output. Supply the same project, configuration,
-coverage and mode used for the report. PM6 explanations include the distribution,
+coverage, mode and `--production-only` setting used for the report. PM6 explanations include the distribution,
 mapping evidence, owning manifest and relevant import sites. PM604 also shows
 the dependency chain. An inherited machine format falls back to human output
 for `explain`. An explicit unsupported `--output-format` remains an error.

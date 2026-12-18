@@ -444,6 +444,18 @@ fn connectivity(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
     for (name, (real, possible, dispatch)) in [("callers", callers), ("callees", callees)] {
         doc.line(&format!("{name}: {real} certain/likely, {possible} possible, {dispatch} dispatch only"));
     }
+    let tests = cx.q.direct_callers(v).filter(|&(source, confidence, dispatch)| {
+        !dispatch && confidence <= Confidence::Likely
+            && ix.file(source).is_some_and(|f| pymapper_core::analysis::testfiles::is_test_file(ix, f))
+    }).count();
+    if tests > 0 {
+        let policy = if cx.config.analysis.production_only {
+            "excluded from production review"
+        } else {
+            "a reachable test caller keeps its target live in PM4"
+        };
+        doc.line(&format!("resolved test callers: {tests} ({policy})"));
+    }
     let module = ix.file(v).map_or(v, |f| ix.file_node(f));
     let importers = arch::importers_of(cx, module);
     let mut line = format!("modules importing {}: {}", ix.qid_string(module), importers.len());

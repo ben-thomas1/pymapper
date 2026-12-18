@@ -211,6 +211,7 @@ impl Nodes {
 #[derive(Default, Debug)]
 pub(crate) struct Files {
     pub facts: Vec<FileFacts>,
+    pub project_root: std::path::PathBuf,
     pub group: Vec<u32>,
     pub status: Vec<FileStatus>,
     /// Dotted module name (in [`Index::strings`]).
@@ -286,6 +287,20 @@ impl Index {
     #[inline]
     pub fn file_count(&self) -> u32 {
         self.files.facts.len() as u32
+    }
+
+    pub(crate) fn project_root(&self) -> &Path {
+        &self.files.project_root
+    }
+
+    /// Project-relative path, if the inputs supplied a project root.
+    pub(crate) fn project_path(&self, f: FileId) -> Option<&[u8]> {
+        let root = self.project_root().as_os_str().as_encoded_bytes();
+        if root.is_empty() {
+            return None;
+        }
+        let root = root.strip_suffix(b"/").unwrap_or(root);
+        self.paths.get_bytes(f as usize).strip_prefix(root)?.strip_prefix(b"/")
     }
 
     #[inline]
@@ -460,6 +475,7 @@ impl Index {
             + self.paths.byte_len()
             + self.paths.len() * 4
             + self.files.facts.capacity() * size_of::<FileFacts>()
+            + self.files.project_root.capacity()
             + self.files.group.capacity() * 4
             + self.files.status.capacity()
             + self.files.module.capacity() * 4

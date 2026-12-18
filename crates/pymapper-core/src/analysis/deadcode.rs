@@ -74,10 +74,10 @@
 //! Name evidence comes from every first-party `.py` file, importable or not: tests in
 //! directories that are not package names (`tests/my-service/pkg/test_x.py`, run by pytest's
 //! `importlib` mode), files whose dotted path is shadowed by another file, scripts. Test code
-//! ([`crate::analysis::testfiles::is_test_file`]: `tests` / `test` / `testing` / `_tests` /
-//! `_testing` components, `test_*.py`, `*_test.py`, `conftest.py`) is tracked apart: a def or
-//! module that only tests mention is test-only API, not dead, and its finding says so
-//! ([`Why::TestLinked`], [`Why::TestEvidence`]). Stubs contribute only dotted-path strings.
+//! ([`crate::analysis::testfiles::is_test_file`]) contributes both ordinary resolved calls
+//! and weaker name matches ([`Why::TestLinked`], [`Why::TestEvidence`]). In production-only
+//! review test files contribute neither. The shared index and its graphs stay intact for
+//! reporting the excluded references. Stubs contribute only dotted-path strings.
 //!
 //! A `getattr(x, "name")` / `hasattr(x, "name")` with a constant name is not dynamic access:
 //! the string is name evidence like any other. The extractor records the receiver
@@ -229,7 +229,7 @@ use crate::config::{EntrypointMatcher, Mode};
 use crate::extract::config::ConfigEvidence;
 use crate::extract::facts::{DefKind, def_flags, evidence_hash};
 use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
-use crate::intern::FxHashMap;
+use crate::intern::{FxHashMap, FxHashSet};
 use crate::reach::{FileModes, RootOptions, RootSet, is_library, root_kind, roots};
 use crate::roots::{FileStatus, Origin, ProjectUnits};
 use crate::resolve::{Imports, ResolvedCalls};
@@ -469,6 +469,10 @@ pub struct DeadCodeOptions<'a> {
     /// [`is_library`] for the whole index without units).
     pub mode: Mode,
     pub unit_modes: &'a [(PathBuf, Mode)],
+    /// Ignore test roots, uses and findings, keeping the shared project index intact.
+    pub production_only: bool,
+    /// Explicit CLI paths for checking text fixtures on request.
+    pub explicit: &'a [PathBuf],
     /// Project units ([`ProjectUnits`]): `mode = "auto"` is resolved per unit. `None`: one
     /// unit, with `scripts` as its script targets.
     pub units: Option<&'a ProjectUnits>,
@@ -487,11 +491,33 @@ pub struct DeadCodeOptions<'a> {
 
 impl Default for DeadCodeOptions<'_> {
     fn default() -> Self {
-        DeadCodeOptions { mode: Mode::Auto, unit_modes: &[], units: None, name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None }
+        DeadCodeOptions {
+            mode: Mode::Auto, unit_modes: &[], production_only: false, explicit: &[], units: None,
+            name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None,
+        }
     }
 }
 
 impl<'a> DeadCodeOptions<'a> {
+    /// Script targets from first-party project metadata. A nested project under
+    /// tests can itself declare commands or plugins pointing at production code.
+    pub fn project_scripts(config: &crate::config::Config, units: &'a ProjectUnits) -> Vec<&'a [u8]> {
+        if !config.entrypoints.project_scripts || units.all_scripts().is_empty() {
+            return Vec::new();
+        }
+        let mut scripts = Vec::with_capacity(units.all_scripts().len());
+        for u in 0..units.len() {
+            if config.analysis.production_only
+                && let Ok(rel) = units.dir(u).strip_prefix(units.dir(0))
+                && super::testfiles::in_test_directory(rel.as_os_str().as_bytes())
+            {
+                continue;
+            }
+            scripts.extend(units.scripts(u).iter().map(String::as_bytes));
+        }
+        scripts
+    }
+
     /// Options of `config` with its compiled entrypoint matcher, the project's units and the
     /// script targets of every unit (dropped when `entrypoints.project-scripts` is off).
     pub fn from_config(
@@ -504,6 +530,8 @@ impl<'a> DeadCodeOptions<'a> {
         DeadCodeOptions {
             mode: config.mode,
             unit_modes: &config.unit_modes,
+            production_only: config.analysis.production_only,
+            explicit: &[],
             units,
             name_fallback: config.analysis.name_fallback,
             entrypoints: Some(entrypoints),
@@ -739,11 +767,17 @@ pub(crate) fn run(
     };
     let library_units = modes.library_units();
     let base = if library_units > 0 { RootOptions::library() } else { RootOptions::application() };
-    let ropts = RootOptions { entrypoints: opts.entrypoints, scripts: opts.scripts, modes: Some(&modes), ..base };
+    let excluded = super::testfiles::excluded_files(ix, !opts.production_only);
+    let ropts = RootOptions {
+        entrypoints: opts.entrypoints, scripts: opts.scripts, modes: Some(&modes),
+        tests: !opts.production_only, excluded: &excluded, ..base
+    };
     let roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
     let (g, mut info) = timing::time("deadcode.graph", || {
-        let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback);
-        let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| analysed_file(ix, f));
+        let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback, &excluded);
+        let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| {
+            analysed_file(ix, f) && !super::testfiles::is_excluded(&excluded, f)
+        });
         (g, info)
     });
     let config = opts.config.filter(|_| opts.name_fallback);
@@ -757,7 +791,7 @@ pub(crate) fn run(
         }
         if let Some(c) = cov {
             for v in c.executed_nodes() {
-                if ix.kind(v).is_def() {
+                if ix.kind(v).is_def() && !g.excluded(v) {
                     lv.raise(v, level::LIVE, Why::Executed);
                     seeded += 1;
                 }
@@ -767,7 +801,7 @@ pub(crate) fn run(
             lv.raise(r.target, level::REFERENCED, Why::ConfigRef);
         }
         lv.run(&g);
-        let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included);
+        let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included, &excluded);
         for r in &config_refs {
             mp.raise(r.owner, level::REFERENCED, Why::ConfigRef);
             if let Some(f) = ix.file(r.target) {
@@ -776,7 +810,7 @@ pub(crate) fn run(
         }
         if let Some(c) = cov {
             for v in c.executed_nodes() {
-                if !ix.kind(v).is_def() && mp.raise(v, level::LIVE, Why::Executed) {
+                if !ix.kind(v).is_def() && !g.excluded(v) && mp.raise(v, level::LIVE, Why::Executed) {
                     seeded += 1;
                 }
             }
@@ -796,7 +830,7 @@ pub(crate) fn run(
     };
     // Without the name fallback only the imports are probed (`module.name` uses by importers).
     let (icands, ihits) = timing::time("deadcode.evidence", || {
-        let icands = if emit.import { imports::candidates(ix, imp, &info, &modes) } else { Vec::new() };
+        let icands = if emit.import { imports::candidates(ix, imp, &info, &modes, &excluded, opts.explicit) } else { Vec::new() };
         let (defs, mods) = if opts.name_fallback {
             (def_candidates(ix, &info.included, &lv.level), module_candidates(ix, &info.included, &mp))
         } else {
@@ -805,7 +839,7 @@ pub(crate) fn run(
         let keys: Vec<(u32, FileId)> = icands.iter().map(|c| (evidence_hash(ix.str(c.name)), c.file)).collect();
         {
             let cands = evidence::Candidates { defs: &defs, modules: &mods, imports: &keys, config };
-            let hits = evidence::scan(ix, imp, calls, &g.over, &evidence::sources(ix), &cands);
+            let hits = evidence::scan(ix, imp, calls, &g.over, &evidence::sources(ix, &excluded), &cands);
             stats.candidates = (defs.len() + mods.len() + keys.len()) as u64;
             stats.probes = hits.probes;
             for (i, &d) in defs.iter().enumerate() {
@@ -920,14 +954,21 @@ fn unit_flags_of(ix: &Index, roots: &RootSet, modes: &FileModes, included: &[boo
     flags
 }
 
+#[derive(Default)]
+struct References {
+    by: FxHashMap<NodeId, NodeId>,
+    /// Direct, resolved test callers set aside in production-only review.
+    test_callers: FxHashSet<NodeId>,
+}
+
 /// Defs below [`level::LIVE`] that something refers to, live or not: a `certain` / `likely`
 /// call or decorator edge from another def, an import of an included file, or a loaded
 /// subclass. Multiple calling scopes use NONE, so removing one caller never
 /// appears to make its shared helper redundant. O(nodes + call edges + import rows + class bases); one
 /// map entry per referenced def below [`level::LIVE`].
-fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], included: &[bool]) -> FxHashMap<NodeId, NodeId> {
+fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], included: &[bool]) -> References {
     let n = ix.node_count();
-    let mut out: FxHashMap<NodeId, NodeId> = FxHashMap::default();
+    let mut out = References::default();
     let rev = g.calls.reverse();
     for v in 0..n {
         if level[v as usize] == level::LIVE || !ix.kind(v).is_def() {
@@ -937,12 +978,18 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
         let mut first = NONE;
         for (i, &w) in rev.neighbours(v).iter().enumerate() {
             if w != v && labels[i] == prop::CALL {
+                if g.excluded(w) {
+                    out.test_callers.insert(v);
+                    continue;
+                }
                 first = w;
-                break;
+                if g.excluded.is_empty() {
+                    break;
+                }
             }
         }
         if first != NONE {
-            out.insert(v, if labels.len() == 1 { first } else { NONE });
+            out.by.insert(v, if labels.len() == 1 { first } else { NONE });
         }
     }
     for f in 0..ix.file_count() {
@@ -955,16 +1002,19 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
                 && ix.kind(t).is_def()
                 && ix.file(t) != Some(f)
             {
-                out.entry(t).or_insert(ix.file_node(f));
+                out.by.entry(t).or_insert(ix.file_node(f));
             }
         }
     }
     let cl = g.resolved.classes();
     for c in 0..cl.len() {
+        if g.excluded(cl.node(c)) {
+            continue;
+        }
         for &b in cl.bases(c) {
             let base = cl.node(b);
             if level[base as usize] != level::LIVE {
-                out.entry(base).or_insert(cl.node(c as _));
+                out.by.entry(base).or_insert(cl.node(c as _));
             }
         }
     }
@@ -1124,7 +1174,7 @@ fn module_phrase(dc: &DeadCode, m: NodeId) -> (u32, u32) {
 fn findings(
     ix: &Index,
     info: &seeds::FileInfo,
-    referenced: &FxHashMap<NodeId, NodeId>,
+    referenced: &References,
     cov: Option<&Coverage>,
     dc: &mut DeadCode,
     emit: Emit,
@@ -1143,7 +1193,12 @@ fn findings(
         // A PM404 finding contains the module's defs and imports only when PM404 is emitted.
         let mconf = if emit.module { module_confidence(ix, dc, f) } else { 0 };
         if mconf > 0 {
-            let (phrase, reasons) = module_wording(dc, m, not_executed(m));
+            let (mut phrase, mut reasons) = module_wording(dc, m, not_executed(m));
+            if dc.modules.test_importer(m) {
+                use crate::rules::dead_code::{IMP_TEST_IMPORTER, reason};
+                phrase = IMP_TEST_IMPORTER;
+                reasons = (reasons & !reason::NO_REFERENCES) | reason::TEST_IMPORTER;
+            }
             let at = Location::new(file, 1, 1);
             out.push_with_reasons(UNUSED_MODULE, at, SymbolId(m), mconf, &[Arg::Symbol(SymbolId(m)), Arg::Phrase(phrase)], reasons);
             dc.stats.findings[3] += 1;
@@ -1173,8 +1228,13 @@ fn findings(
             if on {
                 stack.push((ix.subtree(v).end, conf));
                 let at = Location::new(file, defs.name_line[row], defs.name_col[row] + 1);
-                let by = referenced.get(&v).copied();
-                let (phrase, reasons) = def_wording(dc, v, by.is_some(), not_executed(v));
+                let by = referenced.by.get(&v).copied();
+                let (mut phrase, mut reasons) = def_wording(dc, v, by.is_some(), not_executed(v));
+                if referenced.test_callers.contains(&v) {
+                    use crate::rules::dead_code::{USE_TEST_CALLER, reason};
+                    phrase = USE_TEST_CALLER;
+                    reasons = (reasons & !reason::NO_REFERENCES) | reason::TEST_CALLER;
+                }
                 let args = [Arg::Symbol(SymbolId(v)), Arg::Phrase(phrase)];
                 // Extra: the referrer of a def only used by unused code (dead-chain grouping).
                 let extra = by.filter(|&w| w != NONE && conf == 100).map(|w| [Arg::Symbol(SymbolId(w))]);

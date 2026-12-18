@@ -578,6 +578,8 @@ pub struct AnalysisConfig {
     /// Report complexity (PM1xx), coupling (PM2xx) and duplication (PM5xx) findings in test
     /// code too (see [`crate::analysis::testfiles`]); off by default.
     pub include_tests_in_metrics: bool,
+    /// PM4xx: exclude test findings, test roots and evidence supplied by tests.
+    pub production_only: bool,
     /// coverage.py JSON report used as dead-code evidence (P6).
     pub coverage: Option<PathBuf>,
 }
@@ -593,6 +595,7 @@ impl Default for AnalysisConfig {
             unique_method_fallback: true,
             type_checking_cycles: false,
             include_tests_in_metrics: false,
+            production_only: false,
             coverage: None,
         }
     }
@@ -1089,6 +1092,8 @@ pub struct Overrides {
     pub venv: Option<PathBuf>,
     /// Replaces `mode`.
     pub mode: Option<Mode>,
+    /// Enable analysis.production-only for this run.
+    pub production_only: bool,
     /// Replaces `threads` (0-4096; larger values are rejected by [`load`]).
     pub threads: Option<u32>,
     /// Replaces `analysis.coverage`.
@@ -1320,6 +1325,9 @@ fn apply_typed(config: &mut Config, root: &Path, cwd: &Path, o: &Overrides) {
     }
     if let Some(v) = o.mode {
         config.mode = v;
+    }
+    if o.production_only {
+        config.analysis.production_only = true;
     }
     if let Some(v) = o.threads {
         config.threads = v;
