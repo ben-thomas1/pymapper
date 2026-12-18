@@ -91,7 +91,8 @@
 //!   identifier-like segments of plain string literals (`"pkg.mod.func"` gives
 //!   `pkg`, `mod`, `func`). Bare names are included (in addition to the design's
 //!   attributes and strings) so that a function passed as a value
-//!   (`register(handler)`) has evidence too.
+//!   (`register(handler)`) has evidence too. A value use of a name that is
+//!   also called in that file retains its scope in the declarations table.
 //! - Diagnostics, `# pymapper: ignore[...]` suppressions and F401 `# noqa` comments with
 //!   their lines.
 
@@ -378,7 +379,7 @@ pub(crate) fn decl_kind_u8(k: DeclKind) -> u8 {
     }
 }
 
-/// Inverse of the decl `kind` column (rows of kind [`DECL_GETATTR_PREFIX`] excluded).
+/// Inverse of the decl `kind` column for `global` and `nonlocal` rows.
 #[inline]
 pub fn decl_kind(v: u8) -> DeclKind {
     if v == 1 { DeclKind::Nonlocal } else { DeclKind::Global }
@@ -438,6 +439,14 @@ pub mod file_flags {
 /// (`getattr(x, f"_dt_{y}")`, `getattr(x, "visit_" + y)`): `name` is the prefix, `scope` the
 /// enclosing def. Not a `global` / `nonlocal` declaration ([`decl_kind`] must not be applied).
 pub const DECL_GETATTR_PREFIX: u8 = 2;
+
+/// A name used both as a callee and as a value in the same file. Keep the
+/// enclosing scope of the value use so a dead call cannot explain it away.
+pub const DECL_VALUE: u8 = 3;
+/// As [`DECL_VALUE`], for an attribute read.
+pub const DECL_ATTRIBUTE: u8 = 4;
+/// Known receiver name of the immediately following [`DECL_ATTRIBUTE`] row.
+pub const DECL_RECEIVER: u8 = 5;
 
 // ---------------------------------------------------------------------------------------------
 // Tables
@@ -677,8 +686,7 @@ impl Bindings {
 }
 
 soa! {
-    /// `global` / `nonlocal` names, one row per name, plus constant `getattr` name prefixes
-    /// ([`DECL_GETATTR_PREFIX`]).
+    /// `global` / `nonlocal` names, constant `getattr` prefixes and mixed call/value uses.
     Decls {
         scope: Scope,
         /// [`DeclKind`] as `u8` (see [`decl_kind`]).

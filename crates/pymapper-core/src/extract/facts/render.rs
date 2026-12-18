@@ -187,6 +187,9 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
         let d = &st.decls;
         let k = match decl_kind(d.kind[i]) {
             _ if d.kind[i] == super::DECL_GETATTR_PREFIX => "getattr_prefix",
+            _ if d.kind[i] == super::DECL_VALUE => "value",
+            _ if d.kind[i] == super::DECL_ATTRIBUTE => "attribute",
+            _ if d.kind[i] == super::DECL_RECEIVER => "receiver",
             DeclKind::Global => "global",
             DeclKind::Nonlocal => "nonlocal",
         };

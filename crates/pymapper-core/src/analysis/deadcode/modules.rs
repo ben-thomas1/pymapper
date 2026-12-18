@@ -21,7 +21,7 @@ pub(super) struct ModuleLevels {
     level: Vec<u8>,
     why: Vec<u8>,
     /// See [`Levels::origin`].
-    origin: Vec<u8>,
+    origin: Vec<u32>,
     /// Some other module imports it (live or not).
     imported: Vec<bool>,
 }
@@ -41,7 +41,7 @@ impl ModuleLevels {
     }
 
     pub fn origin(&self, v: NodeId) -> Option<Why> {
-        self.local(v).map(|i| Why::from_u8(self.origin[i]))
+        self.local(v).map(|i| Why::from_u8(self.why[self.origin[i] as usize]))
     }
 
     /// Whether another module has an import edge to `v` (from live or unused code).
@@ -62,7 +62,7 @@ impl ModuleLevels {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.nodes.capacity() * 4 + self.level.capacity() + self.why.capacity() + self.origin.capacity() + self.imported.capacity()
+        self.nodes.capacity() * 4 + self.level.capacity() + self.why.capacity() + self.origin.capacity() * 4 + self.imported.capacity()
     }
 }
 

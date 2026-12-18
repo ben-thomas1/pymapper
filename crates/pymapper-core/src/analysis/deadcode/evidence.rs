@@ -31,7 +31,7 @@ use crate::analysis::testfiles::is_test_file;
 use crate::extract::config::ConfigEvidence;
 use crate::extract::facts::evidence_hash;
 use crate::index::{FileId, Index, NONE, NodeId};
-use crate::graph::{Graph, Scc};
+use crate::graph::Graph;
 use crate::intern::{FxHashMap, Sym};
 use crate::reach::BitSet;
 use crate::resolve::{Confidence, Imports, Reason, ResolvedCalls};
@@ -569,8 +569,7 @@ pub(super) fn scan(
 /// Per evidence file ([`source::CODE`] or [`source::TEST`]), the def candidates whose name
 /// occurrences there are explained by call
 /// sites: a call or decorator edge of the file to the def, or to a base method the def
-/// overrides (dynamic dispatch), unless the caller is a candidate in the def's own call cycle
-/// (recursion does not explain a reference made elsewhere in the file); and a class of the
+/// overrides (dynamic dispatch), and a class of the
 /// file whose resolved base is the def. A candidate is not explained in a file that also has
 /// an unresolved call of its name. Also the `(candidate, file)` pairs of files importing a
 /// candidate directly.
@@ -583,13 +582,6 @@ fn explained_and_importers(
     defs: &[NodeId],
     def_idx: &(impl Fn(NodeId) -> Option<u32> + Sync),
 ) -> (Explained, Vec<(u32, FileId)>) {
-    let edges = calls.edges();
-    // Call cycles among the candidates.
-    let cg = Graph::build(defs.len() as u32, || {
-        edges.iter().filter(|e| e.reason != Reason::Override).filter_map(|e| Some((def_idx(e.src)?, def_idx(e.dst)?)))
-    });
-    let scc = Scc::of(&cg);
-    drop(cg);
     // Base methods whose calls may dispatch to a candidate override: (base, candidate).
     let mut bases: Vec<(NodeId, u32)> = Vec::new();
     let mut is_base = BitSet::new(ix.node_count());
@@ -600,7 +592,7 @@ fn explained_and_importers(
         }
     }
     bases.sort_unstable();
-    let cx = FileCx { ix, imp, calls, defs, def_idx, scc: &scc, bases: &bases, is_base: &is_base };
+    let cx = FileCx { ix, imp, calls, defs, def_idx, bases: &bases, is_base: &is_base };
     // Chunks of consecutive files in parallel, concatenated in file order.
     let files = ix.file_count() as usize;
     let chunks: Vec<ChunkOut> = sources
@@ -646,7 +638,6 @@ struct FileCx<'a, F> {
     calls: &'a ResolvedCalls,
     defs: &'a [NodeId],
     def_idx: &'a F,
-    scc: &'a Scc,
     bases: &'a [(NodeId, u32)],
     is_base: &'a BitSet,
 }
@@ -655,17 +646,13 @@ impl<F: Fn(NodeId) -> Option<u32>> FileCx<'_, F> {
     /// Appends file `f`'s explained candidates (sorted, unique) to `out` and its direct
     /// importers to `importers`.
     fn file(&self, f: FileId, out: &mut Vec<u32>, unresolved: &mut Vec<Sym>, importers: &mut Vec<(u32, FileId)>) {
-        let (ix, def_idx, scc) = (self.ix, self.def_idx, self.scc);
+        let (ix, def_idx) = (self.ix, self.def_idx);
         let at = out.len();
         for e in self.calls.file_edges(f) {
             if e.reason == Reason::Override {
                 continue;
             }
-            let src = def_idx(e.src);
-            let outside = |i: u32| src.is_none_or(|j| scc.comp(j) != scc.comp(i));
-            if let Some(i) = def_idx(e.dst)
-                && outside(i)
-            {
+            if let Some(i) = def_idx(e.dst) {
                 out.push(i);
             }
             if self.is_base.contains(e.dst) {
@@ -674,9 +661,7 @@ impl<F: Fn(NodeId) -> Option<u32>> FileCx<'_, F> {
                     if b != e.dst {
                         break;
                     }
-                    if outside(i) {
-                        out.push(i);
-                    }
+                    out.push(i);
                 }
             }
         }
@@ -703,9 +688,17 @@ impl<F: Fn(NodeId) -> Option<u32>> FileCx<'_, F> {
             unresolved.clear();
             let view = ix.file_view(f);
             for row in ix.file_facts(f).calls.range() {
-                if self.calls.call(row).0 == Confidence::Unresolved
-                    && let Some(&s) = view.call_chain(row).last()
-                {
+                let (confidence, reason) = self.calls.call(row);
+                if confidence != Confidence::Unresolved {
+                    continue;
+                }
+                let chain = view.call_chain(row);
+                // A shadowing local or parameter is not another use of the
+                // outer function. An unresolved attribute can still dispatch.
+                if chain.len() == 1 && matches!(reason, Reason::Parameter | Reason::Variable | Reason::Builtin) {
+                    continue;
+                }
+                if let Some(&s) = chain.last() {
                     unresolved.push(s);
                 }
             }

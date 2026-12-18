@@ -212,6 +212,24 @@ fn a_realistic_report_in_the_project_is_not_config_evidence() {
 }
 
 #[test]
+fn explain_locates_inherited_config_evidence_without_printing_settings() {
+    let p = Project::new("config-location");
+    p.file("app/util.py", "def helper(): return 1\ndef plugin(): return worker()\ndef worker(): return 2\n")
+        .file("hooks.yaml", "service: demo\nhandler: plugin # private-setting\n");
+    let result = Command::new(env!("CARGO_BIN_EXE_pymapper"))
+        .args(["explain", "app.util:worker", "-n"])
+        .current_dir(&p.dir)
+        .env_remove("VIRTUAL_ENV")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(result.status.success(), "{text}");
+    assert!(text.contains("inherited from app.util:plugin at app/util.py:2"), "{text}");
+    assert!(text.contains("hooks.yaml:2"), "{text}");
+    assert!(!text.contains("private-setting"));
+}
+
+#[test]
 fn the_configured_report_is_never_config_evidence() {
     let p = Project::new("by-path");
     // `files` before `meta`: the head does not look like coverage.py output, so the report is

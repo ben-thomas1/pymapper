@@ -6,6 +6,7 @@ use crate::extract::events::{
 };
 use crate::extract::events::DefKind as EvDefKind;
 use crate::extract::{Parser, Tee};
+use crate::intern::FxHashMap;
 use crate::lex::{MAX_SOURCE_LEN, Suppression, Token};
 
 // Block-context flags (inherited by nested blocks and defs).
@@ -46,6 +47,13 @@ pub(super) struct Scratch {
     decs: Vec<u16>,
     blocks: Vec<Frame>,
     evidence: EvidenceFilter,
+    /// Name hash and scope. A following call event removes the callee.
+    reads: Vec<(u32, Scope)>,
+    attributes: Vec<(u32, Scope, Option<Token>)>,
+    /// Name hash to callee and last recorded bare-read scope.
+    callees: FxHashMap<u32, (Sym, Scope)>,
+    /// Original and local spellings of aliased imports.
+    aliases: Vec<[(u32, Sym); 2]>,
     exports: Vec<Sym>,
     /// `(statement line, name line)` of imported names not on their statement's first line
     /// (`from x import (\n a,\n b)`), in source order: a `# noqa` on the first line covers
@@ -135,6 +143,9 @@ struct Getattr {
     depth: u32,
     /// Top-level argument index (0 = object, 1 = name).
     arg: u8,
+    /// Receiver when the first argument is a single name.
+    receiver: Option<Token>,
+    seen_object: bool,
     shape: NameShape,
 }
 
@@ -167,6 +178,8 @@ struct Builder<'a, S: StrSink> {
     cache_next: usize,
     /// Line of the first module-level `__main__` guard (0 = none).
     main_line: u32,
+    /// Offset and kind of the most recent name or attribute.
+    last_read: (u32, u8),
     /// Open `getattr` / `hasattr` calls, outermost first (`ga_len` of them).
     ga: [Getattr; GA_NEST],
     ga_len: usize,
@@ -181,6 +194,10 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
     sc.decs.clear();
     sc.blocks.clear();
     sc.evidence.begin_file();
+    sc.reads.clear();
+    sc.attributes.clear();
+    sc.callees.clear();
+    sc.aliases.clear();
     sc.exports.clear();
     sc.split_imports.clear();
     let base = st.bases();
@@ -216,6 +233,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         cache: [ChainKey::default(); 2],
         cache_next: 0,
         main_line: 0,
+        last_read: (u32::MAX, 0),
         ga: [Getattr::default(); GA_NEST],
         ga_len: 0,
     };
@@ -275,13 +293,16 @@ impl<S: StrSink> Builder<'_, S> {
         col
     }
 
-    /// Records the evidence hash of `src[start..start + len]`.
+    /// Keep the ordinary evidence hash for every name. Only mixed uses will
+    /// need their enclosing scope in the index.
     #[inline(always)]
-    fn evidence(&mut self, start: u32, len: u32) {
-        let h = evidence_hash(&self.src[start as usize..(start + len) as usize]);
+    fn evidence(&mut self, tok: Token, kind: u8) -> u32 {
+        let h = evidence_hash(self.text(tok));
         if self.sc.evidence.fresh(h) {
             self.st.evidence.push(h);
         }
+        self.last_read = (tok.start, kind);
+        h
     }
 
     /// Current scope (file-relative def row).
@@ -354,6 +375,35 @@ impl<S: StrSink> Builder<'_, S> {
             }
         }
         self.st.exports.extend_from_slice(&self.sc.exports);
+        // A call can use a qualified name while a read uses an import alias,
+        // or vice versa. Expand called spellings before checking the reads.
+        for &[(h, n), (a, _)] in &self.sc.aliases {
+            if self.sc.callees.contains_key(&a) {
+                self.sc.callees.insert(h, (n, NO_PARENT));
+            }
+        }
+        for &[(h, _), (a, alias)] in &self.sc.aliases {
+            if self.sc.callees.contains_key(&h) {
+                self.sc.callees.insert(a, (alias, NO_PARENT));
+            }
+        }
+        for &(h, scope) in &self.sc.reads {
+            if let Some((name, last)) = self.sc.callees.get_mut(&h)
+                && *last != scope
+            {
+                self.st.decls.push(scope, DECL_VALUE, *name);
+                *last = scope;
+            }
+        }
+        for &(h, scope, base) in &self.sc.attributes {
+            if let Some(&(name, _)) = self.sc.callees.get(&h) {
+                if let Some(t) = base {
+                    let receiver = self.strs.sym(src, t.start, t.len);
+                    self.st.decls.push(scope, DECL_RECEIVER, receiver);
+                }
+                self.st.decls.push(scope, DECL_ATTRIBUTE, name);
+            }
+        }
         sort_dedup_tail(&mut self.st.evidence, self.base.evidence as usize);
         let now = self.st.bases();
         let b = self.base;
@@ -565,6 +615,22 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             false => (c.names, c.receiver),
         };
         let chain = self.chain(names);
+        if let Some(tok) = names.last()
+            && tok.start == self.last_read.0
+        {
+            let h = if self.last_read.1 == DECL_VALUE {
+                self.sc.reads.pop().expect("last name").0
+            } else {
+                self.sc.attributes.pop().expect("last attribute").0
+            };
+            self.last_read.0 = u32::MAX;
+            let name = if chain.len == 1 {
+                chain.c
+            } else {
+                self.st.names[self.base.names as usize + chain.c.index() + chain.len as usize - 1]
+            };
+            self.sc.callees.insert(h, (name, NO_PARENT));
+        }
         let scope = self.scope();
         let mut flags = receiver_u8(recv) << call_flags::RECEIVER_SHIFT;
         if self.cur & B_MAIN != 0 {
@@ -603,6 +669,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let module = self.chain(i.module);
         let name = i.name.map(|t| self.sym(t));
         let alias = i.alias.map(|t| self.sym(t));
+        if let (Some(n), Some(a), Some(nt), Some(at)) = (name, alias, i.name, i.alias) {
+            self.sc.aliases.push([(evidence_hash(nt.text(self.src)), n), (evidence_hash(at.text(self.src)), a)]);
+        }
         let mut flags = 0;
         if i.keyword.start == self.last_import {
             flags |= import_flags::CONTINUATION;
@@ -686,12 +755,14 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline]
     fn name(&mut self, tok: Token) {
-        self.evidence(tok.start, tok.len);
+        let h = self.evidence(tok, DECL_VALUE);
+        self.sc.reads.push((h, self.scope()));
     }
 
     #[inline]
-    fn attribute(&mut self, tok: Token) {
-        self.evidence(tok.start, tok.len);
+    fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
+        let h = self.evidence(tok, DECL_ATTRIBUTE);
+        self.sc.attributes.push((h, self.scope(), base));
     }
 
     fn string(&mut self, tok: Token) {
@@ -741,11 +812,16 @@ impl<S: StrSink> Builder<'_, S> {
 
     /// Ends a `getattr` / `hasattr` call: a variable name sets
     /// [`file_flags::DYNAMIC_GETATTR`] (`getattr` only), a constant prefix records a
-    /// [`DECL_GETATTR_PREFIX`] row, a constant name nothing (its string is evidence already).
+    /// [`DECL_GETATTR_PREFIX`] row, a constant name acts like an attribute read.
     fn getattr_end(&mut self, ga: Getattr) {
         let shape = if ga.arg == 0 { NameShape::Variable } else { ga.shape };
         match shape {
-            NameShape::Const(..) => {}
+            NameShape::Const(s, l) => {
+                if l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
+                    let name = &self.src[s as usize..(s + l) as usize];
+                    self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver));
+                }
+            }
             NameShape::Prefix(s, l) if l > 0 => {
                 let sym = self.strs.sym(self.src, s, l);
                 let scope = self.scope();
@@ -887,6 +963,10 @@ fn step_getattr(ga: &mut Getattr, src: &[u8], t: Token) -> bool {
         }
         _ => {}
     }
+    if ga.arg == 0 && ga.depth == 0 {
+        ga.receiver = (!ga.seen_object && t.kind == K::Name).then_some(t);
+        ga.seen_object = true;
+    }
     if ga.arg == 1 && ga.depth == 0 {
         ga.shape = match (ga.shape, t.kind) {
             (NameShape::Start, K::String) => match string_content(src, t) {
@@ -895,9 +975,10 @@ fn step_getattr(ga: &mut Getattr, src: &[u8], t: Token) -> bool {
             },
             (NameShape::Start, K::FStringStart | K::TStringStart) => NameShape::FStart,
             (NameShape::Const(s, l), K::Plus) => NameShape::Prefix(s, l),
-            (c @ NameShape::Const(..), K::String) => c,
+            (NameShape::Const(..), K::String) => NameShape::Const(0, 0),
             (NameShape::FStart, K::FStringMiddle | K::TStringMiddle) => NameShape::FMid(t.start, t.len),
-            (NameShape::FStart | NameShape::FMid(..), K::FStringEnd | K::TStringEnd) => NameShape::Const(0, 0),
+            (NameShape::FMid(s, l), K::FStringEnd | K::TStringEnd) => NameShape::Const(s, l),
+            (NameShape::FStart, K::FStringEnd | K::TStringEnd) => NameShape::Const(0, 0),
             (NameShape::FMid(s, l), K::LBrace) => NameShape::Prefix(s, l),
             (p @ NameShape::Prefix(..), _) => p,
             _ => NameShape::Variable,

@@ -86,6 +86,8 @@ pub struct Project {
     pub walk_errors: usize,
     /// Dead-code evidence from config files (`analysis.config-evidence`).
     pub config_evidence: Option<ConfigEvidence>,
+    /// Candidate configuration files, used to locate evidence in `explain`.
+    pub configs: PathList,
     /// The import roots and distributions the project was loaded with.
     pub roots: Roots,
 }
@@ -111,8 +113,8 @@ pub struct Unresolved {
 pub fn load(loaded: &Loaded, dupes: Option<DupesParams>) -> Project {
     let u = load_unresolved(loaded, dupes);
     let imports = resolve_imports(&u.index, &Attribution::from_roots(&u.roots));
-    let Unresolved { units, index, fingerprints, cache, walk_errors, config_evidence, roots, configs: _ } = u;
-    Project { units, index, imports, fingerprints, cache, walk_errors, config_evidence, roots }
+    let Unresolved { units, index, fingerprints, cache, walk_errors, config_evidence, roots, configs } = u;
+    Project { units, index, imports, fingerprints, cache, walk_errors, config_evidence, roots, configs }
 }
 
 /// Import roots for loading or listing the project files.

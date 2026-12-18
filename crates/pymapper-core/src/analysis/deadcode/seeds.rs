@@ -263,7 +263,7 @@ fn star_exports(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[boo
 /// methods of base-less first-party mixins of the class get [`Why::ExternalBase`]. O(classes with an external ancestor
 /// x (MRO + methods of the classes in it) x log).
 fn external_overrides(ix: &Index, g: &mut DefGraph<'_>, included: &[bool]) {
-    let cl = g.classes;
+    let cl = g.resolved.classes();
     let external = |k: u32| ix.file(cl.node(k)).is_some_and(|f| ix.file_origin(f) != Origin::FirstParty);
     let mut names: Vec<Sym> = Vec::new();
     for c in 0..cl.len() {
@@ -372,8 +372,8 @@ fn file_seeds(
                     mark |= PROTOCOL;
                 }
             }
-            if let Some(c) = g.classes.id(ix, v) {
-                let cl = g.classes;
+            if let Some(c) = g.resolved.classes().id(ix, v) {
+                let cl = g.resolved.classes();
                 if cl.flags(c) & class_flags::INCOMPLETE != 0 {
                     mark |= INCOMPLETE;
                 }

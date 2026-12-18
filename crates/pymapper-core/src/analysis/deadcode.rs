@@ -53,6 +53,7 @@
 //! | root (see [`crate::reach::roots`])                     | 100                            |
 //! | call edge, `certain` or `likely` (also decorators)     | level of the caller            |
 //! | call edge, `possible` (unique-method fallback)         | min(caller, [`level::POSSIBLE`]) |
+//! | scoped value use of a name also called in that file    | min(reader, [`level::LINKED`]) |
 //! | class -> dunder / abstract / `@override` method, methods of a `Protocol`, nested class | level of the class |
 //! | live method -> its class; live class -> its loaded bases | level of the method / class  |
 //! | base method -> override (dynamic dispatch, design (b)) | min(base method, overriding class) |
@@ -110,17 +111,11 @@
 //! `F` holds a call or decorator edge with a target to the def or to a base method it overrides
 //! (dynamic dispatch), or a class whose resolved base is the def: since the def is not live,
 //! that call comes from dead code and must not keep it alive, so dead call chains are reported
-//! in full. Three exceptions keep this from hiding real references:
-//!
-//! - calls from candidates in the def's own call cycle (recursion) explain nothing: a recursive
-//!   closure that is returned (`return walk`) stays referenced. The price: a dead recursive
-//!   function looks referenced too (confidence 10);
-//! - a file that also has an unresolved call of the name (ambiguous receiver, parameter, ...)
-//!   explains nothing for it;
-//! - the def's own `__all__` entry is evidence like any other string.
-//!
-//! A file that both calls a def from dead code and references it from live code without a
-//! call (`register(f)`) is the case this misses.
+//! in full. Unresolved attribute calls still provide evidence. A name both called
+//! and read as a value in one file keeps the read's enclosing scope separately.
+//! This distinguishes a returned recursive closure from a group of functions
+//! that only call each other. A shared method name alone cannot establish
+//! liveness of its owning class.
 //!
 //! # Coverage evidence (design (h))
 //!
@@ -201,13 +196,12 @@
 //!   probed once (O(evidence)), in parallel over files with idempotent atomic updates (results
 //!   do not depend on scheduling). Work per hit is bounded by the smaller side of each
 //!   intersection (see `evidence`), so common names stay linear. Explanations come from one
-//!   parallel pass over call edges, classes, call rows and import rows, plus an SCC over the
-//!   call edges between candidates (recursion). Dotted paths of the candidates (one qualified
+//!   parallel pass over call edges, classes, call rows and import rows. Dotted paths of the candidates (one qualified
 //!   name built per candidate) are a fourth group kind probed in the same pass; first-party
 //!   stubs are probed for paths only; config files (few) are probed sequentially afterwards.
 //!   Test files write to a second occurrence slot per name group (4 bytes per def and module
 //!   group) and a second bit set, so telling test-only use apart costs no extra pass.
-//! - Memory: two bytes per node (level and why), a labelled call graph without override edges
+//! - Memory: six bytes per node (level, why and origin), a labelled call graph without override edges
 //!   (`10` bytes per edge plus `8` per node), the override edges (`8` bytes each), one seed
 //!   byte per node, the module graphs, and during the evidence pass 4 bytes per node (candidate
 //!   index) plus about 40 bytes per candidate. Nothing is allocated per edge during
@@ -244,7 +238,7 @@ use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
 use crate::intern::FxHashMap;
 use crate::reach::{FileModes, RootOptions, RootSet, is_library, root_kind, roots};
 use crate::roots::{FileStatus, Origin, ProjectUnits};
-use crate::resolve::{Confidence, Imports, ResolvedCalls};
+use crate::resolve::{Imports, ResolvedCalls};
 use crate::rules::codes::{UNUSED_CLASS, UNUSED_FUNCTION, UNUSED_IMPORT, UNUSED_METHOD, UNUSED_MODULE};
 use crate::rules::{self, Arg, Findings, Location, Pass, RuleEngine, SymbolId};
 use crate::timing;
@@ -362,10 +356,12 @@ pub enum Why {
     TestEvidence = 30,
     /// The coverage report shows that its own code ran ([`coverage`]).
     Executed = 31,
+    /// The name is both called and read as a value by a reachable scope.
+    Value = 32,
 }
 
 impl Why {
-    const ALL: [Why; 32] = [
+    const ALL: [Why; 33] = [
         Why::Dead,
         Why::Root,
         Why::Call,
@@ -398,6 +394,7 @@ impl Why {
         Why::TestLinked,
         Why::TestEvidence,
         Why::Executed,
+        Why::Value,
     ];
 
     #[inline]
@@ -454,6 +451,7 @@ impl Why {
             Why::TestLinked => "test-linked",
             Why::TestEvidence => "test-evidence",
             Why::Executed => "executed",
+            Why::Value => "value-reference",
         }
     }
 }
@@ -551,8 +549,8 @@ pub struct DeadCodeStats {
 pub struct DeadCode {
     level: Vec<u8>,
     why: Vec<u8>,
-    /// Per node: the [`Why`] its level is due to (see [`DeadCode::origin`]).
-    origin: Vec<u8>,
+    /// Per node: the symbol its level is due to (see [`DeadCode::origin`]).
+    origin: Vec<NodeId>,
     modules: modules::ModuleLevels,
     roots: RootSet,
     modes: FileModes,
@@ -594,7 +592,13 @@ impl DeadCode {
     /// calls, members, overrides, ...).
     #[inline]
     pub fn origin(&self, v: NodeId) -> Why {
-        Why::from_u8(self.origin[v as usize])
+        self.why(self.origin_node(v))
+    }
+
+    /// The symbol that supplied the evidence, following inherited steps.
+    #[inline]
+    pub fn origin_node(&self, v: NodeId) -> NodeId {
+        self.origin[v as usize]
     }
 
     /// Module level of package/module node `v` (`None` for other nodes).
@@ -636,7 +640,7 @@ impl DeadCode {
     pub fn heap_bytes(&self) -> usize {
         self.level.capacity()
             + self.why.capacity()
-            + self.origin.capacity()
+            + self.origin.capacity() * 4
             + self.modules.heap_bytes()
             + self.roots.heap_bytes()
             + self.modes.heap_bytes()
@@ -721,7 +725,7 @@ pub(crate) fn run(
     let ropts = RootOptions { entrypoints: opts.entrypoints, scripts: opts.scripts, modes: Some(&modes), ..base };
     let roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
     let (g, info) = timing::time("deadcode.graph", || {
-        let mut g = DefGraph::new(ix, calls);
+        let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback);
         let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| analysed_file(ix, f));
         (g, info)
     });
@@ -906,7 +910,7 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
         let labels = rev.neighbour_labels(v);
         let mut first = NONE;
         for (i, &w) in rev.neighbours(v).iter().enumerate() {
-            if w != v && labels.get(i).is_none_or(|&l| l <= Confidence::Likely as u8) && w < first {
+            if w != v && labels[i] == prop::CALL && w < first {
                 first = w;
             }
         }
@@ -928,7 +932,7 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
             }
         }
     }
-    let cl = g.classes;
+    let cl = g.resolved.classes();
     for c in 0..cl.len() {
         for &b in cl.bases(c) {
             let base = cl.node(b);
@@ -995,6 +999,7 @@ fn origin_reason(o: Why) -> (u32, u32) {
         Why::Evidence => (r::NAME_ELSEWHERE, USE_NAME_ELSEWHERE),
         Why::Linked => (r::NAME_IN_IMPORTER, USE_NAME_IMPORTER),
         Why::LinkedSame => (r::NAME_IN_SAME_FILE, USE_NAME_SAME_FILE),
+        Why::Value => (r::VALUE_REFERENCE, USE_VALUE),
         Why::PossibleCall => (r::POSSIBLE_CALL_ONLY, USE_POSSIBLE),
         Why::Decorated => (r::UNKNOWN_DECORATOR, USE_DECORATED),
         Why::ExternalBase => (r::EXTERNAL_BASE, USE_EXTERNAL_BASE),
@@ -1034,10 +1039,14 @@ fn def_phrase(dc: &DeadCode, v: NodeId, referenced: bool) -> (u32, u32) {
     }
     let origin = dc.origin(v);
     let (bit, phrase) = origin_reason(origin);
-    let inherited = dc.why(v) != origin;
+    let inherited = dc.origin_node(v) != v;
+    if origin == Why::Value {
+        return (if inherited { USE_INHERITED } else { USE_VALUE }, bit);
+    }
     let phrase = match (referenced, inherited) {
         (true, true) => USE_MAYBE_UNUSED,
         (true, false) => USE_ONLY_UNUSED,
+        (false, true) => USE_INHERITED,
         (false, _) if bit == 0 => USE_NEVER,
         (false, _) => phrase,
     };
@@ -1140,7 +1149,7 @@ fn findings(
                 let (phrase, reasons) = def_wording(dc, v, by.is_some(), not_executed(v));
                 let args = [Arg::Symbol(SymbolId(v)), Arg::Phrase(phrase)];
                 // Extra: the referrer of a def only used by unused code (dead-chain grouping).
-                let extra = by.map(|w| [Arg::Symbol(SymbolId(w))]);
+                let extra = by.filter(|_| dc.origin(v) != Why::Value).map(|w| [Arg::Symbol(SymbolId(w))]);
                 out.push_full(rule, at, 0, SymbolId(v), conf, reasons, &args, extra.as_ref().map_or(&[][..], |e| &e[..]));
                 dc.stats.findings[slot] += 1;
             }

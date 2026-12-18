@@ -336,8 +336,12 @@ impl<V: Visitor> Parser<'_, V> {
         match t.kind {
             K::Name => {
                 if post == Post::Dot {
+                    let base = match self.chain.as_slice() {
+                        [name] if matches!(s.chain_base, ChainBase::Plain | ChainBase::SelfName | ChainBase::ClsName) => Some(*name),
+                        _ => None,
+                    };
+                    self.v.attribute_of(t, base);
                     self.chain.push(t);
-                    self.v.attribute(t);
                 } else {
                     let l = self.top();
                     let param = l.lambdas > 0 && matches!(s.prev, K::Lambda | K::Comma | K::Star | K::DoubleStar);
