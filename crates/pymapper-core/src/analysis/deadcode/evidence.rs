@@ -283,6 +283,55 @@ fn intersect(
     }
 }
 
+/// A local self/cls spelling can still reach another class if the caller
+/// escapes, e.g. A.route(B()). Only inspect direct consumers of rare hints.
+fn other_receiver(ix: &Index, calls: &ResolvedCalls, modules: &crate::graph::ModuleGraph, f: FileId, d: NodeId) -> bool {
+    use crate::extract::facts::DECL_OWN_METHOD;
+    let decl = &ix.facts().decls;
+    let mut hints = ix.file_facts(f).decls.range().rev().take_while(|&r| decl.kind[r] == DECL_OWN_METHOD);
+    let Some(r) = hints.find(|&r| decl.name[r] == ix.name_sym(d)) else { return false };
+    let caller = ix.def_node(f, decl.scope[r]);
+    if ix.parent(caller) == ix.parent(d) {
+        return false;
+    }
+    let Some(m) = modules.local(ix.file_node(f)) else { return false };
+    let consumers = modules.graph().pred(m);
+    if consumers.len() > 8 {
+        return false;
+    }
+    let name = ix.name_sym(caller);
+    let classmethod = ix.def_row(caller).is_some_and(|r| ix.facts().defs.flags[r] & def_flags::CLASSMETHOD != 0);
+    for &src in std::iter::once(&m).chain(consumers) {
+        // Keep conservative evidence through facades, mixins and reflection.
+        if src != m && !modules.graph().pred(src).is_empty() {
+            return false;
+        }
+        let Some(file) = ix.file(modules.node(src)) else { return false };
+        let view = ix.file_view(file);
+        if view.ff.bases.len != 0 || view.has_evidence(b"__func__") || view.has_evidence(b"__class__") || view.has_evidence(b"__dict__") {
+            return false;
+        }
+        if classmethod {
+            continue;
+        }
+        if view.ff.decls.range().any(|i| decl.name[i] == name && decl.kind[i] == DECL_ATTRIBUTE) {
+            return false;
+        }
+        if view.has_evidence(ix.str(name)) {
+            let mut bound = false;
+            for i in view.ff.calls.range().filter(|&i| view.call_chain(i).last() == Some(&name)) {
+                let (confidence, reason) = calls.call(i);
+                if confidence == Confidence::Unresolved || matches!(reason, Reason::ClassAttr | Reason::Alias) {
+                    return false;
+                }
+                bound = true;
+            }
+            if !bound { return false; }
+        }
+    }
+    true
+}
+
 /// Runs the scan over the evidence of the files as `sources` ([`sources`]) classifies them
 /// (see the module docs of `deadcode`). `over` is the override graph (base method ->
 /// overriding method).
@@ -291,6 +340,7 @@ pub(super) fn scan(
     imp: &Imports,
     calls: &ResolvedCalls,
     over: &Graph,
+    modules: &crate::graph::ModuleGraph,
     sources: &[u8],
     c: &Candidates<'_>,
 ) -> Hits {
@@ -331,7 +381,11 @@ pub(super) fn scan(
     for (i, &d) in c.defs.iter().enumerate() {
         let Some(fd) = ix.file(d) else { continue };
         if sources[fd as usize] >= source::CODE && has(fd, name_hash(d)) && !explained.contains(i as u32, fd) {
-            if ix.def_row(d).is_some_and(|row| ix.facts().defs.flags[row] & def_flags::NESTED != 0) {
+            let flags = ix.def_row(d).map_or(0, |row| ix.facts().defs.flags[row]);
+            if flags & def_flags::METHOD != 0 && other_receiver(ix, calls, modules, fd, d) {
+                continue;
+            }
+            if flags & def_flags::NESTED != 0 {
                 if last != fd {
                     scoped.clear();
                     for row in ix.file_facts(fd).decls.range() {

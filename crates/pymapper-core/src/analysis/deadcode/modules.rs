@@ -77,7 +77,7 @@ impl ModuleLevels {
 pub(super) struct ModGraph<'a> {
     ix: &'a Index,
     excluded: &'a [bool],
-    imports: ModuleGraph,
+    pub(super) imports: ModuleGraph,
     calls: ModuleGraph,
 }
 

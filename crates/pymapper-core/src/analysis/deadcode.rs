@@ -922,7 +922,7 @@ pub(crate) fn run(
         let keys: Vec<(u32, FileId)> = icands.iter().map(|c| (evidence_hash(ix.str(c.name)), c.file)).collect();
         {
             let cands = evidence::Candidates { defs: &defs, modules: &mods, imports: &keys, config };
-            let hits = evidence::scan(ix, imp, calls, &g.over, &evidence::sources(ix, &excluded), &cands);
+            let hits = evidence::scan(ix, imp, calls, &g.over, &mp.g.imports, &evidence::sources(ix, &excluded), &cands);
             stats.candidates = (defs.len() + mods.len() + keys.len()) as u64;
             stats.probes = hits.probes;
             for (i, &d) in defs.iter().enumerate() {
