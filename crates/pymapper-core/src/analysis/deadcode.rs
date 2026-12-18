@@ -90,12 +90,12 @@
 //! or capped step its best path is due to. Findings carry it as machine-readable reasons
 //! ([`crate::rules::dead_code::reason`]: `no-references`, `only-used-by-unused-code`,
 //! `name-elsewhere`, `possible-call-only`, `module-dynamic-access`, ...), and the message
-//! names the strongest one: "is never used" only when nothing refers to the node at all.
+//! names the strongest one. A recursive call counts as a reference without making a root.
 //! A PM401-PM403 candidate with a single direct caller can be grouped with that caller.
 //! Multiple callers keep a shared helper independent of either caller's report.
 //!
 //! So, at the default gate, a def is reported when nothing reaches it, or when only a
-//! library-mode public name keeps it (confidence 80). A function reached only through a
+//! library-mode public name in a private module keeps it (confidence 80). A function reached only through a
 //! `possible` call, carrying an unknown decorator, or whose name appears elsewhere is reported
 //! with confidence 50, 40 or 50 (visible with `--confidence 40`, JSON output, the GUI).
 //!
@@ -147,7 +147,8 @@
 //! re-export of a package `__init__`. Confidence starts at 100 and loses: 30 when the file uses
 //! dynamic access, 30 for a public import with uncertain exports, 40 when another module star-imports the file (public names), 40 when both
 //! the name and the module's name occur in another file that does not import the module
-//! (string references such as `mock.patch("pkg.mod.name")`), 30 for an application-mode
+//! (string references such as `mock.patch("pkg.mod.name")`), 30 for an implicit public
+//! re-export from the matching private stdlib extension, 30 for an application-mode
 //! `__init__` re-export, 20 in an `__init__` file plus 20 more for a submodule import there
 //! (often for side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import.
 //! Quoted type expressions (`"Dict[str, Foo]"`, `cast("Foo | None", x)`) are name evidence, so
@@ -165,12 +166,9 @@
 //! class, the defs and imports of an unused module): deleting the container deletes them. Only
 //! containers whose rule is enabled count, so with PM404 or PM402 turned off their contents are
 //! reported. Defs are reported at their name; PM404 at line 1, column 1; PM405 at the imported
-//! name. The message says "is never used" (PM404: "is never imported") when nothing refers to
-//! the node at all, "is only used by unused code" ("is only imported by unused modules")
-//! when a `certain` / `likely` call or decorator edge, an import or a loaded subclass (PM404:
-//! an import edge) refers to it from code that is itself not live ("... code that may be
-//! unused" when its level is inherited from doubtful code), and otherwise names the evidence
-//! its confidence is due to ("has no resolved callers (name appears elsewhere)", ...). Suppressions, baselines and `per-file-ignores` apply afterwards through
+//! name. Messages distinguish missing evidence from a reference by another
+//! candidate, a recursive call, and a path through potentially unused code.
+//! Suppressions, baselines and `per-file-ignores` apply afterwards through
 //! [`RuleEngine::filter`](crate::rules::RuleEngine::filter) (design (i)), so suppressing a
 //! container finding also hides what it contains; entrypoint `names` globs are the whitelist.
 //!
@@ -1051,8 +1049,8 @@ struct References {
 }
 
 /// Defs below [`level::LIVE`] that something refers to, live or not: a `certain` / `likely`
-/// call or decorator edge from another def, an import of an included file, or a loaded
-/// subclass. Multiple calling scopes use NONE, so removing one caller never
+/// call or decorator edge, an import of an included file, or a loaded subclass.
+/// Self-recursion and multiple calling scopes use NONE, so removing one caller never
 /// appears to make its shared helper redundant. O(nodes + call edges + import rows + class bases); one
 /// map entry per referenced def below [`level::LIVE`].
 fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], included: &[bool]) -> References {
@@ -1066,7 +1064,7 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
         let labels = rev.neighbour_labels(v);
         let mut first = NONE;
         for (i, &w) in rev.neighbours(v).iter().enumerate() {
-            if w != v && labels[i] == prop::CALL {
+            if labels[i] == prop::CALL && (w != v || level[v as usize] == level::DEAD) {
                 if g.excluded(w) {
                     out.test_callers.insert(v);
                     continue;
@@ -1078,7 +1076,7 @@ fn referenced_defs(ix: &Index, imp: &Imports, g: &DefGraph<'_>, level: &[u8], in
             }
         }
         if first != NONE {
-            out.by.insert(v, if labels.len() == 1 { first } else { NONE });
+            out.by.insert(v, if labels.len() == 1 && first != v { first } else { NONE });
         }
     }
     for f in 0..ix.file_count() {
@@ -1188,10 +1186,8 @@ fn origin_reason(o: Why) -> (u32, u32) {
 }
 
 /// Phrase and reasons of a PM401-PM403 finding for def `v` (`referenced`: see
-/// [`referenced_defs`]). The reasons carry every fact; the phrase states the strongest one:
-/// "is never used" only when nothing refers to it at all, "is only used by unused code" when
-/// something refers to it from code that is not live (or "... code that may be unused" when its
-/// level is inherited from doubtful callers), else the evidence its confidence is due to.
+/// [`referenced_defs`]). Report the strongest evidence and keep the
+/// coverage adjustment separate from the origin of that evidence.
 fn def_wording(dc: &DeadCode, v: NodeId, referenced: bool, not_executed: bool) -> (u32, u32) {
     use crate::rules::dead_code::reason as r;
     let (phrase, bits) = def_phrase(dc, v, referenced);

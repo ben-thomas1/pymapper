@@ -1013,6 +1013,7 @@ fn reasons_and_wording_match_the_evidence() {
             "main.py",
             "import lib\n\n\
              def dead():\n    chained()\n\ndef chained():\n    pass\n\n\
+             def repeat(n):\n    return repeat(n-1) if n else 0\n\n\
              def run(x=None):\n    x.frobnicate()\n    lib.elsewhere_marker\n\n\
              if __name__ == '__main__':\n    run()\n",
         ),
@@ -1025,13 +1026,16 @@ fn reasons_and_wording_match_the_evidence() {
     ]);
     let (_, rows) = collect(&f, &app_opts());
     let get = |q: &str| find(&rows, q).unwrap_or_else(|| panic!("{q} not reported: {rows:?}")).clone();
-    // No reference at all: "never used".
+    // A recursive call is a real site, even without a path from a root.
+    let r = get("main:repeat");
+    assert_eq!((r.conf, r.reasons), (100, reason::ONLY_USED_BY_UNUSED_CODE));
+    assert_ne!(r.phrase, Some(dc_rules::USE_NEVER));
     let r = get("main:dead");
     assert_eq!((r.conf, r.phrase, r.reasons), (100, Some(dc_rules::USE_NEVER), reason::NO_REFERENCES));
     // Called only by dead code.
     let r = get("main:chained");
     assert_eq!((r.conf, r.phrase, r.reasons), (100, Some(dc_rules::USE_ONLY_UNUSED), reason::ONLY_USED_BY_UNUSED_CODE));
-    // Reached only through a possible call: never "never used".
+    // Reached only through a possible call.
     let r = get("lib:Store.frobnicate");
     assert_eq!((r.conf, r.phrase, r.reasons), (50, Some(dc_rules::USE_POSSIBLE), reason::POSSIBLE_CALL_ONLY));
     // Its callee inherits the level: "only used by code that may be unused".
@@ -1042,7 +1046,7 @@ fn reasons_and_wording_match_the_evidence() {
     // The name occurs in another (unrelated) file.
     let r = get("lib:named");
     assert_eq!((r.conf, r.phrase, r.reasons), (50, Some(dc_rules::USE_NAME_ELSEWHERE), reason::NAME_ELSEWHERE));
-    // Every finding carries reasons; "never used" only with `no-references`.
+    // The message must agree with the reason.
     for r in &rows {
         assert_ne!(r.reasons, 0, "{r:?}");
         if r.phrase == Some(dc_rules::USE_NEVER) {

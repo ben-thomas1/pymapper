@@ -194,7 +194,7 @@ fn callers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
     doc.line(&format!("call sites: {} caller{} ({possible} only possible)", list.len(), if list.len() == 1 { "" } else { "s" }));
     for (k, &(c, conf, dispatch)) in list.iter().take(MAX_ROWS).enumerate() {
         let at = sites[k].first.map_or_else(String::new, |s| format!(" at {}:{}", doc.rel(cx.ix.file_path(s.file)), s.line));
-        let state = liveness(cx, c);
+        let state = if c == v { "recursive call to this definition".to_owned() } else { liveness(cx, c) };
         doc.line(&format!("  {} [{}{}]{at}: {state}", cx.ix.qid_string(c), conf.as_str(), if dispatch { ", dispatch" } else { "" }));
     }
     if list.len() > MAX_ROWS {
