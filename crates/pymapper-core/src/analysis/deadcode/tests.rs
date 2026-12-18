@@ -964,7 +964,8 @@ fn imports_used_anywhere_in_expressions() {
     )]);
     let (_, lines) = f.app();
     let imports: Vec<&String> = lines.iter().filter(|l| l.starts_with("PM405")).collect();
-    assert_eq!(imports, ["PM405 app:Unused@1 100"]);
+    // The f-string evaluates J. The adjacent literal 'K' reads no binding.
+    assert_eq!(imports, ["PM405 app:K@1 100", "PM405 app:Unused@1 100"]);
 }
 
 #[test]
