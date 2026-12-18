@@ -436,6 +436,19 @@ fn docstrings_are_detected() {
         ("def f():\n    u'doc'\n    return 1\n", &[1], 1),
         // Implicit concatenation on one line.
         ("def f():\n    'a' 'b'\n    return 1\n", &[1], 1),
+        // Parentheses belong to the docstring span. Only plain str literals may concatenate.
+        ("def f():\n    ('a')\n    return 1\n", &[1], 1),
+        ("('doc')\nclass C:\n    ((\n        'a'\n        # comment\n        r'b'\n    ))\n", &[5], 6),
+        ("def f():\n    ('a'\n     'b')\n    return 1\n", &[2], 2),
+        ("def f():\n    'a' \\\n    'b'\n    return 1\n", &[2], 2),
+        ("def f():\n    ('a') \\\r\n    + 'b'\n", &[0], 0),
+        ("def f():\n    (b'bytes')\n", &[0], 0),
+        ("def f():\n    ('a' f'{b}')\n", &[0], 0),
+        ("def f():\n    ('a',)\n", &[0], 0),
+        ("def f():\n    ('a' + 'b')\n", &[0], 0),
+        ("def f():\n    ('a') + 'b'\n", &[0], 0),
+        ("def f():\n    ('a').upper()\n", &[0], 0),
+        ("def f():\n    ('a'\n", &[0], 0),
         // `;` ends the docstring statement.
         ("def f():\n    'doc'; x = 1\n    return x\n", &[1], 1),
         // A body that is only a docstring.

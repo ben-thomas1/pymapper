@@ -1,7 +1,7 @@
 PM301 import cycle (2 modules): pkg.alpha -> pkg.zeta -> pkg.alpha
 PM602 dependency `requests` is declared but never imported
 odd dir/a,b:c%d"e.py:1:1: PM401 function `odd:f` is never used (confidence 60)
-pkg/__init__.py: PM107 module `pkg` is 900 lines long without docstrings (> 500)
+pkg/__init__.py: PM107 module `pkg` is 900 lines excluding docstrings (> 500)
 pkg/alpha.py:3:1: PM303 `pkg.alpha` imports forbidden module `we"ird name` (contract `core-layers`)
 pkg/alpha.py:3:1: PM405 `os.path` is imported but never used (confidence 90)
 pkg/alpha.py:3:1: PM405 `yaml` is imported but never used (confidence 90)

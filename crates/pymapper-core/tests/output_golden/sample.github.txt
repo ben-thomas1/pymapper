@@ -1,7 +1,7 @@
 ::warning title=PM301 import-cycle::import cycle (2 modules): pkg.alpha -> pkg.zeta -> pkg.alpha
 ::warning title=PM602 unused-dependency::dependency `requests` is declared but never imported
 ::warning file=odd dir/a%2Cb%3Ac%25d"e.py,line=1,col=1,title=PM401 unused-function::function `odd:f` is never used (confidence 60)
-::notice file=pkg/__init__.py,title=PM107 long-module::module `pkg` is 900 lines long without docstrings (> 500)
+::notice file=pkg/__init__.py,title=PM107 long-module::module `pkg` is 900 lines excluding docstrings (> 500)
 ::error file=pkg/alpha.py,line=3,col=1,title=PM303 forbidden-import::`pkg.alpha` imports forbidden module `we"ird%0Aname` (contract `core-layers`)
 ::warning file=pkg/alpha.py,line=3,col=1,title=PM405 unused-import::`os.path` is imported but never used (confidence 90)
 ::warning file=pkg/alpha.py,line=3,col=1,title=PM405 unused-import::`yaml` is imported but never used (confidence 90)

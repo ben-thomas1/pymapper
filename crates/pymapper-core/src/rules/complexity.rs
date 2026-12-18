@@ -36,8 +36,9 @@ pub(super) const RULES: &[RuleDef] = &[
         explanation: "McCabe complexity counts the independent paths through a function, exactly as \
 ruff's C901 / PyCQA mccabe: 1, plus one per `if`, `elif`, `for`, `while`, `except` handler, \
 `try`-`else`, nested function and `match` case (minus one when the last case is an irrefutable, \
-unguarded pattern). Boolean operators, conditional expressions, comprehensions, `with` and \
-`assert` are not counted. High values mean many paths to test and reason about.\n\n\
+unguarded pattern). The parent's total includes the full score of each nested function, \
+including methods of nested classes. Use `pymapper explain` to see the breakdown. Boolean \
+operators, conditional expressions, comprehensions, `with` and `assert` are excluded.\n\n\
 Fix: extract branches into well-named helpers, replace `if`/`elif` chains with a dispatch table, \
 or return early.",
         fix: "extract branches of `{0}` into helpers, use a dispatch table or return early, to bring McCabe from {1} to {2} or less",
@@ -58,7 +59,8 @@ or return early.",
         explanation: "Cognitive complexity (SonarSource) weights control flow by how deeply it is \
 nested: `if`, conditional expressions, `match`, `for`, `while` and `except` cost one plus the \
 current nesting level; `elif` and `else` cost one; each run of like boolean operators costs one; \
-direct recursion costs one. Nested functions and lambdas count toward their parent.\n\n\
+direct recursion costs one. Each operand of a conditional expression adds a nesting level. \
+Nested functions and lambdas count toward their parent at the enclosing depth plus one.\n\n\
 Fix: flatten nesting with guard clauses, extract nested blocks into functions, and simplify \
 boolean conditions.",
         fix: "flatten `{0}` with guard clauses and extract nested blocks, to bring cognitive complexity from {1} to {2} or less",
@@ -93,13 +95,13 @@ Fix: return or `continue` early, and move inner blocks into helper functions.",
         code: codes::LONG_FUNCTION.0,
         name: "long-function",
         summary: "Function longer than `max-function-loc` lines, docstrings excluded",
-        message: "`{0}` is {1} lines long without docstrings (> {2})",
+        message: "`{0}` is {1} lines excluding docstrings (> {2})",
         args: FN_METRIC,
         explanation: "Lines of the function's inclusive span, from its first decorator or `def` to \
 its last line, minus the lines of its docstring and of the docstrings of functions and classes \
-nested in it (a long numpydoc docstring is documentation, not code). Blank lines and comments \
-count. A docstring is the first statement of a body when it is a plain string literal (not an \
-f-string or bytes) on its own line(s). Long functions tend to do several things.\n\n\
+nested in it. Blank lines and comments count. A docstring is the first statement in a body \
+when it consists of one or more adjacent plain string literals on their own lines, including \
+any grouping parentheses. Bytes, f-strings and other expressions count as code.\n\n\
 Fix: split the function along its steps.",
         fix: "split `{0}` along its steps into functions of at most {2} lines (now {1})",
         severity: Severity::Warning,
@@ -153,7 +155,7 @@ Fix: reduce the function's size and complexity (see PM101 and PM104).",
         code: codes::LONG_MODULE.0,
         name: "long-module",
         summary: "Module longer than `max-module-loc` lines, docstrings excluded",
-        message: "module `{0}` is {1} lines long without docstrings (> {2})",
+        message: "module `{0}` is {1} lines excluding docstrings (> {2})",
         args: FN_METRIC,
         explanation: "Lines of the module file minus the lines of every docstring in it (the \
 module's, and those of its classes and functions, as for PM104). Blank lines and comments \

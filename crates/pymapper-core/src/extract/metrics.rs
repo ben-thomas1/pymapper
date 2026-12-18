@@ -31,9 +31,8 @@
 //!   class-level blocks around a method of a class nested in a function). A
 //!   class row holds the plain sum of its methods' scores and its
 //!   class-level statements.
-//!   Known approximation (tracked: needs a parser end event for ternaries,
-//!   see `branch`): ternary operands are not nested
-//!   (`a if (b if c else d) else e` scores 2, Sonar 3).
+//!   A ternary nested in any of the three operands costs an extra level
+//!   (`a if (b if c else d) else e` scores 3).
 //! - `max_nesting`: maximum number of simultaneously open compound-statement
 //!   bodies (`if`/`elif`/`else`, loops, `try`/`except`/`else`/`finally`,
 //!   `with`, `case`; a `match` and its `case` count once) inside the
@@ -62,16 +61,13 @@
 //! A docstring is the first statement of a function, class or module body
 //! when it is a string literal on its own: one or more adjacent `str`
 //! literals (any `r`/`u` prefix, single or triple quoted; not bytes, not
-//! f-/t-strings, not parenthesised) followed by the end of the statement
+//! f-/t-strings), optionally grouped in parentheses, followed by the end of the statement
 //! (a line break or `;`). `"x".join(y)` or `"a" % b` as the first statement
 //! is an expression, not a docstring. A docstring on the header's line
 //! (`def f(): "doc"`) is not counted (that line holds code too). Its lines
-//! are those it spans, from the line of its first literal to the line of its
-//! last. A later string statement is never a docstring. The visitor sees no
-//! NEWLINE tokens, so statement boundaries between literals are line breaks
-//! in the source between two tokens (adjacent literals on separate lines
-//! without brackets are separate statements anyway; with a backslash
-//! continuation they are taken as separate too, a rare approximation).
+//! span the whole statement, including its grouping parentheses. A later
+//! string statement is never a docstring. The visitor sees no NEWLINE tokens,
+//! so it checks for unescaped line breaks between tokens outside parentheses.
 //! Module docstring lines plus the `doc_lines` of the top-level definitions
 //! are [`MetricsVisitor::file_doc_lines`] (PM107 subtracts them).
 //!
@@ -82,7 +78,7 @@
 //! at token index" entry per distinct value; an occurrence is new exactly for
 //! the innermost open definitions that started after its previous occurrence.
 
-use super::events::{Block, BlockKind, BoolOp, BranchKind, Call, Def, DefKind, End, Receiver, Visitor};
+use super::events::{Block, BlockKind, BoolOp, Call, Def, DefKind, End, Receiver, Visitor};
 use crate::intern::hash_bytes;
 use crate::lex::{Token, TokenKind as K};
 
@@ -425,26 +421,37 @@ struct Hal {
 #[derive(Clone, Copy, Debug, Default)]
 struct DocTrack {
     state: u8,
-    /// `AWAIT`: end of the header (the body's first token must start on a later line);
-    /// `CAND`: start of the first literal.
+    /// Open grouping parentheses before the first string.
+    depth: u32,
+    /// End of the header, then start of the candidate statement.
     from: u32,
-    /// `CAND`: end of the last literal.
+    /// End of the last token in the candidate statement.
     last_end: u32,
     /// Lines of the confirmed docstring.
     lines: u32,
 }
 
-/// The body's first token is still to come.
+/// Still waiting for the first string.
 const DOC_AWAIT: u8 = 0;
 /// One or more literals seen as the first statement; waiting for the statement's end.
 const DOC_CAND: u8 = 1;
+/// Closing parentheses. Adjacent literals must precede the first closer.
+const DOC_CLOSE: u8 = 2;
 /// Decided (`lines` holds the docstring's lines, 0 without one).
-const DOC_DONE: u8 = 2;
+const DOC_DONE: u8 = 3;
 
-/// Whether `src[from..to]` holds a line break.
+/// Whether the gap between tokens ends a logical line outside parentheses.
 #[inline]
 fn line_break(src: &[u8], from: u32, to: u32) -> bool {
-    src.get(from as usize..to as usize).is_some_and(|s| s.iter().any(|&b| b == b'\n' || b == b'\r'))
+    let mut gap = src.get(from as usize..to as usize).unwrap_or_default();
+    loop {
+        gap = match gap {
+            [b'\\', b'\r', b'\n', rest @ ..] | [b'\\', b'\r' | b'\n', rest @ ..] => rest,
+            [b'#' | b'\n' | b'\r', ..] => return true,
+            [_, rest @ ..] => rest,
+            [] => return false,
+        };
+    }
 }
 
 /// Whether a `String` token is a bytes literal (`b"..."`, `rb'...'`, ...).
@@ -464,37 +471,38 @@ impl DocTrack {
     /// A body whose header ends at `header_end` (`inline_ok`: the first token may be on the
     /// same line, as for a module).
     fn new(header_end: u32, inline_ok: bool) -> DocTrack {
-        DocTrack { state: DOC_AWAIT, from: if inline_ok { u32::MAX } else { header_end }, last_end: 0, lines: 0 }
+        DocTrack { from: if inline_ok { u32::MAX } else { header_end }, ..DocTrack::default() }
     }
 
     /// Feeds the next token of the body (only called while not `DOC_DONE`).
     #[cold]
     fn token(&mut self, src: &[u8], tok: Token) {
         let (start, end) = (tok.start, tok.start + tok.len);
-        if self.state == DOC_AWAIT {
-            let own_line = self.from == u32::MAX || line_break(src, self.from, start);
-            if tok.kind == K::String && own_line && !is_bytes(tok.text(src)) {
-                *self = DocTrack { state: DOC_CAND, from: start, last_end: end, lines: 0 };
-            } else {
+        if self.state == DOC_AWAIT && self.depth == 0 {
+            if !matches!(tok.kind, K::String | K::LPar) || (self.from != u32::MAX && !line_break(src, self.from, start)) {
                 self.state = DOC_DONE;
+                return;
             }
+            self.from = start;
+        } else if self.depth == 0 && (tok.kind == K::Semi || line_break(src, self.last_end, start)) {
+            self.confirm(src);
             return;
         }
-        let new_line = line_break(src, self.last_end, start);
-        if tok.kind == K::String && !new_line {
-            // Implicit concatenation on the same line.
-            self.last_end = end;
-        } else if new_line || tok.kind == K::Semi {
-            self.confirm(src);
-        } else {
-            // `"..." .join(...)`, `"a" % b`: an expression statement.
-            self.state = DOC_DONE;
+        self.last_end = end;
+        match tok.kind {
+            K::LPar if self.state == DOC_AWAIT => self.depth += 1,
+            K::String if self.state != DOC_CLOSE && !is_bytes(tok.text(src)) => self.state = DOC_CAND,
+            K::RPar if self.depth > 0 && self.state != DOC_AWAIT => {
+                self.depth -= 1;
+                self.state = DOC_CLOSE;
+            }
+            _ => self.state = DOC_DONE,
         }
     }
 
     /// Ends a candidate as a docstring (at a statement end or the end of the body).
     fn confirm(&mut self, src: &[u8]) {
-        if self.state == DOC_CAND {
+        if self.depth == 0 && matches!(self.state, DOC_CAND | DOC_CLOSE) {
             let text = src.get(self.from as usize..self.last_end as usize).unwrap_or(&[]);
             let breaks = super::lines::count_line_ends(text);
             self.lines = breaks as u32 + 1;
@@ -751,11 +759,11 @@ impl MetricsVisitor<'_> {
 
     /// Cognitive increment `+1 + nesting` on the innermost definition.
     #[inline]
-    fn cog_nested(&mut self) {
+    fn cog_nested(&mut self, extra: u32) {
         if let Some(f) = self.top() {
             // Saturating: pathological input (thousands of nested lambdas
             // around ternaries) is quadratic in the nesting.
-            f.cog = f.cog.saturating_add(1 + f.nest);
+            f.cog = f.cog.saturating_add(1 + f.nest).saturating_add(extra);
             f.nk += 1;
         }
     }
@@ -911,7 +919,7 @@ impl Visitor for MetricsVisitor<'_> {
         use BlockKind as B;
         let (cc, flags) = match b.kind {
             B::If | B::For | B::While | B::Except => {
-                self.cog_nested();
+                self.cog_nested(0);
                 (1, B_NEST | B_DEPTH)
             }
             B::Elif => {
@@ -928,7 +936,7 @@ impl Visitor for MetricsVisitor<'_> {
             }
             B::Try | B::Finally | B::With => (0, B_DEPTH),
             B::Match => {
-                self.cog_nested();
+                self.cog_nested(0);
                 (0, B_NEST | B_DEPTH)
             }
             B::Case => (1, if b.irrefutable && !b.guarded { B_IRREFUTABLE_CASE } else { 0 }),
@@ -970,12 +978,8 @@ impl Visitor for MetricsVisitor<'_> {
     }
 
     #[inline]
-    fn branch(&mut self, kind: BranchKind, _tok: Token) {
-        if kind == BranchKind::Ternary {
-            // TODO(parser): with a ternary end event, nest its operands
-            // (Sonar) instead of scoring them at the current nesting.
-            self.cog_nested();
-        }
+    fn ternary(&mut self, _tok: Token, extra: u32) {
+        self.cog_nested(extra);
     }
 
     #[inline]

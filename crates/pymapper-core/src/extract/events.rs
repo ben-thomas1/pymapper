@@ -378,6 +378,13 @@ pub trait Visitor {
     #[inline(always)]
     fn branch(&mut self, kind: BranchKind, tok: Token) {}
 
+    /// Conditional expression, including nesting within other ternaries and
+    /// the additional nesting of any ternaries already seen in its true operand.
+    #[inline(always)]
+    fn ternary(&mut self, tok: Token, extra: u32) {
+        self.branch(BranchKind::Ternary, tok);
+    }
+
     /// Start of a run of like boolean operators (`a and b and c` is one run,
     /// `a and b or c` two). `tok` is the first operator of the run.
     #[inline(always)]
