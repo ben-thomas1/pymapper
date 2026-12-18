@@ -12,8 +12,8 @@
 //!    "message":"...","value":14,"threshold":10,"fix":"extract branches of `pkg.mod:f` ..."},
 //!   {"code":"PM301",...,"message":"import cycle (3 modules): a -> b -> a",
 //!    "cycle":{"size":3,"members":["a","b","c"],"witness":["a","b"]}},
-//!   {"code":"PM501",...,"end_line":21,"symbol":"pkg.mod:g","message":"8 lines duplicated in ...",
-//!    "other":{"path":"pkg/other.py","line":40,"end_line":47,"symbol":"pkg.other:h"}},
+//!   {"code":"PM501",...,"end_line":21,"symbol":"pkg.mod:g","code_lines":8,
+//!    "other":{"path":"pkg/other.py","line":40,"col":1,"end_line":47,"code_lines":8,"symbol":"pkg.other:h"}},
 //!   ...
 //! ],"summary":{"findings":1,"gated":1,"files":1,"files_checked":10,"suppressed":0,
 //!   "baselined":0,"file_ignored":0,"below_confidence_hidden":0}}
@@ -38,7 +38,7 @@
 //! - `cycle` (PM301): `size` (modules in the strongly connected component), `members` (all of
 //!   them), `eager_modules` (members of eager cycles), `witness` (the cycle in the message,
 //!   without repeating its first module), its `timing` and ordered `edges` with import sites.
-//! - `other` (PM501): the other copy of the reported pair.
+//! - `other` (PM501): the other copy of the reported pair, with its own code line count.
 //! - `severity` is `info`, `warning` or `error`; `confidence` is 0-100.
 //! - `reasons` (optional, dead-code rules): machine-readable reasons for the confidence, e.g.
 //!   `["name-elsewhere"]`; absent when the finding has none.
@@ -236,21 +236,25 @@ fn write_details(r: &Report<'_>, f: &Finding, b: &mut Vec<u8>, scratch: &mut Vec
             b.push(b']');
         }
         b.push(b'}');
-    } else if f.rule == DUPLICATE_CODE {
-        let extra = r.findings().extra(f);
-        if let [Arg::File(file), Arg::U32(line), Arg::U32(end), Arg::Symbol(sym)] = *extra {
-            key(b, "other", false);
-            b.push(b'{');
-            key(b, "path", true);
-            scratch.clear();
-            r.ctx().write_path(file, scratch);
-            push_str(b, scratch);
-            key_u32(b, "line", line);
-            key_u32(b, "end_line", end);
-            key(b, "symbol", false);
-            push_symbol(r, b, sym, scratch);
-            b.push(b'}');
+    } else if let Some(d) = super::Duplicate::from_finding(r.findings(), f) {
+        key_u32(b, "code_lines", d.code_lines);
+        key(b, "other", false);
+        b.push(b'{');
+        key(b, "path", true);
+        scratch.clear();
+        r.ctx().write_path(d.other.file, scratch);
+        push_str(b, scratch);
+        key_u32(b, "line", d.other.line);
+        key_u32(b, "col", d.other.col);
+        if let Some((cell, local)) = r.cell_at(d.other) {
+            key_u32(b, "cell", cell);
+            key_u32(b, "cell_line", local);
         }
+        key_u32(b, "end_line", d.other_end);
+        key_u32(b, "code_lines", d.other_lines);
+        key(b, "symbol", false);
+        push_symbol(r, b, d.other_symbol, scratch);
+        b.push(b'}');
     }
 }
 
@@ -400,6 +404,9 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         super::buf::push_code(b, code as u16);
         b.extend_from_slice(b"\":{\"count\":");
         push_u32(b, count);
+        if code == DUPLICATE_CODE.code() as usize {
+            key_u32(b, "pairs", r.duplicate_counts().0);
+        }
         key(b, "url", false);
         rule_url(b, Rule(code as u16));
         b.push(b'}');

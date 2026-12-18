@@ -19,7 +19,7 @@
 //!        right over equal codes, split out runs of differing data, chain segments across
 //!        small gaps, measure similarity, keep runs of >= min tokens
 //!     -> re-read files with candidates once for line numbers;        dupes.locate
-//!        keep runs spanning >= min lines in both copies
+//!        keep runs with >= min code lines in both copies
 //!     -> clusters (copies in one file overlapping a common anchor)    dupes.group
 //!        -> groups (union-find over pairs)
 //!     -> one PM501 finding per copy, for its most similar pair
@@ -51,15 +51,15 @@
 //! `min_tokens` (`thresholds.dupes-min-tokens`) is the winnowing guarantee threshold
 //! `t = k + w - 1`: every shared run of at least `t` normalised tokens has a common
 //! fingerprint, hence a seed. `k = clamp(t / 2, 1, 20)` is the noise threshold (shorter shared
-//! runs are never seeds). A reported clone is at least `min_tokens` tokens and spans at least
-//! `min_lines` lines (`thresholds.dupes-min-lines`) in both copies.
+//! runs are never seeds). A reported clone has at least `min_tokens` tokens and
+//! `min_lines` code lines (`thresholds.dupes-min-lines`) in each copy.
 //!
 //! # Normalisation and similarity
 //!
 //! Identifiers, numbers and strings each collapse to one code, so renamed copies match; the
 //! reported similarity (the finding's confidence) is the share of aligned positions where the
-//! tokens are identical, with tokens of bridged gaps counted as different. Token identity is
-//! compared by an 8-bit hash of the token's bytes, so a differing token is taken as identical
+//! token hashes match, with tokens of bridged gaps counted as different. Token identity is
+//! estimated by an 8-bit hash of the token's bytes, so a differing token can match
 //! with probability 1/256: the similarity may be overstated by about 0.4 points times the
 //! share of differing tokens. Statement-level `import`/`from` statements are dropped (import
 //! blocks would dominate the results).
@@ -75,7 +75,7 @@
 //! `min_lines` is dropped, so runs of overload signatures are not reported. A finding's
 //! symbol is the innermost class or function containing its whole copy ([`enclosing_def`]).
 //!
-//! Boilerplate is only reported when the two copies are identical: highly repetitive runs (a
+//! Boilerplate is only reported at a similarity score of 100: highly repetitive runs (a
 //! period of at most 24 tokens covering 90% of the run, e.g. long `self.a = a` assignment
 //! lists) and data (fewer than one token in 8 is a name or keyword, e.g. tables of tuples or
 //! dict literals). Within a match, runs of at least 96 tokens of differing boilerplate are cut
@@ -102,14 +102,14 @@ use crate::config::Config;
 use crate::extract::facts::def_flags;
 use crate::index::Index;
 use crate::rules::codes::DUPLICATE_CODE;
-use crate::rules::{Arg, FileId, Findings, Location, Pass, RuleEngine, SymbolId};
+use crate::rules::{Arg, FileId, Finding, Findings, Location, Pass, RuleEngine, SymbolId};
 
 /// Largest k-gram length.
 const MAX_K: u32 = 20;
 
 /// Bump whenever normalisation, hashing or winnowing changes the fingerprints taken for some
 /// input: cached fingerprints with another version are not reused.
-const FINGERPRINT_VERSION: u32 = 1;
+const FINGERPRINT_VERSION: u32 = 2;
 
 /// What fingerprints depend on besides the source: `[version, k, w]`. Stored with cached
 /// fingerprints; a load reuses them only when its key is equal.
@@ -120,7 +120,7 @@ pub type FingerprintKey = [u32; 3];
 pub struct DupesParams {
     /// Smallest reported clone, in normalised tokens (at least 2).
     pub min_tokens: u32,
-    /// Smallest reported clone, in lines (in both copies).
+    /// Smallest reported clone, in comparable code lines (in both copies).
     pub min_lines: u32,
     /// Also match test code (`analysis.include-tests-in-metrics`; see
     /// [`crate::analysis::testfiles`]). Fingerprints do not depend on it.
@@ -194,6 +194,9 @@ pub struct Region {
     /// Token range `start_tok..end_tok` in the file's normalised token sequence.
     pub start_tok: u32,
     pub end_tok: u32,
+    /// Range in the file's ordered list of lines with comparable code.
+    pub start_code: u32,
+    pub end_code: u32,
 }
 
 impl Region {
@@ -203,6 +206,12 @@ impl Region {
         self.end_line - self.start_line + 1
     }
 
+    /// Lines with retained code, independent of the source span.
+    #[inline]
+    pub fn code_lines(&self) -> u32 {
+        self.end_code - self.start_code
+    }
+
     /// Normalised tokens.
     #[inline]
     pub fn tokens(&self) -> u32 {
@@ -210,12 +219,12 @@ impl Region {
     }
 }
 
-/// Two copies of the same code. `a` comes first in (file, position) order.
+/// Two matching regions. `a` comes first in (file, position) order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClonePair {
     pub a: Region,
     pub b: Region,
-    /// Percentage of aligned positions with byte-identical tokens (100 = exact copy).
+    /// Estimated percentage of aligned positions with matching token hashes.
     pub similarity: u8,
 }
 
@@ -273,7 +282,16 @@ impl LineMask {
 
 /// A source reader for [`find_clones`] that re-reads the files of `index` from disk.
 pub fn index_reader(index: &Index) -> impl Fn(u32, &mut Vec<u8>) -> bool + Sync + '_ {
-    move |f, buf| File::open(index.file_path(f)).and_then(|mut h| h.read_to_end(buf)).is_ok()
+    move |f, buf| {
+        let path = index.file_path(f);
+        if crate::extract::notebook::is_notebook(path) {
+            let Ok(code) = crate::extract::notebook::read_source(path) else { return false };
+            *buf = code;
+            true
+        } else {
+            File::open(path).and_then(|mut h| h.read_to_end(buf)).is_ok()
+        }
+    }
 }
 
 /// Runs the analysis over the fingerprints taken by
@@ -304,12 +322,8 @@ pub fn analyse_with_paths(index: &Index, mut fps: Fingerprints, params: &DupesPa
     report
 }
 
-/// Appends one PM501 finding per copy (member) of `report` to `out`, for its most similar
-/// pair: at the first token of the member's own copy in that pair, `<lines> lines duplicated
-/// in <file>:<line>` with that copy's lines and the other copy's start, and the pair's
-/// similarity as confidence. `end_line` is the copy's last line; the other copy is in the
-/// extra arguments `[File, U32 start line, U32 end line, Symbol]`. Without an index, symbols
-/// are [`SymbolId::NONE`].
+/// Appends one PM501 finding per member at its own source location. The
+/// message counts code lines. Its most similar partner is in [`Details`].
 pub fn findings(report: &DupesReport, out: &mut Findings) {
     push_findings(None, report, out);
 }
@@ -329,9 +343,41 @@ fn push_findings(index: Option<&Index>, report: &DupesReport, out: &mut Findings
             this.end_line,
             sym(this),
             best.similarity,
-            &[Arg::U32(this.lines()), Arg::File(FileId(other.file)), Arg::U32(other.start_line)],
-            &[Arg::File(FileId(other.file)), Arg::U32(other.start_line), Arg::U32(other.end_line), Arg::Symbol(sym(other))],
+            &[Arg::U32(this.code_lines()), Arg::File(FileId(other.file)), Arg::U32(other.start_line)],
+            &[Arg::File(FileId(other.file)), Arg::U32(other.start_line), Arg::U32(other.end_line), Arg::Symbol(sym(other)),
+              Arg::U32(other.col), Arg::U32(other.code_lines())],
         );
+    }
+}
+
+/// PM501 counts and partner range, independent of rendering and baseline identity.
+#[derive(Clone, Copy, Debug)]
+pub struct Details {
+    pub code_lines: u32,
+    pub other: Location,
+    pub other_end: u32,
+    pub other_symbol: SymbolId,
+    pub other_lines: u32,
+}
+
+impl Details {
+    pub fn from_finding(findings: &Findings, f: &Finding) -> Option<Details> {
+        if f.rule != DUPLICATE_CODE {
+            return None;
+        }
+        let Some(&Arg::U32(code_lines)) = findings.args(f).first() else { return None };
+        let [Arg::File(file), Arg::U32(line), Arg::U32(other_end), Arg::Symbol(other_symbol),
+            Arg::U32(col), Arg::U32(other_lines)] = *findings.extra(f) else { return None };
+        Some(Details { code_lines, other: Location::new(file, line, col), other_end, other_symbol, other_lines })
+    }
+
+    /// Unordered source spans. The end lines and start columns also distinguish
+    /// different matches that begin on the same physical lines.
+    pub fn pair_key(findings: &Findings, f: &Finding) -> Option<[(Location, u32); 2]> {
+        let d = Self::from_finding(findings, f)?;
+        let a = (f.loc, f.end_line);
+        let b = (d.other, d.other_end);
+        Some([a.min(b), a.max(b)])
     }
 }
 

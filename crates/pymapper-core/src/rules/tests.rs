@@ -325,7 +325,7 @@ fn messages_render() {
     );
     assert_eq!(
         message(DUPLICATE_CODE, &[Arg::U32(9), Arg::File(FileId(2)), Arg::U32(40)]),
-        "9 lines duplicated in file2.py:40"
+        "9 code lines similar to file2.py:40"
     );
     assert_eq!(
         message(UNDECLARED_DEPENDENCY, &[Arg::Name(1), Arg::Name(2)]),

@@ -88,6 +88,8 @@ pub(crate) use context::write_lossy;
 pub use crate::config::{GroupBy, OutputFormat};
 pub use ids::{FindError, FindingId, FindingIds};
 use crate::analysis::cycles::Details;
+use crate::analysis::dupes::Details as Duplicate;
+use crate::intern::FxHashMap;
 use crate::rules::codes::{IMPORT_CYCLE, UNUSED_IMPORT};
 use crate::rules::{Arg, FileId, FilterStats, Finding, Findings, SymbolId};
 
@@ -315,6 +317,24 @@ pub struct Report<'a> {
     id_order: Option<Vec<u32>>,
     /// Findings removed by [`Report::apply_baseline`].
     baselined: u32,
+    has_duplicates: bool,
+}
+
+/// Group only links represented by visible diagnostics. Each copy points
+/// to one partner, so three copies need not report all three possible pairs.
+#[derive(Default)]
+struct DuplicatePairs {
+    copies: u32,
+    /// Position of the first visible diagnostic for each pair of spans.
+    first: FxHashMap<[(crate::rules::Location, u32); 2], u32>,
+}
+
+impl DuplicatePairs {
+    fn observe(&mut self, findings: &Findings, f: &Finding, pos: u32) -> u32 {
+        let Some(key) = Duplicate::pair_key(findings, f) else { return pos };
+        self.copies += 1;
+        *self.first.entry(key).or_insert(pos)
+    }
 }
 
 impl<'a> Report<'a> {
@@ -331,9 +351,11 @@ impl<'a> Report<'a> {
         // messages are only rendered for them.
         let mut ma = String::new();
         let mut mb = String::new();
+        let mut has_duplicates = false;
         let mut i = 0;
         while i < order.len() {
             let k = key(&items[order[i] as usize]);
+            has_duplicates |= k.3 == crate::rules::codes::DUPLICATE_CODE;
             let mut j = i + 1;
             while j < order.len() && key(&items[order[j] as usize]) == k {
                 j += 1;
@@ -345,7 +367,7 @@ impl<'a> Report<'a> {
             }
             i = j;
         }
-        Report { findings, ctx, paths, order, id_order: None, baselined: 0, cells: Default::default() }
+        Report { findings, ctx, paths, order, id_order: None, baselined: 0, has_duplicates, cells: Default::default() }
     }
 
     /// Number of findings to be written.
@@ -372,6 +394,20 @@ impl<'a> Report<'a> {
         self.order.iter().map(move |&i| &items[i as usize])
     }
 
+    /// Number of reported PM501 pairs and individual copy findings.
+    pub fn duplicate_counts(&self) -> (u32, u32) {
+        if !self.has_duplicates {
+            return (0, 0);
+        }
+        let mut pairs = DuplicatePairs::default();
+        for (i, f) in self.iter().enumerate() {
+            if f.rule == crate::rules::codes::DUPLICATE_CODE {
+                pairs.observe(self.findings, f, i as u32);
+            }
+        }
+        (pairs.first.len() as u32, pairs.copies)
+    }
+
     /// Only reports of the same distribution in the same project share a remediation.
     fn dependency_key(&self, f: &Finding) -> Option<(u32, u32, u32)> {
         use crate::rules::codes::{TRANSITIVE_DEPENDENCY, UNDECLARED_DEPENDENCY};
@@ -391,7 +427,12 @@ impl<'a> Report<'a> {
         if !self.path(f).ends_with(b".ipynb") {
             return None;
         }
-        self.cells.borrow_mut().cell(self.ctx.source_path(f.loc.file)?, f.loc.line)
+        self.cell_at(f.loc)
+    }
+
+    /// A duplicate's partner may have been filtered out of the report's path table.
+    fn cell_at(&self, loc: crate::rules::Location) -> Option<(u32, u32)> {
+        self.cells.borrow_mut().cell(self.ctx.source_path(loc.file)?, loc.line)
     }
 
     /// The display path of a finding's file, as shown in the output (empty without a file).

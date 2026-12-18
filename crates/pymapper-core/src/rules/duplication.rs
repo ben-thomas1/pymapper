@@ -13,21 +13,21 @@ pub mod codes {
 pub(super) const RULES: &[RuleDef] = &[RuleDef {
     code: codes::DUPLICATE_CODE.0,
     name: "duplicate-code",
-    summary: "Block of code duplicated elsewhere (token-based clone)",
-    message: "{0} lines duplicated in {1}:{2}",
+    summary: "Block of code with a similar token sequence elsewhere",
+    message: "{0} code lines similar to {1}:{2}",
     args: &[ArgKind::U32, ArgKind::File, ArgKind::U32],
-    explanation: "Token sequences of at least `dupes-min-tokens` tokens spanning at least \
-`dupes-min-lines` lines that occur more than once, after normalising identifiers and literals \
-(so renamed copies match). Reported at each copy, pointing at another copy; JSON output adds the \
-copy's `end_line`, its `symbol` (the innermost class or function containing the whole copy, if \
-any) and an `other` object with the other copy's `path`, `line`, `end_line` and `symbol`. Import \
-statements are ignored, stub files (`.pyi`) are skipped, and a copy never starts or ends on an \
-`@overload` signature or a docstring (it is trimmed to the code in between, and dropped if too \
-little is left), so runs of overloads are not reported. Duplicates must be kept in sync by hand \
-and drift apart.\n\n\
-Fix: extract the shared code into a function or base class.\n\n\
+    explanation: "A match requires at least `dupes-min-tokens` normalised tokens and \
+`dupes-min-lines` code lines in each copy. Count a line if a retained token starts on it. \
+Blank lines, comments, import statements, standalone strings such as docstrings and overload \
+signatures do not count. Stub files are skipped. Source ranges still include intervening lines.\n\n\
+Each copy gets one finding pointing to its best match. A pair groups the visible findings \
+for two matching ranges, regardless of direction. Three copies can give three findings and \
+two pairs. Filtering, suppressions and baselines apply to individual findings. JSON preserves \
+both ranges and their `code_lines` counts. The PM501 summary gives `count` for findings and \
+`pairs` for the distinct reported pairs.\n\n\
+Fix: compare both blocks before extracting shared logic into a function or base class.\n\n\
 Use `pymapper check --select duplicates` to enable token-window hashing across first-party files.",
-    fix: "extract the {0} shared lines into one function (or base class) used by both copies",
+    fix: "compare both blocks before extracting shared logic",
     severity: Severity::Info,
     default_enabled: true,
     cost: CostClass::Expensive,
@@ -35,7 +35,7 @@ Use `pymapper check --select duplicates` to enable token-window hashing across f
     pass: Pass::Dupes,
     thresholds: &[ThresholdKey::DupesMinTokens, ThresholdKey::DupesMinLines],
     confidence: ConfidenceModel::Scored(
-        "Similarity of the two copies: 100 when their tokens are identical, lower when they only match \
-after normalising identifiers and literals.",
+        "Estimated token similarity. Names and literals are normalised for matching. The score \
+compares short token hashes, so even 100 cannot establish equal source or behaviour.",
     ),
 }];

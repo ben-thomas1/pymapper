@@ -797,6 +797,43 @@ fn body(n: &str) -> String {
 const DOC: &str = "    \"\"\"Compute the total.\n\n    Parameters\n    ----------\n    items : list\n    \"\"\"\n";
 
 #[test]
+fn code_line_threshold_excludes_internal_docstrings_and_other_trivia() {
+    let a = func("alpha", "a").replacen("\n", &format!("\n{DOC}\n    # note\n    import helper\n"), 1);
+    let b = func("beta", "b").replacen("\n", "\n    \"different\"\n", 1);
+    let r = run(&[&a, &b], DupesParams::new(50, 12));
+    let p = &r.pairs[0];
+    assert_eq!((p.a.start_line, p.a.end_line, p.a.code_lines()), (1, 21, 12));
+    assert_eq!((p.b.start_line, p.b.end_line, p.b.code_lines()), (1, 13, 12));
+    assert!(run(&[&a, &b], DupesParams::new(50, 13)).pairs.is_empty());
+    let docs = format!("def f():\n{DOC}    pass\n");
+    assert!(run(&[&docs, &docs], DupesParams::new(5, 3)).pairs.is_empty());
+}
+
+#[test]
+fn one_sided_docstrings_preserve_the_signature_and_thresholds() {
+    let a = func("alpha", "a");
+    let b = a.replacen("\n", &format!("\n{DOC}"), 1);
+    assert_eq!(codes(&a), codes(&b));
+    let params = DupesParams::new(76, 12);
+    let r = run(&[&a, &b], params);
+    let p = &r.pairs[0];
+    assert_eq!((p.a.start_line, p.b.start_line, p.b.end_line, p.b.code_lines()), (1, 1, 18, 12));
+    assert_eq!(parser_fps(b.as_bytes(), 1, &params).as_slice(), lexer_fps(a.as_bytes(), 1, &params).as_slice());
+    for expr in ["x = 'data'", "x: 'Type'", "lambda: 'value'", "'a' + value", "('data',)"] {
+        assert!(codes(expr).contains(&super::norm::code(TokenKind::String)), "{expr}");
+    }
+}
+
+#[test]
+fn differing_line_wraps_preserve_both_code_line_counts() {
+    let a = func("alpha", "a");
+    let b = a.replace("sorted(resulta)", "sorted(\n        resulta\n    )");
+    let r = run(&[&a, &b], DupesParams::new(50, 12));
+    assert_eq!((r.pairs[0].a.code_lines(), r.pairs[0].b.code_lines()), (12, 14));
+    assert!(run(&[&a, &b], DupesParams::new(50, 13)).pairs.is_empty());
+}
+
+#[test]
 fn copies_do_not_start_at_a_docstring() {
     // Different signatures, the same docstring and body: the copy starts at the body.
     let f0 = format!("def alpha(items, limit=10) -> int:\n{DOC}{}", body("a"));
@@ -874,7 +911,7 @@ fn stubs_tests_and_overloads_are_skipped_by_analyse() {
         assert_eq!(x.end_line, x.loc.line + 11);
         let other = 1 - this;
         match out.extra(x) {
-            [Arg::File(f), Arg::U32(start), Arg::U32(end), Arg::Symbol(s)] => {
+            [Arg::File(f), Arg::U32(start), Arg::U32(end), Arg::Symbol(s), Arg::U32(1), Arg::U32(12)] => {
                 assert_eq!(f.0, other as u32);
                 assert_eq!(end - start, 11);
                 assert_eq!(ix.qid_string(s.0), ["pkg.a:alpha", "pkg.b:beta"][other]);

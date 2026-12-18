@@ -285,8 +285,9 @@
 # max-class-fan-out = 5
 
 # Duplicate detection (`--select duplicates`): shortest reported duplicate, in tokens
-# (at least 10) and in lines (at least 2). Lower values find more, smaller duplicates and cost
-# more time and memory.
+# (at least 10) and in comparable code lines per copy (at least 2). Blank lines,
+# comments, imports, standalone strings and overload signatures do not count.
+# Lower values find more, smaller duplicates and cost more time and memory.
 # dupes-min-tokens = 50
 # dupes-min-lines = 6
 

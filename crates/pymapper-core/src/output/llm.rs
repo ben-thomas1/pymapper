@@ -24,7 +24,7 @@
 //! An item is one decision (see [`group`]): metric findings of one symbol, a dead definition
 //! with related candidates for review, dead definitions of one file with the
 //! same verdict, the unused imports of a file, a cycle, a contract break, one duplicate pair
-//! (PM501 is reported in both directions; shown once), a dependency with all its import sites.
+//! (opposite PM501 directions share an item), a dependency with all its import sites.
 //! A merged item shows the id of its first finding (a chain: its root). Sections follow the
 //! human format (O1): Architecture, Dependencies, Complexity, Coupling, Duplication, Dead code,
 //! Unused imports. Within a section: severity, then confidence, then (complexity, coupling) the
@@ -275,6 +275,9 @@ fn section_header(section: u8, (items, findings, shown): (u32, u32, u32), module
         DUPLICATION => {
             out.u32(items);
             out.str(plural(items, " pair", " pairs"));
+            out.str(", ");
+            out.u32(findings);
+            out.str(plural(findings, " copy finding", " copy findings"));
         }
         DEAD if findings != items => {
             out.u32(items);

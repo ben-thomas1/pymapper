@@ -13,9 +13,9 @@ PM301-e35f [preview] repo/order_repo.py:1 import cycle (2 modules): repo.order_r
 PM101-312c services/pricing.py:6-36 calculate_price: McCabe 14>10, cognitive 32>15, nesting 5>4, params 8>7 (PM101,PM102,PM103,PM105)
   fix: flatten calculate_price with guard clauses and extract nested blocks, to bring cognitive complexity from 32 to 15 or less · verify: pymapper explain PM101-312c --config 'analysis.dupes=true' --confidence 0
 
-## Duplication (1 pair)
-PM501-f258 [preview] 12 duplicated lines: services/invoice.py:1-12 invoice_lines = services/pricing.py:39-50 receipt_lines (conf 98)
-  fix: extract the 12 shared lines into one function (or base class) used by both copies · verify: pymapper explain PM501-f258 --config 'analysis.dupes=true' --confidence 0
+## Duplication (1 pair, 2 copy findings)
+PM501-f258 [preview] 11 code lines · services/invoice.py:1-12 invoice_lines ↔ services/pricing.py:39-50 receipt_lines (conf 99)
+  fix: compare both blocks before extracting shared logic · verify: pymapper explain PM501-f258 --config 'analysis.dupes=true' --confidence 0
 
 ## Dead code (21 items, 28 symbols)
 PM401-61ec [preview] middleware/pipeline.py:21 format_receipt (function): has no detected use (conf 100: no-references)

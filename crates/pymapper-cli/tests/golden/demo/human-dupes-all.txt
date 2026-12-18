@@ -8,8 +8,8 @@ Complexity  1 function
   services/pricing.py
      6:5   calculate_price  McCabe 14>10 · cognitive 32>15 · nesting 5>4 · params 8>7  PM101-312c +PM102,PM103,PM105
 
-Duplication  1 pair
-  services/invoice.py:1  invoice_lines  ↔  services/pricing.py:39  receipt_lines  (12 lines) (confidence 98)  [preview] PM501-f258
+Duplication  1 pair, 2 copy findings
+  services/invoice.py:1  invoice_lines  ↔  services/pricing.py:39  receipt_lines  (11 code lines) (confidence 99)  [preview] PM501-f258
 
 Dead code  28
   app.py
@@ -63,4 +63,4 @@ Unused imports  2
      1:8   json                                                                 [preview] PM405-4ed8
 
 Dead-code mode: application ([project.scripts] in pyproject.toml)
-38 findings in 17 files (23 files checked) · architecture 2 · complexity 1 function · duplication 1 pair · dead code 28 · unused imports 2
+38 findings in 17 files (23 files checked) · architecture 2 · complexity 1 function · duplication 1 pair, 2 copy findings · dead code 28 · unused imports 2

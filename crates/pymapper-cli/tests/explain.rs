@@ -175,7 +175,8 @@ fn duplication_shows_both_copies_and_the_differences() {
     assert_eq!(out.matches("Duplication · duplicate-code").count(), 1, "{out}");
     assert!(out.contains("## Copy services/pricing.py:39-50 (services.pricing:receipt_lines)"), "{out}");
     assert!(out.contains("## Copy services/invoice.py:1-12 (services.invoice:invoice_lines)"), "{out}");
-    assert!(out.contains("2 of 12 lines differ"), "{out}");
+    assert!(out.contains("2 of 12 source lines differ by position"), "{out}");
+    assert!(out.contains("11 code lines"), "{out}");
 }
 
 #[test]

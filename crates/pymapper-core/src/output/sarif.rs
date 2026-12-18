@@ -79,15 +79,26 @@ fn artifact(b: &mut Vec<u8>, path: &[u8]) {
 fn related(r: &Report<'_>, f: &Finding, b: &mut Vec<u8>, tmp: &mut Vec<u8>) {
     let extra = r.findings().extra(f);
     if f.rule == DUPLICATE_CODE {
-        if let [Arg::File(file), Arg::U32(line), Arg::U32(end), _] = *extra {
+        if let Some(d) = super::Duplicate::from_finding(r.findings(), f) {
             tmp.clear();
-            r.ctx().write_root_path(file, tmp);
+            r.ctx().write_root_path(d.other.file, tmp);
             b.extend_from_slice(b",\"relatedLocations\":[{\"id\":1,\"message\":{\"text\":\"Other copy\"},\"physicalLocation\":");
             artifact(b, tmp);
-            b.extend_from_slice(b",\"region\":{\"startLine\":");
-            push_u32(b, line);
-            key_u32(b, "endLine", end.max(line));
-            b.extend_from_slice(b"}}}]");
+            if tmp.ends_with(b".ipynb") {
+                b.extend_from_slice(b"},\"properties\":{\"virtualStartLine\":");
+                push_u32(b, d.other.line);
+                key_u32(b, "virtualEndLine", d.other_end);
+                if let Some((cell, local)) = r.cell_at(d.other) {
+                    key_u32(b, "cell", cell);
+                    key_u32(b, "cellLine", local);
+                }
+                b.extend_from_slice(b"}}]");
+            } else {
+                b.extend_from_slice(b",\"region\":{\"startLine\":");
+                push_u32(b, d.other.line);
+                key_u32(b, "endLine", d.other_end.max(d.other.line));
+                b.extend_from_slice(b"}}}]");
+            }
         }
     } else if f.rule == IMPORT_CYCLE {
         let mut count = 0;
@@ -184,9 +195,20 @@ pub(super) fn write(r: &Report<'_>, summary: &super::Summary<'_>, out: &mut Out<
     let b = out.buf();
     b.extend_from_slice(if rules.is_empty() { b"]" } else { b"\n        ]" });
     b.extend_from_slice(b"}\n      },");
-    if summary.notes.incomplete.any() {
-        b.extend_from_slice(b"\n      \"properties\":{\"partial\":true");
-        super::json::write_incomplete(b, summary.notes.incomplete);
+    let incomplete = summary.notes.incomplete.any();
+    let duplicates = index[DUPLICATE_CODE.code() as usize] != u16::MAX;
+    if incomplete || duplicates {
+        b.extend_from_slice(b"\n      \"properties\":{");
+        if incomplete {
+            b.extend_from_slice(b"\"partial\":true");
+            super::json::write_incomplete(b, summary.notes.incomplete);
+        }
+        if duplicates {
+            let (pairs, copies) = r.duplicate_counts();
+            key(b, "duplicatePairs", !incomplete);
+            push_u32(b, pairs);
+            key_u32(b, "duplicateFindings", copies);
+        }
         b.extend_from_slice(b"},");
     }
     let mut root = Vec::new();
@@ -261,6 +283,14 @@ pub(super) fn write(r: &Report<'_>, summary: &super::Summary<'_>, out: &mut Out<
         key(b, "properties", false);
         b.extend_from_slice(b"{\"confidence\":");
         push_u32(b, u32::from(f.confidence));
+        if let Some(d) = super::Duplicate::from_finding(r.findings(), f) {
+            key_u32(b, "codeLines", d.code_lines);
+            key_u32(b, "otherCodeLines", d.other_lines);
+            if r.path(f).ends_with(b".ipynb") {
+                key_u32(b, "virtualStartLine", f.loc.line);
+                key_u32(b, "virtualEndLine", end);
+            }
+        }
         if let Some((cell, local)) = r.cell(f) {
             key_u32(b, "cell", cell);
             key_u32(b, "cellLine", local);

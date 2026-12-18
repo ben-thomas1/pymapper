@@ -3,7 +3,7 @@
 
 use rayon::prelude::*;
 
-use super::norm::{Normaliser, code, exact};
+use super::norm::{Normaliser, exact};
 use super::winnow::{Fingerprints, for_each_token};
 use super::{ClonePair, DupesParams, LineMask, Region};
 use crate::lex::TokenKind;
@@ -532,21 +532,25 @@ struct LocScratch {
     /// Byte span per kept token.
     start: Vec<u32>,
     end: Vec<u32>,
-    /// Normalised code per kept token, and whether it starts a statement.
-    code: Vec<u8>,
+    /// Token kind, cleared on standalone strings and masked lines.
+    kind: Vec<Option<TokenKind>>,
     stmt: Vec<bool>,
     /// Byte offset of every line start (line 1 at index 0).
     line_starts: Vec<u32>,
+    /// Offset of the first comparable token on each line containing one.
+    code_lines: Vec<u32>,
 }
 
 impl LocScratch {
     /// Re-reads and re-lexes `file`; false when it cannot be read.
-    fn load<R: Fn(u32, &mut Vec<u8>) -> bool>(&mut self, file: u32, read: &R) -> bool {
-        let LocScratch { buf, start, end, code, stmt, line_starts } = self;
+    fn load<R: Fn(u32, &mut Vec<u8>) -> bool>(&mut self, file: u32, read: &R, mask: &LineMask) -> bool {
+        use TokenKind as K;
+        let LocScratch { buf, start, end, kind, stmt, line_starts, code_lines } = self;
         buf.clear();
         start.clear();
         end.clear();
-        code.clear();
+        kind.clear();
+        code_lines.clear();
         stmt.clear();
         line_starts.clear();
         line_starts.push(0);
@@ -556,10 +560,10 @@ impl LocScratch {
         let src = &buf[..];
         let mut norm = Normaliser::default();
         for_each_token(src, |t| {
-            if let Some((c, s)) = norm.push_stmt(src, t) {
+            if let Some((_, s)) = norm.push_stmt(src, t) {
                 start.push(t.start);
                 end.push(t.end());
-                code.push(c);
+                kind.push(Some(t.kind));
                 stmt.push(s);
             }
         });
@@ -567,6 +571,43 @@ impl LocScratch {
             if b == b'\n' || (b == b'\r' && src.get(i + 1) != Some(&b'\n')) {
                 line_starts.push(i as u32 + 1);
             }
+        }
+        // Count once per file, independent of the number of overlapping
+        // candidates. A multiline literal contributes at most its opening line.
+        let (mut t, mut line) = (0, 0);
+        let mut masked = false;
+        while t < kind.len() {
+            if stmt[t] && matches!(kind[t], Some(K::String | K::LPar)) {
+                let mut end = t + 1;
+                while end < stmt.len() && !stmt[end] {
+                    end += 1;
+                }
+                let mut expr = &kind[t..end];
+                if let [rest @ .., Some(K::Semi)] = expr {
+                    expr = rest;
+                }
+                while let [Some(K::LPar), inner @ .., Some(K::RPar)] = expr {
+                    expr = inner;
+                }
+                if !expr.is_empty() && expr.iter().all(|k| *k == Some(K::String)) {
+                    kind[t..end].fill(None);
+                    t = end;
+                    continue;
+                }
+            }
+            if line < line_starts.len() && start[t] >= line_starts[line] {
+                while line < line_starts.len() && start[t] >= line_starts[line] {
+                    line += 1;
+                }
+                masked = !mask.is_empty() && mask.contains(file, line as u32);
+                if !masked {
+                    code_lines.push(start[t]);
+                }
+            }
+            if masked {
+                kind[t] = None;
+            }
+            t += 1;
         }
         true
     }
@@ -577,29 +618,10 @@ impl LocScratch {
         self.line_starts.partition_point(|&s| s <= off) as u32
     }
 
-    /// End (exclusive) of the string statement starting at token `t`, if one does: string
-    /// literals only (adjacent ones concatenate), from a statement start to the next.
-    fn string_stmt(&self, t: usize, limit: usize) -> Option<usize> {
-        let string = code(TokenKind::String);
-        if t >= limit || self.code[t] != string || !self.stmt[t] {
-            return None;
-        }
-        let mut u = t + 1;
-        while u < limit && self.code[u] == string && !self.stmt[u] {
-            u += 1;
-        }
-        (u == self.stmt.len() || self.stmt[u]).then_some(u)
-    }
-
-    /// Whether token `t` sits on a masked line of `file`.
-    fn masked(&self, mask: &LineMask, file: u32, t: usize) -> bool {
-        !mask.is_empty() && mask.contains(file, self.line(self.start[t]))
-    }
-
     /// Trims `t0..t1`: the rest of a statement the copy starts in the middle of (on its first
     /// line only), leading / trailing tokens on masked lines and leading / trailing string
     /// statements (docstrings).
-    fn trim(&self, mask: &LineMask, file: u32, mut t0: usize, mut t1: usize) -> (usize, usize) {
+    fn trim(&self, mut t0: usize, mut t1: usize) -> (usize, usize) {
         // A copy starting mid-statement (at the `):` of a header whose signatures differ):
         // skip the rest of that line up to the next statement start, so a docstring after it
         // is trimmed too.
@@ -611,40 +633,22 @@ impl LocScratch {
         if s < t1 && self.stmt[s] {
             t0 = s;
         }
-        loop {
-            if t0 < t1 && self.masked(mask, file, t0) {
-                t0 += 1;
-            } else if let Some(u) = self.string_stmt(t0, t1) {
-                t0 = u;
-            } else {
-                break;
-            }
+        while t0 < t1 && self.kind[t0].is_none() {
+            t0 += 1;
         }
-        while t0 < t1 {
-            if self.masked(mask, file, t1 - 1) {
-                t1 -= 1;
-                continue;
-            }
-            // A trailing string statement: back to its first literal.
-            let mut v = t1;
-            while v > t0 && self.code[v - 1] == code(TokenKind::String) && !self.stmt[v - 1] {
-                v -= 1;
-            }
-            match v.checked_sub(1) {
-                Some(s) if s >= t0 && self.string_stmt(s, t1) == Some(t1) => t1 = s,
-                _ => break,
-            }
+        while t0 < t1 && self.kind[t1 - 1].is_none() {
+            t1 -= 1;
         }
         (t0, t1)
     }
 
     /// The region of tokens `t0..t1` of `file`, trimmed by [`trim`](Self::trim), or `None` if
     /// nothing is left or the file has fewer tokens (it changed since extraction).
-    fn region(&self, file: u32, t0: u32, t1: u32, mask: &LineMask) -> Option<Region> {
+    fn region(&self, file: u32, t0: u32, t1: u32) -> Option<Region> {
         if t0 >= t1 || t1 as usize > self.start.len() {
             return None;
         }
-        let (a, b) = self.trim(mask, file, t0 as usize, t1 as usize);
+        let (a, b) = self.trim(t0 as usize, t1 as usize);
         if a >= b {
             return None;
         }
@@ -653,7 +657,9 @@ impl LocScratch {
         let start_line = self.line(off);
         let col = off - self.line_starts[start_line as usize - 1] + 1;
         let end_line = self.line(self.end[t1 as usize - 1].saturating_sub(1).max(off));
-        Some(Region { file, start_line, end_line, col, start_tok: t0, end_tok: t1 })
+        let start_code = self.code_lines.partition_point(|&s| s < self.line_starts[start_line as usize - 1]) as u32;
+        let end_code = self.code_lines.partition_point(|&s| s <= self.start[b - 1]) as u32;
+        Some(Region { file, start_line, end_line, col, start_tok: t0, end_tok: t1, start_code, end_code })
     }
 }
 
@@ -677,9 +683,9 @@ where
         .map_init(LocScratch::default, |sc, rs| {
             let file = rs[0].0;
             let mut out = Vec::new();
-            if sc.load(file, read) {
+            if sc.load(file, read, mask) {
                 for &(_, t0, t1, id) in rs.iter() {
-                    if let Some(r) = sc.region(file, t0, t1, mask) {
+                    if let Some(r) = sc.region(file, t0, t1) {
                         out.push((id, r));
                     }
                 }
@@ -703,8 +709,8 @@ where
     let mut pairs = Vec::new();
     for (i, c) in cands.iter().enumerate() {
         if let (Some(a), Some(b)) = (regions[i * 2], regions[i * 2 + 1])
-            && a.lines() >= params.min_lines
-            && b.lines() >= params.min_lines
+            && a.code_lines() >= params.min_lines
+            && b.code_lines() >= params.min_lines
             && a.tokens() >= params.min_tokens
             && b.tokens() >= params.min_tokens
         {
@@ -771,6 +777,7 @@ fn cluster(pairs: Vec<ClonePair>) -> DupesReport {
                 if r.end_tok > m.end_tok {
                     m.end_tok = r.end_tok;
                     m.end_line = m.end_line.max(r.end_line);
+                    m.end_code = m.end_code.max(r.end_code);
                 }
             }
             _ => {

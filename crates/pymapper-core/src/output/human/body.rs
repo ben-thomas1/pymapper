@@ -7,7 +7,8 @@ use super::super::buf::push_u32;
 use super::super::lossy_tail;
 use super::super::style;
 use super::render::{Writer, has_symbol, pad};
-use super::{Item, other_copy};
+use super::Item;
+use crate::analysis::dupes::Details;
 use crate::rules::codes::{FORBIDDEN_IMPORT, INDEPENDENCE_VIOLATION, LAYER_VIOLATION};
 use crate::rules::{Arg, ArgKind, ArgResolver, Finding, SymbolId, reason_names};
 
@@ -162,46 +163,46 @@ impl Writer<'_, '_> {
         }
     }
 
-    /// File layout duplicate: `receipt_lines  ↔  services/invoice.py:1  invoice_lines  (12 lines)`.
+    /// File layout duplicate: `receipt_lines  ↔  services/invoice.py:1  invoice_lines  (11 code lines)`.
     pub(super) fn pair_body(&mut self, f: &Finding) {
-        if other_copy(self.r, f).is_none() {
+        let Some(details) = Details::from_finding(self.r.findings(), f) else {
             return self.plain(f);
-        }
+        };
         if has_symbol(f) {
             self.symbol_column(f, 0);
         }
-        self.pair_rest(f);
+        self.pair_rest(details);
     }
 
     /// Category layout duplicate (no file heading, so both locations):
-    /// `  services/pricing.py:39  receipt_lines  ↔  services/invoice.py:1  invoice_lines  (12 lines)`.
+    /// `  services/pricing.py:39  receipt_lines  ↔  services/invoice.py:1  invoice_lines  (11 code lines)`.
     pub(super) fn pair_line(&mut self, it: &Item) {
         let f = self.first(it);
         self.line.clear();
         self.line.extend_from_slice(b"  ");
         self.style.paint(&mut self.line, style::BOLD, self.r.path(f));
-        self.line_number(f.loc.line);
+        self.line_number(f.loc);
         self.line.extend_from_slice(b"  ");
-        if other_copy(self.r, f).is_none() {
-            self.plain(f);
-        } else {
+        if let Some(details) = Details::from_finding(self.r.findings(), f) {
             if has_symbol(f) {
                 self.symbol_column(f, 0);
             }
-            self.pair_rest(f);
+            self.pair_rest(details);
+        } else {
+            self.plain(f);
         }
         self.suffix(f);
     }
 
-    /// `↔  other/path.py:1  other_symbol  (12 lines)`.
-    fn pair_rest(&mut self, f: &Finding) {
-        let Some((file, line, _, sym)) = other_copy(self.r, f) else { return };
+    /// `↔  other/path.py:1  other_symbol  (11 code lines)`.
+    fn pair_rest(&mut self, d: Details) {
+        let (file, sym) = (d.other.file, d.other_symbol);
         self.line.extend_from_slice("↔  ".as_bytes());
         self.tmp.clear();
         self.r.ctx().write_path(file, &mut self.tmp);
         lossy_tail(&mut self.tmp, 0);
         self.style.paint(&mut self.line, style::BOLD, &self.tmp);
-        self.line_number(line);
+        self.line_number(d.other);
         if sym != SymbolId::NONE {
             self.line.extend_from_slice(b"  ");
             self.tmp.clear();
@@ -210,21 +211,30 @@ impl Writer<'_, '_> {
             let start = self.tmp.iter().position(|&b| b == b':').map_or(0, |c| c + 1);
             self.line.extend_from_slice(&self.tmp[start..]);
         }
-        if let Some(&Arg::U32(n)) = self.r.findings().args(f).first() {
-            self.line.extend_from_slice(b"  (");
-            push_u32(&mut self.line, n);
-            self.line.extend_from_slice(if n == 1 { b" line)" } else { b" lines)" });
+        self.line.extend_from_slice(b"  (");
+        push_u32(&mut self.line, d.code_lines);
+        if d.code_lines != d.other_lines {
+            self.line.extend_from_slice(b" and ");
+            push_u32(&mut self.line, d.other_lines);
         }
+        self.line.extend_from_slice(if d.code_lines == 1 && d.other_lines == 1 { b" code line)" } else { b" code lines)" });
     }
 
     /// `:line` (dim), nothing for 0.
-    fn line_number(&mut self, line: u32) {
-        if line == 0 {
+    fn line_number(&mut self, loc: crate::rules::Location) {
+        if loc.line == 0 {
             return;
         }
         self.style.open(&mut self.line, style::DIM);
         self.line.push(b':');
-        push_u32(&mut self.line, line);
+        if let Some((cell, local)) = self.r.cell_at(loc) {
+            self.line.extend_from_slice(b"cell ");
+            push_u32(&mut self.line, cell);
+            self.line.push(b':');
+            push_u32(&mut self.line, local);
+        } else {
+            push_u32(&mut self.line, loc.line);
+        }
         self.style.close(&mut self.line);
     }
 
