@@ -22,8 +22,7 @@
 //! - Imports inside a `try` block are reported before the following `except`
 //!   handlers are seen. To flag try/`ImportError` imports, a consumer records
 //!   the indices of imports emitted inside a `Try` block and patches them when
-//!   a following `Except` [`Visitor::block_enter`] names `ImportError` /
-//!   `ModuleNotFoundError`.
+//!   the first matching `Except` closes, after its exit statements are known.
 //! - `def_enter`/`def_exit`, `block_enter`/`block_exit` and
 //!   `lambda_enter`/`lambda_exit` are always balanced, even on malformed input.
 
@@ -173,6 +172,8 @@ pub struct Block<'a> {
     pub cond: IfCond,
     /// `Except`: `except*`.
     pub star: bool,
+    /// First handler explicitly catching a missing import.
+    pub catches_import: bool,
     /// `Except`: last names of the plain dotted names in the handler's type
     /// expression (`except (a.Error, OSError) as e` -> `[Error, OSError]`).
     /// Empty for a bare `except:`.
@@ -394,6 +395,10 @@ pub trait Visitor {
     /// true for the final `case` of a `match` (only meaningful for `Case`).
     #[inline(always)]
     fn block_exit(&mut self, kind: BlockKind, end: End, last_case: bool) {}
+
+    /// A raise, return, break or continue statement.
+    #[inline(always)]
+    fn exit_stmt(&mut self, keyword: Token) {}
 
     /// `type X[T] = ...` statement (PEP 695). Value expression events follow.
     #[inline(always)]

@@ -17,8 +17,8 @@
 //! ```
 //!
 //! Confidence follows the mapping ([`Mapping::confidence`]): 100 through installed metadata,
-//! 90 through the name table, 60 for a guess; an import guarded by `except ImportError` is an
-//! optional dependency and gets at most 50. A declared dependency that installs no importable
+//! 90 through the name table, 60 for a guess. An import with an ImportError fallback gets
+//! at most 50. A declared dependency that installs no importable
 //! name is a meta-package: what it requires directly counts as declared, and it is used when
 //! one of those is; otherwise (a command-line tool) it is reported as unused with confidence 50.
 //!
@@ -44,7 +44,7 @@ use crate::roots::{DistId, Distributions, Origin, ProjectUnits, Venv};
 use crate::rules::codes::{PRIVATE_IMPORT, TRANSITIVE_DEPENDENCY, UNDECLARED_DEPENDENCY, UNUSED_DEPENDENCY};
 use crate::rules::{Arg, ArgResolver, FileId, Findings, Location, RuleEngine, SymbolId};
 
-/// Confidence of an import guarded by `except ImportError` (an optional dependency).
+/// Confidence of an import with an ImportError fallback.
 const OPTIONAL_IMPORT_CONFIDENCE: u8 = 50;
 /// Confidence of PM602 for a distribution that installs no importable name.
 const NO_IMPORT_NAME_CONFIDENCE: u8 = 50;

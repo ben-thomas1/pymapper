@@ -16,13 +16,23 @@ const B_MAIN: u8 = 1 << 2;
 const B_TRY_IE: u8 = 1 << 3;
 const B_EXPECT_EXCEPTION: u8 = 1 << 4;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handler {
+    Other,
+    Import,
+    Escapes,
+    MayReturn,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     kind: BlockKind,
     /// Context flags inside this block.
     flags: u8,
-    /// `Try`: first import row (store-absolute) of the try body.
+    handler: Handler,
+    /// Try body import rows. Each handler saves the range across nested tries.
     imp_start: u32,
+    imp_end: u32,
 }
 
 /// An open def.
@@ -697,6 +707,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         let depth = self.sc.blocks.len();
         let mut flags = self.cur;
         let mut imp_start = 0;
+        let mut imp_end = 0;
+        let mut handler = Handler::Other;
         self.branch_pair = match b.kind {
             _ if !FULL => None,
             BlockKind::If if flags & B_COND == 0 && b.cond == IfCond::Other => Some((self.st.bindings.len(), 0)),
@@ -726,16 +738,12 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             }
             BlockKind::Except => {
                 flags |= B_COND;
-                let catches = b.except_names.iter().any(|&t| matches!(self.text(t), b"ImportError" | b"ModuleNotFoundError"));
-                if catches {
+                if let Some((d, s, e)) = self.last_try && d == depth {
+                    (imp_start, imp_end) = (s, e);
+                }
+                if b.catches_import {
                     flags |= B_TRY_IE;
-                    if let Some((d, s, e)) = self.last_try
-                        && d == depth
-                    {
-                        for f in &mut self.st.imports.flags[s as usize..e as usize] {
-                            *f |= import_flags::TRY_IMPORT_ERROR;
-                        }
-                    }
+                    handler = Handler::Import;
                 }
             }
             BlockKind::For
@@ -747,13 +755,55 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             BlockKind::With if self.last_exception > b.keyword.start => flags |= B_EXPECT_EXCEPTION,
             BlockKind::With | BlockKind::Match => {}
         }
-        self.sc.blocks.push(Frame { kind: b.kind, flags, imp_start });
+        self.sc.blocks.push(Frame { kind: b.kind, flags, handler, imp_start, imp_end });
         self.cur = flags;
     }
 
+    fn exit_stmt(&mut self, keyword: Token) {
+        use crate::lex::TokenKind as K;
+        if self.cur & B_TRY_IE == 0 {
+            return;
+        }
+        // A conditional raise does not make the failure inevitable. A
+        // possible earlier return can also bypass a later direct raise.
+        if keyword.kind == K::Raise {
+            if let Some(f) = self.sc.blocks.last_mut() && f.handler == Handler::Import {
+                f.handler = Handler::Escapes;
+            }
+        } else {
+            let start = self.sc.scopes.last().map_or(0, |s| s.blocks);
+            for f in self.sc.blocks[start..].iter_mut().rev() {
+                if keyword.kind != K::Return && matches!(f.kind, BlockKind::For | BlockKind::While) {
+                    break;
+                }
+                if f.handler == Handler::Import {
+                    f.handler = Handler::MayReturn;
+                }
+            }
+        }
+    }
+
     fn block_exit(&mut self, kind: BlockKind, _end: End, _last_case: bool) {
-        if let Some(f) = self.sc.blocks.pop() && f.kind == BlockKind::Try {
-            self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
+        if let Some(f) = self.sc.blocks.pop() {
+            if f.kind == BlockKind::Try {
+                self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
+            } else if f.kind == BlockKind::Except {
+                self.last_try = Some((self.sc.blocks.len(), f.imp_start, f.imp_end));
+                if f.handler != Handler::Other {
+                    // A deliberate availability probe uses the import even if
+                    // the failure propagates and the dependency is required.
+                    let flag = if f.handler == Handler::Escapes { import_flags::NAME_USE } else { import_flags::TRY_IMPORT_ERROR };
+                    for row in f.imp_start as usize..f.imp_end as usize {
+                        let mut scope = self.st.imports.scope[row];
+                        while scope != self.scope() && self.def_kind(scope) == DefKind::Class {
+                            scope = self.st.defs.parent[(self.base.defs + scope) as usize];
+                        }
+                        if scope == self.scope() {
+                            self.st.imports.flags[row] |= flag;
+                        }
+                    }
+                }
+            }
         }
         while self.sc.conditional.last().is_some_and(|v| v.0 > self.sc.blocks.len()) {
             self.sc.conditional.pop();

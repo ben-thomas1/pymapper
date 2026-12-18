@@ -226,6 +226,20 @@ fn transitive_rule_replaces_undeclared_when_enabled() {
 }
 
 #[test]
+fn rethrow_requires_the_dependency_but_keeps_the_probe() {
+    let p = Project::new("rethrow");
+    p.file("pyproject.toml", "[project]\nname='app'\ndependencies=[]\n")
+        .file("app.py", "try: import yaml\nexcept ImportError: raise\n");
+    let r = p.run(&["--select", "PM601,PM405"]);
+    r.expect_code(1);
+    assert!(r.stdout.contains("PM601") && r.stdout.contains("confidence 90") && !r.stdout.contains("PM405"), "{}", r.stdout);
+    p.file("app.py", "try: import yaml\nexcept ImportError: pass\n");
+    p.run(&["--select", "PM601,PM405"]).expect_code(0);
+    let r = p.run(&["--select", "PM601", "--confidence", "0"]);
+    assert!(r.stdout.contains("confidence 50"), "{}", r.stdout);
+}
+
+#[test]
 fn literal_loads_are_attributed_to_the_provider() {
     let p = Project::new("literal-provider");
     p.file("pyproject.toml", "[project]\nname='app'\ndependencies=[]\n")

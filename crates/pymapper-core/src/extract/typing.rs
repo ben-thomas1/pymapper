@@ -14,9 +14,22 @@ pub(super) enum Binding {
     ImportModule,
     Builtins,
     ImportBuiltin,
+    ImportError,
+    BroadError,
     Execute,
     Snippet(Token),
     Other,
+}
+
+pub(super) fn builtin(name: &[u8]) -> Binding {
+    match name {
+        b"print" => Binding::Print,
+        b"__import__" => Binding::ImportBuiltin,
+        b"exec" => Binding::Execute,
+        b"ImportError" | b"ModuleNotFoundError" => Binding::ImportError,
+        b"Exception" | b"BaseException" => Binding::BroadError,
+        _ => Binding::Other,
+    }
 }
 
 fn member(name: &[u8]) -> Binding {
@@ -70,11 +83,9 @@ impl<'src> Typing<'src> {
             }
         }
         match name {
-            b"print" => Binding::Print,
-            b"__import__" => Binding::ImportBuiltin,
-            b"exec" => Binding::Execute,
             b"typing" | b"typing_extensions" => Binding::Module,
-            _ => member(name),
+            b"TYPE_CHECKING" | b"overload" | b"Protocol" => member(name),
+            _ => builtin(name),
         }
     }
 
@@ -85,7 +96,8 @@ impl<'src> Typing<'src> {
     #[inline]
     pub fn bind(&mut self, name: &'src [u8], binding: Binding) {
         let binding = if self.bindings.len() >= 64 && matches!(binding, Binding::ImportLib | Binding::ImportModule
-            | Binding::ImportBuiltin | Binding::Builtins | Binding::Execute | Binding::Snippet(_))
+            | Binding::ImportBuiltin | Binding::Builtins | Binding::Execute | Binding::Snippet(_)
+            | Binding::ImportError | Binding::BroadError)
         {
             Binding::Other
         } else {
@@ -107,12 +119,7 @@ impl<'src> Typing<'src> {
                 Some(b"import_module") => Binding::ImportModule,
                 _ => Binding::Other,
             },
-            [m] if level == 0 && m.text(src) == b"builtins" => match name.map(|n| n.text(src)) {
-                None => Binding::Builtins,
-                Some(b"__import__") => Binding::ImportBuiltin,
-                Some(b"exec") => Binding::Execute,
-                _ => Binding::Other,
-            },
+            [m] if level == 0 && m.text(src) == b"builtins" => name.map_or(Binding::Builtins, |n| builtin(n.text(src))),
             _ => Binding::Other,
         };
         self.bind(bound.text(src), binding);

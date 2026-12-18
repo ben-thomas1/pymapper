@@ -196,8 +196,14 @@ Only absolute imports are mapped (relative imports are first-party). For each im
 
 The confidence of PM601, PM602 and PM604 says which step answered: 100 for installed metadata,
 90 for the table, 60 for a guess (below the default gate of 80, so a project without a venv
-only sees the table's answers by default). An import guarded by `except ImportError` is an
-optional dependency: at most 50. A declared dependency that installs no importable name (a
+only sees the table's answers by default). A fallback for `ImportError` or
+`ModuleNotFoundError` caps confidence at 50. If the first matching handler
+raises directly, the dependency remains required. Conditional raises and
+possible earlier returns can still allow recovery. A broad `except Exception`
+alone does not make an import optional. Pymapper keeps deliberate import
+probes out of PM405 even when they rethrow.
+
+A declared dependency that installs no importable name (a
 command-line tool, a meta-package none of whose requirements is imported) is reported unused
 with confidence 50; one that is not
 installed is matched by its table entries and its guessed import name (`attrs`: `attr` and
