@@ -6,9 +6,6 @@ use anyhow::bail;
 
 pub const STDLIB_ENV: &str = "PYMAPPER_STDLIB";
 pub const VENV_ENV: &str = "PYMAPPER_VENV";
-pub const DEFAULT_STDLIB: &str =
-    "sample_python/cpython";
-pub const DEFAULT_VENV: &str = "sample_python/site-packages";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Corpus {
@@ -20,11 +17,13 @@ pub struct Corpus {
 
 /// Built-in corpora in report order. `env` looks up an environment variable.
 pub fn builtin(repo_root: &Path, env: impl Fn(&str) -> Option<String>) -> Vec<Corpus> {
-    let from_env = |key: &str, default: &str| PathBuf::from(env(key).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned()));
+    let from_env = |key: &str, default: &str| {
+        env(key).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| repo_root.join(default))
+    };
     vec![
         Corpus { name: "tests".to_owned(), root: repo_root.join("tests"), hint: None },
-        Corpus { name: "stdlib".to_owned(), root: from_env(STDLIB_ENV, DEFAULT_STDLIB), hint: Some(STDLIB_ENV) },
-        Corpus { name: "venv".to_owned(), root: from_env(VENV_ENV, DEFAULT_VENV), hint: Some(VENV_ENV) },
+        Corpus { name: "stdlib".to_owned(), root: from_env(STDLIB_ENV, "sample_python/cpython"), hint: Some(STDLIB_ENV) },
+        Corpus { name: "venv".to_owned(), root: from_env(VENV_ENV, "sample_python/site-packages"), hint: Some(VENV_ENV) },
     ]
 }
 
@@ -73,8 +72,8 @@ mod tests {
         let names: Vec<&str> = b.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["tests", "stdlib", "venv"]);
         assert_eq!(b[0].root, Path::new("/repo/tests"));
-        assert_eq!(b[1].root, Path::new(DEFAULT_STDLIB));
-        assert_eq!(b[2].root, Path::new(DEFAULT_VENV));
+        assert_eq!(b[1].root, Path::new("/repo/sample_python/cpython"));
+        assert_eq!(b[2].root, Path::new("/repo/sample_python/site-packages"));
     }
 
     #[test]
@@ -86,7 +85,7 @@ mod tests {
         };
         let b = builtin(Path::new("/repo"), env);
         assert_eq!(b[1].root, Path::new("/opt/py/lib"));
-        assert_eq!(b[2].root, Path::new(DEFAULT_VENV));
+        assert_eq!(b[2].root, Path::new("/repo/sample_python/site-packages"));
     }
 
     #[test]

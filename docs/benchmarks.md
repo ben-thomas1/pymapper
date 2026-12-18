@@ -73,6 +73,11 @@ time pymapper -C "$PROJECT" check --stats >/dev/null
 
 ## Corpora
 
+Set `PYMAPPER_STDLIB` to a Python standard library and `PYMAPPER_VENV` to
+a site-packages directory for reproducible external runs. The ignored
+stdlib tests use the same stdlib setting. Historical measurements use
+anonymised names for private workspaces and symbols.
+
 | name     | root                                                       | override          |
 |----------|------------------------------------------------------------|-------------------|
 | `tests`  | `tests/` in this repository                                | -                 |
@@ -1145,10 +1150,10 @@ Corpora:
 
 - `stdlib`: CPython 3.13.5 `lib/python3.13` checked as a first-party project (630 files,
   305k LOC, 11 MB; this install has no `test` package and its `site-packages` is excluded).
-- `venv`: the `workspace` venv's site-packages (60,529 files, 17.0M LOC, 650 MB) checked as
+- `venv`: the workspace venv’s site-packages (60,529 files, 17.0M LOC, 650 MB) checked as
   first-party code through a config with `src` = `paths` = the site-packages directory,
   `exclude = ["__pycache__"]`, `respect-gitignore = false`: every analysis runs over 17M LOC.
-- `workspace`: the `workspace` project itself (1,803 first-party files, 478k LOC), alone and with
+- `workspace`: the project itself (1,803 first-party files, 478k LOC), alone and with
   `--deps --stdlib` (63,017 files, 17.8M LOC: third-party code from `RECORD` lists, the stdlib
   walked; analyses report first-party code only).
 
@@ -1573,7 +1578,7 @@ quiet, 300 ms max).
 - **Linux (inotify)** compiles and passes clippy for `x86_64-unknown-linux-gnu` but was not
   measured or run here (no Linux machine); its delivery is immediate (no daemon in between).
 
-End to end, `pymapper check --watch` (release build) on a copy of workspace's first-party
+End to end, `pymapper check --watch` (release build) on a copy of the workspace's first-party
 code (1,850 files), 12 writes (6 files edited and restored), timed from the write to the status
 line after the report:
 

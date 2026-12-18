@@ -735,24 +735,12 @@ fn random_edits_on_corpus_match_full_rebuild() {
     }
 }
 
-/// The stdlib of the benchmark interpreter (`PYMAPPER_STDLIB` overrides it).
-fn stdlib() -> Option<PathBuf> {
-    let p = match std::env::var_os("PYMAPPER_STDLIB") {
-        Some(p) => PathBuf::from(p),
-        None => PathBuf::from(std::env::var_os("HOME")?).join("sample_python/cpython"),
-    };
-    p.is_dir().then_some(p)
-}
-
 /// Slow (a full stdlib rebuild per step): `cargo test --release -p pymapper-core --lib
 /// incremental -- --ignored`.
 #[test]
 #[ignore]
 fn random_edits_on_stdlib_match_full_rebuild() {
-    let Some(dir) = stdlib() else {
-        eprintln!("stdlib not found; skipped");
-        return;
-    };
+    let Some(dir) = crate::test_stdlib() else { return };
     {
         let p = Program::load(inputs(&dir), Attribution::new(), true);
         let ix = crate::index::load(inputs(&dir));
@@ -877,7 +865,7 @@ fn unlisted_changes_keep_old_facts() {
 #[test]
 #[ignore]
 fn probe_stdlib_update() {
-    let Some(dir) = stdlib() else { return };
+    let Some(dir) = crate::test_stdlib() else { return };
     let tmp = TempDir::new("probe");
     copy_tree(&dir, tmp.path());
     let mut prog = full(tmp.path());

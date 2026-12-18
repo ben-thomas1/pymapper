@@ -24,3 +24,16 @@ pub mod rules;
 pub mod timing;
 pub mod walk;
 pub mod watch;
+
+#[cfg(test)]
+fn test_stdlib() -> Option<std::path::PathBuf> {
+    let root = std::env::var_os("PYMAPPER_STDLIB")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample_python/cpython"));
+    if !root.is_dir() {
+        eprintln!("skipping stdlib test, set PYMAPPER_STDLIB to a Python standard library");
+        return None;
+    }
+    Some(root)
+}

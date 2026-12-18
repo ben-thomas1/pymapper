@@ -797,19 +797,13 @@ fn empty_index() {
     assert_eq!(fx.imp.all_module_edges().count(), 0);
 }
 
-/// Real-world run: the stdlib (`PYMAPPER_STDLIB`, else the default path of docs/design.md)
+/// Real-world run: the stdlib (`PYMAPPER_STDLIB`)
 /// resolves deterministically, and nearly every import of it resolves to stdlib code. Slow in
 /// debug builds: `cargo test --release -p pymapper-core stdlib_ -- --ignored`.
 #[test]
 #[ignore]
 fn stdlib_imports_resolve() {
-    let root = std::env::var_os("PYMAPPER_STDLIB").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("sample_python/cpython")
-    });
-    if !root.is_dir() {
-        eprintln!("skipping: {} not found", root.display());
-        return;
-    }
+    let Some(root) = crate::test_stdlib() else { return };
     let mut attr = Attribution::new();
     attr.add_stdlib_dir(&root);
     let many = fixture_threads_with(&root, 14, &attr);

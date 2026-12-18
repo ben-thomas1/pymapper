@@ -700,19 +700,13 @@ fn loader_fingerprints_first_party_files_only_when_enabled() {
     let _ = std::fs::remove_dir_all(dir2);
 }
 
-/// Same on the stdlib (`PYMAPPER_STDLIB`, else the path of docs/design.md); files with parser
+/// Same on the stdlib (`PYMAPPER_STDLIB`); files with parser
 /// diagnostics may differ (error recovery re-scans), every other file must agree.
 /// `cargo test --release -p pymapper-core dupes_stdlib -- --ignored`
 #[test]
 #[ignore]
 fn dupes_stdlib_parser_and_lexer_streams_agree() {
-    let root = std::env::var_os("PYMAPPER_STDLIB").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("sample_python/cpython")
-    });
-    if !root.is_dir() {
-        eprintln!("skipping: {} not found", root.display());
-        return;
-    }
+    let Some(root) = crate::test_stdlib() else { return };
     let params = DupesParams::default();
     let mut differ = Vec::new();
     let mut files = 0;

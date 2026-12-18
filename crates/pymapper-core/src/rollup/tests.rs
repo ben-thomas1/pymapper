@@ -416,18 +416,12 @@ fn generated_project_matches_reference() {
     }
 }
 
-/// The brute-force comparisons on the stdlib (PYMAPPER_STDLIB or the pinned interpreter):
+/// The brute-force comparisons on the stdlib (`PYMAPPER_STDLIB`):
 /// `cargo test --release -p pymapper-core stdlib_rollup -- --ignored --nocapture`.
 #[test]
 #[ignore = "needs a CPython stdlib; slow in debug"]
 fn stdlib_rollup_matches_reference() {
-    let root = std::env::var_os("PYMAPPER_STDLIB").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("sample_python/cpython")
-    });
-    if !root.is_dir() {
-        eprintln!("skipping: {} not found", root.display());
-        return;
-    }
+    let Some(root) = crate::test_stdlib() else { return };
     let f = load_dir(&root, Origin::Stdlib);
     let r = f.rollup();
     eprintln!("{:?}", r.stats());

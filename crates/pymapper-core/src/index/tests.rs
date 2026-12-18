@@ -254,19 +254,12 @@ fn corpus_invariants_and_determinism() {
     assert!(ix.heap_bytes() > 0);
 }
 
-/// Real-world determinism and invariants: the stdlib (`PYMAPPER_STDLIB`, else the default path
-/// of docs/design.md) loaded on 1 and on many threads must give identical indexes. Slow in
-/// debug builds: `cargo test --release -p pymapper-core stdlib_ -- --ignored`.
+/// Real-world determinism and invariants: loading `PYMAPPER_STDLIB` on one or many threads must
+/// give identical indexes. Slow in debug builds: `cargo test --release -p pymapper-core stdlib_ -- --ignored`.
 #[test]
 #[ignore]
 fn stdlib_deterministic_and_consistent() {
-    let root = std::env::var_os("PYMAPPER_STDLIB").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("sample_python/cpython")
-    });
-    if !root.is_dir() {
-        eprintln!("skipping: {} not found", root.display());
-        return;
-    }
+    let Some(root) = crate::test_stdlib() else { return };
     let many = load_dir_threads(&root, 14);
     check_invariants(&many);
     // Spot checks when the root is a stdlib (the variable may point at any tree).

@@ -872,18 +872,12 @@ def use(ks):
     assert_eq!(fx.row("mod", "k.only_here"), "possible unique-method");
 }
 
-/// The stdlib as one root (`PYMAPPER_STDLIB` overrides the path). Prints the outcome shares;
+/// The stdlib as one root (`PYMAPPER_STDLIB`). Prints the outcome shares;
 /// `PYMAPPER_DEBUG_CALLS=<reason>` also prints the most common chains with that reason.
 #[test]
 #[ignore = "needs a local CPython stdlib"]
 fn stdlib_calls_resolve() {
-    let root = std::env::var_os("PYMAPPER_STDLIB").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from("sample_python/cpython")
-    });
-    if !root.is_dir() {
-        eprintln!("skipping: {} not found", root.display());
-        return;
-    }
+    let Some(root) = crate::test_stdlib() else { return };
     let w = walk(&[root.as_path()], &WalkOptions::everything());
     let ix = load(Inputs::from_root_dir(&root, &w.files, Origin::Stdlib, b"stdlib"));
     let mut attr = Attribution::new();
