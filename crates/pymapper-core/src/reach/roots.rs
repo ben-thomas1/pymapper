@@ -3,6 +3,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use crate::analysis::testfiles::is_test_file;
 use crate::config::{EntrypointMatcher, Mode};
 use crate::extract::facts::{DefKind, FileView, def_flags, file_flags, import_flags};
 use crate::index::{FileId, Index, NodeId, NodeKind};
@@ -44,13 +45,10 @@ pub struct RootOptions<'a> {
     pub modules: bool,
     /// `__main__` guards and `__main__` modules.
     pub main: bool,
-    /// Tests: test files (`test_*.py`, `*_test.py`, `test.py`, `conftest.py`, anything under
-    /// a `test` / `tests` package) and in them functions and methods named `test*`, classes named
+    /// Test files ([`is_test_file`]) and in them functions and methods named `test*`, classes named
     /// `Test*`, unittest / pytest hooks, and every module-level function of `conftest.py`
     /// (fixtures and hooks are found by name). Deliberately lenient: `test*` methods of any
-    /// class of a test file are roots, not only of `Test*` / `unittest.TestCase` classes, and
-    /// a package named `test` / `tests` at any level above the module makes a test file (the
-    /// distribution, depth 0, is not checked).
+    /// class of a test file are roots, not only of `Test*` / `unittest.TestCase` classes.
     pub tests: bool,
     /// Library mode: the public API is live (see [`roots`]); with `modes`, only in the files
     /// of library-mode units.
@@ -117,20 +115,21 @@ fn is_main_file(ix: &Index, f: FileId) -> bool {
 }
 
 /// Directories whose `__main__` guards are helpers, not the entry points of a package.
-const HELPER_DIRS: &[&[u8]] = &[b"scripts", b"tools", b"examples", b"docs", b"benchmarks"];
+const HELPER_DIRS: &[&[u8]] = &[
+    b"scripts", b"tools", b"examples", b"docs", b"benchmarks",
+    // Test helpers can live above an import root, outside the dotted module name.
+    b"tests", b"test", b"testing", b"conftest",
+];
 
 /// Whether the `__main__` guard / module of file `f` is a plausible entry point for
-/// `mode = "auto"`: no segment of its path below `unit_dir` (the module path without a unit
-/// directory) is a test directory or file (`tests`, `test`, `testing`, `test_*`,
-/// `conftest.py`) or private (leading `_`, dunders such as `__main__` excepted), and no
-/// directory is a helper directory (`scripts`, `tools`, `examples`, `docs`, `benchmarks`).
+/// `mode = "auto"`: exclude test files, private segments below `unit_dir` (the module path
+/// without a unit directory, dunders such as `__main__` excepted) and helper directories.
 pub fn plausible_entry(ix: &Index, f: FileId, unit_dir: Option<&[u8]>) -> bool {
+    if is_test_file(ix, f) {
+        return false;
+    }
     let bad_seg = |seg: &[u8], dir: bool| {
-        let private = seg.starts_with(b"_") && !(seg.len() > 4 && seg.starts_with(b"__") && seg.ends_with(b"__"));
-        private
-            || matches!(seg, b"tests" | b"test" | b"testing" | b"conftest")
-            || seg.starts_with(b"test_")
-            || (dir && HELPER_DIRS.contains(&seg))
+        (seg.starts_with(b"_") && !is_dunder(seg)) || (dir && (seg.starts_with(b"test_") || HELPER_DIRS.contains(&seg)))
     };
     match unit_dir {
         Some(dir) => {
@@ -572,17 +571,6 @@ fn module_is_public(ix: &Index, m: NodeId) -> bool {
     })
 }
 
-/// A test module: `test_*`, `*_test`, `test`, `tests`, `conftest`, or below a `test` /
-/// `tests` package.
-fn is_test_module(ix: &Index, m: NodeId) -> bool {
-    let name = ix.name(m);
-    if name.starts_with(b"test_") || name.ends_with(b"_test") || matches!(name, b"test" | b"tests" | b"conftest") {
-        return true;
-    }
-    let d = ix.depth(m);
-    (1..d).any(|k| matches!(ix.name(ix.ancestor_at(m, k)), b"test" | b"tests"))
-}
-
 /// Joins a name chain with `.` into `buf` (appending).
 fn push_dotted(ix: &Index, chain: &[Sym], buf: &mut Vec<u8>) {
     for (i, &s) in chain.iter().enumerate() {
@@ -616,7 +604,7 @@ fn file_roots(
     if opts.main && (ff.has(file_flags::MAIN_GUARD) || mname == b"__main__") {
         set.add(m, root_kind::MAIN);
     }
-    let test_file = opts.tests && is_test_module(ix, m);
+    let test_file = opts.tests && is_test_file(ix, f);
     let conftest = test_file && mname == b"conftest";
     if test_file {
         // The test runner imports test modules.
