@@ -35,6 +35,7 @@ pub(super) fn to_toml(c: &Config) -> String {
         w.path("baseline", v);
     }
     w.strs("presets", c.presets.iter().map(|p| p.as_str()));
+    w.raw("auto-presets", c.auto_presets);
 
     if !c.unit_modes.is_empty() {
         w.out.push_str("\n[unit-modes]\n");

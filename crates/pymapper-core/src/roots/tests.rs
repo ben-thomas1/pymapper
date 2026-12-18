@@ -116,6 +116,10 @@ fn pyproject_hints() {
 [project]
 name = "My.Project"
 requires-python = ">=3.11"
+dependencies = ["FastAPI[all]>=0.1", "pydantic", "flask-lookalike"]
+
+[dependency-groups]
+dev = ["pytest", "fastapi"]
 
 [tool.setuptools.package-dir]
 "" = "lib"
@@ -125,6 +129,9 @@ where = ["src", "lib"]
 
 [tool.poetry]
 packages = [{ include = "foo", from = "poetry_src" }, { include = "bar" }]
+
+[tool.poetry.dependencies]
+click = "^8"
 
 [tool.hatch.build.targets.wheel]
 packages = ["hatch_src/pkg", "toplevel"]
@@ -140,6 +147,8 @@ python-source = "python"
 "#;
     let info = parse_pyproject(text).expect("valid");
     assert_eq!(info.name.as_deref(), Some("My.Project"));
+    use crate::config::Preset;
+    assert_eq!(info.presets, [Preset::Fastapi, Preset::Pydantic, Preset::Pytest, Preset::Click]);
     assert_eq!(info.requires_python, Some(v(11)));
     let dirs: Vec<_> = info.source_dirs.iter().map(|p| p.to_str().expect("utf-8")).collect();
     assert_eq!(dirs, ["lib", "src", "poetry_src", "hatch_src", ".", "uvroot", "pdm_src", "python"]);

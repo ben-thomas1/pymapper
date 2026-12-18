@@ -608,6 +608,64 @@ if __name__ == '__main__':
 }
 
 #[test]
+fn inferred_presets_require_the_unit_dependency_and_the_framework_receiver() {
+    let dir = temp_dir("presets");
+    write_files(&dir, &[
+        ("api/pyproject.toml", "[project]\ndependencies=['FastAPI[all]>=0.1', 'pydantic']\n[project.optional-dependencies]\ncli=['click']\n"),
+        ("api/endpoints.py", "from fastapi import APIRouter\nrouter = APIRouter()\n"),
+        ("api/routes.py", r#"
+from fastapi import FastAPI as Make
+from api.endpoints import router
+from pydantic import BaseModel, field_validator as check
+from click import command as expose
+from unrelated import Other
+app = Make()
+fake = Other()
+@app.get('/')
+def index(): pass
+@router.post('/')
+def submit(): pass
+@fake.get('/')
+def lookalike(): pass
+@expose()
+def cli(): pass
+class Live(BaseModel):
+    @check('x')
+    def validate_x(cls, x): return x
+class Dead(BaseModel):
+    @check('y')
+    def validate_y(cls, y): return y
+def nested(app):
+    @app.get('/')
+    def shadowed(): pass
+Live()
+nested(fake)
+"#),
+        ("api/test_views.py", "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/')\ndef route(): pass\n"),
+        ("other.py", "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/')\ndef other(): pass\n"),
+    ]);
+    let mut projects = crate::walk::PathList::default();
+    projects.push(dir.join("api/pyproject.toml").as_os_str().as_bytes()).unwrap();
+    let (units, diagnostics) = ProjectUnits::discover(&dir, None, &projects);
+    assert!(diagnostics.is_empty());
+    let f = load_dir(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    let opts = DeadCodeOptions { units: Some(&units), ..app_opts() };
+    let (dc, _) = collect(&f, &opts);
+    for q in ["api.routes:index", "api.routes:submit", "api.routes:cli", "api.routes:Live.validate_x", "api.test_views:route"] {
+        assert_eq!(dc.level(f.node(q)), level::LIVE, "{q}");
+    }
+    for q in ["api.routes:lookalike", "api.routes:nested.shadowed", "other:other"] {
+        assert_eq!(dc.why(f.node(q)), Why::Decorated, "{q}");
+    }
+    assert_eq!(dc.level(f.node("api.routes:Dead.validate_y")), 0);
+    let (prod, _) = collect(&f, &DeadCodeOptions { production_only: true, ..opts });
+    assert_eq!(prod.roots().kind(f.node("api.test_views:route")), 0);
+    let (manual, _) = collect(&f, &DeadCodeOptions { auto_presets: false, ..opts });
+    assert_eq!(manual.why(f.node("api.routes:index")), Why::Decorated);
+}
+
+#[test]
 fn pydantic_preset_keeps_validators_of_used_models_only() {
     let f = fx(&[(
         "models.py",

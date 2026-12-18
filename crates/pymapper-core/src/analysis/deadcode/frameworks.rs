@@ -7,19 +7,36 @@ use crate::intern::Sym;
 use crate::resolve::{Classes, Global, Imports, class_flags};
 use crate::roots::Origin;
 
+mod automatic;
+pub(super) use automatic::infer;
+
 /// Expand the head through the written import. This works even for unloaded
 /// modules and for lazy package exports such as pydantic.BaseModel.
-fn imported(ix: &Index, imp: &Imports, mut f: FileId, chain: &[Sym], buf: &mut Vec<u8>) -> bool {
-    buf.clear();
-    let Some((&head, mut tail)) = chain.split_first() else { return false };
+fn imported(ix: &Index, imp: &Imports, f: FileId, chain: &[Sym], buf: &mut Vec<u8>) -> bool {
+    let Some((&head, tail)) = chain.split_first() else { return false };
     let Some(row) = imp.global_import(f, head) else { return false };
-    let mut row = row as usize;
+    import_path(ix, imp, f, row as usize, tail, buf, |_| true)
+}
+
+fn import_path(
+    ix: &Index,
+    imp: &Imports,
+    mut f: FileId,
+    mut row: usize,
+    mut tail: &[Sym],
+    buf: &mut Vec<u8>,
+    include: impl Fn(FileId) -> bool,
+) -> bool {
+    buf.clear();
     let st = &ix.facts().imports;
     // Local re-exports are common. Stop at an actual local definition and
     // bound the walk even when the import graph contains a cycle.
     for _ in 0..8 {
         let m = imp.module_node(row);
         if m != NONE && let Some(owner) = ix.file(m) && ix.file_origin(owner) == Origin::FirstParty {
+            if !include(owner) {
+                return false;
+            }
             if let Some(via) = imp.via(row) && ix.file_facts(owner).imports.range().contains(&(via as usize)) {
                 row = via as usize;
             } else if let Some((&member, rest)) = tail.split_first()

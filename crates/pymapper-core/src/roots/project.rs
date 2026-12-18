@@ -9,7 +9,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::is_identifier;
 use super::pyvenv::parse_version_prefix;
-use crate::config::{PYPROJECT_FILE, PythonVersion, STANDALONE_FILE, normalize};
+use crate::config::{PYPROJECT_FILE, Preset, PythonVersion, STANDALONE_FILE, normalize};
 
 /// The project root for a run that starts in the directory `start` (absolute, normalised),
 /// independent of how deep below the root `start` is. Walking up from `start` (inclusive):
@@ -75,6 +75,8 @@ pub struct PyprojectInfo {
     /// `[project.gui-scripts]`: commands, i.e. an application (plugin entry-point groups are
     /// roots too, but libraries declare them).
     pub app_scripts: u32,
+    /// Frameworks named in the unit's dependency declarations.
+    pub presets: Vec<Preset>,
 }
 
 type Table<'i> = DeTable<'i>;
@@ -112,7 +114,7 @@ fn array<'a, 'i>(v: Option<&'a DeValue<'i>>) -> &'a [Spanned<DeValue<'i>>] {
 pub fn parse_pyproject(text: &str) -> Option<PyprojectInfo> {
     let doc = DeTable::parse(text).ok()?;
     let doc = doc.get_ref();
-    let mut info = PyprojectInfo::default();
+    let mut info = PyprojectInfo { presets: crate::deps::framework_presets(doc), ..PyprojectInfo::default() };
     if let Some(project) = table(doc, &["project"]) {
         info.name = string(get(project, "name")).map(str::to_owned);
         info.requires_python = string(get(project, "requires-python")).and_then(requires_python_floor);

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use toml::de::{DeTable, DeValue};
 
-use crate::config::PYPROJECT_FILE;
+use crate::config::{PYPROJECT_FILE, Preset};
 use crate::index::NONE;
 use crate::intern::{FxHashMap, Interner, Sym};
 use crate::roots::{ProjectUnits, normalize_name};
@@ -330,6 +330,91 @@ fn as_str<'a>(v: &'a DeValue<'_>) -> Option<&'a str> {
     }
 }
 
+enum Source<'a, 'i> {
+    Array(&'a Spanned<DeValue<'i>>),
+    Poetry(&'a Table<'i>),
+}
+
+/// Visit dependency declarations in the same order for project discovery and PM6.
+fn sources(doc: &Table<'_>, mut visit: impl FnMut(Source<'_, '_>, DepKind)) {
+    if let Some(project) = table(doc, &["project"]) {
+        if let Some(v) = get(project, "dependencies") {
+            visit(Source::Array(v), DepKind::Main);
+        }
+        if let Some(extras) = table(project, &["optional-dependencies"]) {
+            for (_, group) in extras.iter() {
+                visit(Source::Array(group), DepKind::Optional);
+            }
+        }
+    }
+    if let Some(groups) = table(doc, &["dependency-groups"]) {
+        for (_, group) in groups.iter() {
+            // {include-group = "..."} entries are tables. The included group is read too.
+            visit(Source::Array(group), DepKind::Group);
+        }
+    }
+    if let Some(uv) = table(doc, &["tool", "uv"]) && let Some(v) = get(uv, "dev-dependencies") {
+        visit(Source::Array(v), DepKind::Group);
+    }
+    if let Some(pdm) = table(doc, &["tool", "pdm", "dev-dependencies"]) {
+        for (_, group) in pdm.iter() {
+            visit(Source::Array(group), DepKind::Group);
+        }
+    }
+    if let Some(poetry) = table(doc, &["tool", "poetry"]) {
+        if let Some(main) = table(poetry, &["dependencies"]) {
+            visit(Source::Poetry(main), DepKind::Main);
+        }
+        if let Some(dev) = table(poetry, &["dev-dependencies"]) {
+            visit(Source::Poetry(dev), DepKind::Group);
+        }
+        if let Some(groups) = table(poetry, &["group"]) {
+            for (_, g) in groups.iter() {
+                if let DeValue::Table(g) = g.get_ref() && let Some(deps) = table(g, &["dependencies"]) {
+                    visit(Source::Poetry(deps), DepKind::Group);
+                }
+            }
+        }
+    }
+}
+
+/// Only retain names with matching framework conventions during discovery.
+/// Use the already parsed project document, without building PM6's tables.
+pub(crate) fn framework_presets(doc: &Table<'_>) -> Vec<Preset> {
+    let mut presets = Vec::new();
+    let mut add = |name: &str| {
+        let preset = if name.eq_ignore_ascii_case("starlette") {
+            Preset::Fastapi
+        } else if name.eq_ignore_ascii_case("pytest-asyncio") || name.eq_ignore_ascii_case("pytest_asyncio") {
+            Preset::Pytest
+        } else if let Some(&p) = Preset::ALL.iter().find(|p| name.eq_ignore_ascii_case(p.as_str())) {
+            p
+        } else {
+            return;
+        };
+        if !presets.contains(&preset) {
+            presets.push(preset);
+        }
+    };
+    sources(doc, |source, _| match source {
+        Source::Array(v) => {
+            if let DeValue::Array(items) = v.get_ref() {
+                for item in items {
+                    if let Some((name, _)) = as_str(item.get_ref()).and_then(parse_requirement) {
+                        add(name);
+                    }
+                }
+            }
+        }
+        Source::Poetry(t) => {
+            for (k, _) in t.iter() {
+                add(k.get_ref());
+            }
+        }
+    });
+    presets
+}
+
 /// One `pyproject.toml` being parsed into the shared tables.
 struct Parser<'p> {
     names: &'p mut Interner,
@@ -360,61 +445,26 @@ impl Parser<'_> {
                     }
                 }
             }
-            if let Some(v) = get(project, "dependencies") {
-                self.array(v, DepKind::Main);
-            }
-            if let Some(v) = get(project, "optional-dependencies")
-                && let DeValue::Table(extras) = v.get_ref()
-            {
-                for (_, group) in extras.iter() {
-                    self.array(group, DepKind::Optional);
-                }
-            }
         }
-        if let Some(groups) = table(doc, &["dependency-groups"]) {
-            for (_, group) in groups.iter() {
-                // `{include-group = "..."}` entries are tables: the included group is read too.
-                self.array(group, DepKind::Group);
-            }
-        }
-        if let Some(uv) = table(doc, &["tool", "uv"]) {
-            if let Some(v) = get(uv, "dev-dependencies") {
-                self.array(v, DepKind::Group);
-            }
-            unit.workspace_root = table(uv, &["workspace"]).is_some();
-        }
-        if let Some(pdm) = table(doc, &["tool", "pdm", "dev-dependencies"]) {
-            for (_, group) in pdm.iter() {
-                self.array(group, DepKind::Group);
-            }
-        }
+        unit.workspace_root = table(doc, &["tool", "uv", "workspace"]).is_some();
         if let Some(poetry) = table(doc, &["tool", "poetry"]) {
             if unit.project.is_none()
                 && let Some(name) = get(poetry, "name").and_then(|v| as_str(v.get_ref()))
             {
                 unit.project = Some(self.norm(name.as_bytes()));
             }
-            if let Some(main) = table(poetry, &["dependencies"]) {
+            if table(poetry, &["dependencies"]).is_some() {
                 declares = true;
-                self.poetry(main, DepKind::Main);
                 // Poetry 2: `[project] dynamic = ["dependencies"]` with the list kept here.
                 if unit.status == DeclStatus::Dynamic {
                     unit.status = DeclStatus::Declared;
                 }
             }
-            if let Some(dev) = table(poetry, &["dev-dependencies"]) {
-                self.poetry(dev, DepKind::Group);
-            }
-            if let Some(groups) = table(poetry, &["group"]) {
-                for (_, g) in groups.iter() {
-                    if let DeValue::Table(g) = g.get_ref()
-                        && let Some(deps) = table(g, &["dependencies"])
-                    {
-                        self.poetry(deps, DepKind::Group);
-                    }
-                }
-            }
         }
+        sources(doc, |source, kind| match source {
+            Source::Array(v) => self.array(v, kind),
+            Source::Poetry(t) => self.poetry(t, kind),
+        });
         if declares && unit.status == DeclStatus::None {
             unit.status = DeclStatus::Declared;
         }

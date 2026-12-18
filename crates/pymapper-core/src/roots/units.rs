@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::project::{is_src_layout, read_pyproject};
 use super::{Diagnostic, DiagnosticKind, PyprojectInfo, is_under};
-use crate::config::{PYPROJECT_FILE, normalize};
+use crate::config::{PYPROJECT_FILE, Preset, normalize};
 use crate::intern::FxHashMap;
 use crate::walk::PathList;
 
@@ -34,6 +34,8 @@ pub struct ProjectUnits {
     import_unit: Vec<u32>,
     /// Per unit: how many of its scripts are commands ([`PyprojectInfo::app_scripts`]).
     app_scripts: Vec<u32>,
+    /// Dependency-based presets stay local to their declaring unit.
+    presets: Vec<Vec<Preset>>,
     /// Make, Docker and Compose commands by owning unit. These do not
     /// determine whether a unit should be treated as an application.
     /// Keep test commands separate for production-only review.
@@ -54,6 +56,7 @@ impl ProjectUnits {
             import_dirs: Vec::new(),
             import_unit: Vec::new(),
             app_scripts,
+            presets: vec![pyproject.map(|p| p.presets.clone()).unwrap_or_default()],
             commands: FxHashMap::default(),
         }
     }
@@ -113,11 +116,15 @@ impl ProjectUnits {
             };
             layout.push(info.as_ref().is_ok_and(|p| p.as_ref().is_some_and(|p| !p.source_dirs.is_empty())));
             let mut app = 0;
+            let mut presets = Vec::new();
             match info {
                 Ok(info) => {
                     unit_import_dirs(&dir, info.as_ref(), &mut units.import_dirs);
-                    app = info.as_ref().map_or(0, |i| i.app_scripts);
-                    units.scripts.extend(info.into_iter().flat_map(|i| i.scripts));
+                    if let Some(info) = info {
+                        app = info.app_scripts;
+                        presets = info.presets;
+                        units.scripts.extend(info.scripts);
+                    }
                 }
                 Err(message) => {
                     unit_import_dirs(&dir, None, &mut units.import_dirs);
@@ -127,6 +134,7 @@ impl ProjectUnits {
             let unit = units.dirs.len() as u32;
             units.import_unit.resize(units.import_dirs.len(), unit);
             units.app_scripts.push(app);
+            units.presets.push(presets);
             units.starts.push(units.scripts.len() as u32);
             units.by_dir.insert(dir.as_os_str().as_bytes().into(), units.dirs.len() as u32);
             units.dirs.push(dir);
@@ -184,6 +192,11 @@ impl ProjectUnits {
     /// `[project.gui-scripts]`) rather than plugin entry points.
     pub fn app_scripts(&self, u: u32) -> u32 {
         self.app_scripts.get(u as usize).copied().unwrap_or(0)
+    }
+
+    /// Frameworks declared in this unit's project metadata.
+    pub fn presets(&self, u: u32) -> &[Preset] {
+        &self.presets[u as usize]
     }
 
     /// Script targets of every unit.

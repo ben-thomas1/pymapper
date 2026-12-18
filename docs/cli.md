@@ -155,13 +155,28 @@ reference through a callback, reordered notebook cells, plugin or native extensi
 - `--mode library` treats public APIs as roots. `--mode application` follows
   entry points. `--mode auto` decides per project unit. Inspect its decision
   and ignored guards with `check --select deadcode --stats`.
-- `--preset` enables conventions for `pytest`, `fastapi`, `flask`, `django`,
-  `click` or `pydantic`. Use `[entrypoints]` for project-specific callbacks.
+- Dead-code checks infer `pytest`, `fastapi`, `flask`, `django`, `click` and
+  `pydantic` conventions per project unit. Use `--stats` to see the inferred
+  presets and `[entrypoints]` for project-specific callbacks.
 - `--coverage FILE` reads coverage.py JSON when dead-code checks run.
   Executed functions count as live. Missing execution can raise the score
   of weakly referenced code. Entries containing out-of-range executed, missing
   or excluded lines are ignored with a warning. Other entries still apply.
   `--no-coverage` ignores a configured report.
+
+### Framework callbacks
+
+Automatic presets use the unit's own `pyproject.toml` dependencies, including
+optional dependencies and development groups. The code must also supply
+evidence of the framework. For example, a unit declaring FastAPI can register
+`@router.get("/")` through `router = APIRouter()`, including an imported
+router from that unit. An unrelated object's `@cache.get` retains the usual
+unknown-decorator score. Production-only review skips automatic pytest
+conventions and imports through excluded tests.
+
+Set `auto-presets = false` in `pymapper.toml` to disable inference.
+Explicit `presets` and repeatable `--preset` flags still apply across units
+and match decorator spellings even when the receiver cannot be resolved.
 
 A qualified configuration value such as `_target_: pkg.start` can select a
 function imported or re-exported by `pkg/__init__.py`. Pymapper follows the

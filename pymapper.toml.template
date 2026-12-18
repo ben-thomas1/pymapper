@@ -174,7 +174,14 @@
 #   baseline = "pymapper-baseline.json"
 # cost: O(findings) hash lookups.
 
-# Framework presets: entrypoint rules for code that frameworks call by convention.
+# Infer framework callbacks separately for each project unit from its declared
+# dependencies and imports. A route needs a matching framework receiver.
+# Set this to false to use only the explicit presets below. Production-only
+# checks skip automatic pytest conventions.
+# auto-presets = true
+# cost: dead-code checks inspect bindings in files with framework candidates.
+
+# Explicit framework presets apply to every unit and match decorators as written.
 #   "flask"    - routes, request hooks, error handlers, template filters, CLI commands,
 #                flask.views.View / MethodView subclasses, create_app.
 #   "fastapi"  - route / websocket / event / middleware / exception-handler decorators,

@@ -491,6 +491,8 @@ pub struct DeadCodeOptions<'a> {
     pub name_fallback: bool,
     /// Entrypoint rules, presets included ([`crate::config::Config::entrypoint_matcher`]).
     pub entrypoints: Option<&'a EntrypointMatcher>,
+    /// Recognise framework callbacks in units declaring the corresponding dependency.
+    pub auto_presets: bool,
     /// `[project.scripts]` / `entry_points.txt` targets (see [`RootOptions::scripts`]).
     pub scripts: &'a [&'a [u8]],
     /// Config-file evidence (`analysis.config-evidence`; see [`crate::extract::config`]).
@@ -504,7 +506,7 @@ impl Default for DeadCodeOptions<'_> {
     fn default() -> Self {
         DeadCodeOptions {
             mode: Mode::Auto, unit_modes: &[], plugin_dirs: &[], native: &[], production_only: false, explicit: &[], units: None,
-            name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None,
+            name_fallback: true, entrypoints: None, auto_presets: true, scripts: &[], config: None, coverage: None,
         }
     }
 }
@@ -548,6 +550,7 @@ impl<'a> DeadCodeOptions<'a> {
             units,
             name_fallback: config.analysis.name_fallback,
             entrypoints: Some(entrypoints),
+            auto_presets: config.auto_presets,
             scripts,
             config: None,
             coverage: None,
@@ -811,6 +814,9 @@ pub(crate) fn run(
         let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| {
             analysed_file(ix, f) && !super::testfiles::is_excluded(&excluded, f)
         });
+        if opts.auto_presets {
+            frameworks::infer(ix, imp, opts, &modes, &info.included, &mut roots, &mut g.seed);
+        }
         (g, info)
     });
     let included = |v| ix.file(v).is_some_and(|f| info.included[f as usize]);

@@ -486,7 +486,9 @@ fn rule_enablement() {
 
 #[test]
 fn entrypoint_matcher_merges_presets() {
-    let mut cfg = ok("presets = [\"flask\", \"pytest\"]\n[entrypoints]\ndecorators = [\"celery.task\"]\nbases = [\"my.Base\"]\nnames = [\"main\", \"pkg.mod:Class.*\"]\n");
+    let mut cfg = ok("auto-presets = false\npresets = [\"flask\", \"pytest\"]\n[entrypoints]\ndecorators = [\"celery.task\"]\nbases = [\"my.Base\"]\nnames = [\"main\", \"pkg.mod:Class.*\"]\n");
+    assert!(!cfg.auto_presets);
+    assert_eq!(ok(&cfg.to_toml()), cfg);
     let m = cfg.entrypoint_matcher();
     assert!(m.decorator(b"app.route"));
     assert!(m.decorator(b"bp.before_request"));
