@@ -1,96 +1,186 @@
-//! `xtask facts-digest`: one hash over everything the front end produces for a corpus, to
-//! prove that a front-end optimisation changes no result (docs/benchmarks.md).
-//!
-//! Per file (fresh store and interner, so ids are deterministic): every fact column (in
-//! `Debug` form, evidence hashes included), the rendered facts with resolved names,
-//! the interned strings in id order, every metrics row, and the lexer's token streams in
-//! parser mode and trivia mode plus its suppressions. File digests are combined in path
-//! order. Not a hot path: it formats everything as text.
+//! A versioned, path-independent comparison of front-end output. Use a fresh
+//! interner per file. Never hash Rust's Debug, Hash, native layout or usize.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use pymapper_core::extract::facts::{FactStore, extract_with, render};
 use pymapper_core::extract::{MetricsScratch, MetricsTable, MetricsVisitor};
-use pymapper_core::intern::Interner;
+use pymapper_core::intern::{Interner, Sym};
 use pymapper_core::lex::Lexer;
 use pymapper_core::walk::{WalkOptions, walk};
 use rayon::prelude::*;
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Directories (or files) to digest; each gets its own line.
+    /// Directories (or files) to digest. Each gets its own line.
+    #[arg(required = true)]
     pub dirs: Vec<PathBuf>,
-    /// Also print one `HASH PATH` line per file (to find the file that changed).
+    /// Also print one digest per file to locate changes.
     #[arg(long)]
     pub files: bool,
+    /// Fail if the digests differ. Supply one v1-HEX value per input in order.
+    #[arg(long)]
+    pub expect: Vec<String>,
+}
+
+// FNV-1a 64. Lengths and integers use little-endian encoding, including
+// symbol ids (0 means absent). Bump the version when changing the encoding.
+const VERSION: &str = "v1";
+
+struct Digest(u64);
+
+impl Digest {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.feed(&(bytes.len() as u64).to_le_bytes());
+        self.feed(bytes);
+    }
+
+    fn word(&mut self, value: impl Into<u32>) {
+        self.feed(&value.into().to_le_bytes());
+    }
 }
 
 pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
-    for dir in &args.dirs {
+    ensure!(args.expect.is_empty() || args.expect.len() == args.dirs.len(), "supply one --expect per input");
+    let mut ok = true;
+    for (i, dir) in args.dirs.iter().enumerate() {
         let w = walk(&[dir], &WalkOptions::everything());
-        let mut paths: Vec<PathBuf> = w.files.iter().map(|p| p.to_path_buf()).collect();
-        paths.sort();
-        let digests: Vec<anyhow::Result<u64>> = paths.par_iter().map(|p| file_digest(p)).collect();
-        let mut all = DefaultHasher::new();
+        if let Some(d) = w.diagnostics.first() {
+            anyhow::bail!("{d}");
+        }
+        let mut paths: Vec<&Path> = w.files.iter().collect();
+        ensure!(!paths.is_empty(), "no Python files in {}", dir.display());
+        paths.sort_unstable();
+        let digests: Vec<_> = paths.par_iter().map(|p| {
+            let src = std::fs::read(p).with_context(|| format!("cannot read {}", p.display()))?;
+            Ok::<_, anyhow::Error>((src.len(), source_digest(&src)))
+        }).collect();
+        let mut all = Digest::new();
         let mut bytes = 0u64;
         for (p, d) in paths.iter().zip(digests) {
-            let d = d?;
-            bytes += std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            let (len, hash) = d?;
+            bytes += len as u64;
             if args.files {
-                println!("{d:016x} {}", p.display());
+                println!("{VERSION}-{hash:016x} {}", p.display());
             }
-            p.hash(&mut all);
-            d.hash(&mut all);
+            // Include relative names to catch renames across worktrees.
+            let rel = p.strip_prefix(dir).unwrap_or(p);
+            all.bytes(rel.as_os_str().as_encoded_bytes());
+            all.feed(&hash.to_le_bytes());
         }
-        println!("{:016x} {} files {} bytes {}", all.finish(), paths.len(), bytes, dir.display());
+        let got = format!("{VERSION}-{:016x}", all.0);
+        println!("{got} {} files {bytes} bytes {}", paths.len(), dir.display());
+        if let Some(expected) = args.expect.get(i) && *expected != got {
+            eprintln!("{}: expected {expected}, got {got}", dir.display());
+            ok = false;
+        }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-/// Digest of everything extracted from one file.
-pub fn file_digest(path: &std::path::Path) -> anyhow::Result<u64> {
-    let src = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    Ok(source_digest(&src))
-}
-
-/// Digest of everything extracted from `src`.
-pub fn source_digest(src: &[u8]) -> u64 {
-    let mut h = DefaultHasher::new();
-    let mut store = FactStore::default();
+fn source_digest(src: &[u8]) -> u64 {
+    let mut h = Digest::new();
+    let mut st = FactStore::default();
     let mut strs = Interner::new();
     let mut scratch = MetricsScratch::default();
     let mut metrics = MetricsTable::new();
     let m = MetricsVisitor::new(src, &mut scratch, &mut metrics);
-    let (ff, _) = extract_with(src, &mut store, &mut strs, m);
-    // Every fact column (not the store's private extractor scratch).
-    let st = &store;
-    format!(
-        "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-        st.defs, st.decorators, st.bases, st.params, st.imports, st.calls, st.bindings, st.decls, st.names,
-        st.exports, st.evidence, st.diags, st.suppressions
-    )
-    .hash(&mut h);
-    format!("{ff:?}").hash(&mut h);
-    render(store.file(&ff), |s| strs.resolve(s)).hash(&mut h);
-    for (sym, s) in strs.iter() {
-        (sym.index(), s).hash(&mut h);
+    let (mut ff, mut m) = extract_with(src, &mut st, &mut strs, m);
+    ff.doc_lines = m.file_doc_lines();
+
+    macro_rules! words {
+        ($($v:expr),+ $(,)?) => { $(h.word($v);)+ };
     }
-    format!("{metrics:?}").hash(&mut h);
+    let sym = |v: Option<Sym>| v.map_or(0, Sym::to_raw);
+    words!(ff.lines, ff.flags, ff.doc_lines, ff.main_line);
+    for r in [ff.defs, ff.decorators, ff.bases, ff.params, ff.imports, ff.calls, ff.bindings,
+              ff.decls, ff.names, ff.exports, ff.evidence, ff.diags, ff.suppressions] {
+        words!(r.start, r.len);
+    }
+    let d = &st.defs;
+    for i in ff.defs.range() {
+        words!(d.kind[i], d.flags[i], sym(d.name[i]), d.parent[i], d.start[i], d.end[i],
+               d.start_line[i], d.end_line[i], d.name_line[i], d.name_col[i],
+               d.decorators_len[i], d.bases_len[i], d.params[i], d.params_len[i]);
+    }
+    let d = &st.decorators;
+    for i in ff.decorators.range() {
+        words!(d.owner[i], d.chain[i].to_raw(), d.chain_len[i], d.flags[i]);
+    }
+    let b = &st.bases;
+    for i in ff.bases.range() {
+        words!(b.owner[i], b.chain[i].to_raw(), b.chain_len[i], sym(b.keyword[i]), b.flags[i]);
+    }
+    for i in ff.params.range() {
+        words!(st.params.name[i].to_raw(), st.params.flags[i]);
+    }
+    let a = &st.imports;
+    for i in ff.imports.range() {
+        words!(a.scope[i], a.module[i].to_raw(), a.module_len[i], sym(a.name[i]), sym(a.alias[i]),
+               a.level[i], a.flags[i], a.line[i], a.col[i], a.module_dline[i], a.module_col[i]);
+    }
+    let c = &st.calls;
+    for i in ff.calls.range() {
+        words!(c.scope[i], c.chain[i].to_raw(), c.chain_len[i], c.flags[i], c.line[i], c.col[i]);
+    }
+    let b = &st.bindings;
+    for i in ff.bindings.range() {
+        words!(b.scope[i], b.target[i].to_raw(), b.target_len[i], b.kind[i], b.flags[i],
+               b.value_chain[i].to_raw(), b.value_len[i], b.line[i]);
+    }
+    for i in ff.decls.range() {
+        words!(st.decls.scope[i], st.decls.kind[i], st.decls.name[i].to_raw());
+    }
+    for name in st.names.iter().chain(&st.exports) {
+        h.word(name.to_raw());
+    }
+    for &v in &st.evidence {
+        h.word(v);
+    }
+    for i in ff.diags.range() {
+        words!(st.diags.kind[i], st.diags.line[i], st.diags.col[i]);
+    }
+    let s = &st.suppressions;
+    for i in ff.suppressions.range() {
+        words!(s.line[i], s.codes[i].start, s.codes[i].len, s.kind[i]);
+    }
+    h.bytes(render(st.file(&ff), |s| strs.resolve(s)).as_bytes());
+    h.word(strs.len() as u32);
+    for (sym, s) in strs.iter() {
+        h.word(sym.to_raw());
+        h.bytes(s);
+    }
+    h.word(metrics.len() as u32);
     for i in 0..metrics.len() {
-        format!("{:?}", metrics.row(i)).hash(&mut h);
+        let m = metrics.row(i);
+        words!(m.cyclomatic, m.cognitive, m.max_nesting, m.loc, m.distinct_operators, m.distinct_operands,
+               m.operators, m.operands, m.params, m.doc_lines, m.mi.to_bits(), m.volume.to_bits());
     }
     for trivia in [false, true] {
         let lx = if trivia { Lexer::with_trivia(src) } else { Lexer::new(src) };
         let (toks, sups) = lx.tokenize();
+        h.word(toks.len() as u32);
         for t in &toks {
-            (t.kind as u8, t.start, t.len).hash(&mut h);
+            words!(t.kind as u8, t.start, t.len);
         }
-        format!("{sups:?}").hash(&mut h);
+        h.word(sups.len() as u32);
+        for s in &sups {
+            words!(s.start, s.codes_start, s.codes_len, s.all, s.noqa);
+        }
     }
-    h.finish()
+    h.0
 }
 
 #[cfg(test)]
@@ -101,6 +191,7 @@ mod tests {
     fn digest_is_deterministic_and_sees_every_layer() {
         let src = b"import os\n\ndef f(x):  # pymapper: ignore[PM401]\n    \"\"\"Doc.\"\"\"\n    return os.path.join(x, 'a.b')\n";
         let d = source_digest(src);
+        assert_eq!(d, 0x44c9_7a76_1440_fac2, "v1 digest changed");
         assert_eq!(d, source_digest(src));
         // A fact change (call name), a position-only change, a metrics-only change (operand
         // count) and a trivia-only change (comment text) all change the digest.

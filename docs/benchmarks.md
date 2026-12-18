@@ -476,10 +476,21 @@ fewest CPU cycles of one pass (`parse_kcycles`, from `proc_pid_rusage`) is compa
 only count time on a core and repeat within about 0.3%. A change was kept only if it saved
 more than about 1.5% of cycles.
 
-Equivalence: `xtask facts-digest DIR` hashes, for every file, each fact column (evidence
-hashes too), the rendered facts with resolved names, the interned strings, every metrics row,
-and the lexer's token streams (parser mode and trivia mode) plus suppressions. The digests
-were taken before this step and still match after every kept change:
+To check equivalence between builds or worktrees, save a versioned digest and supply
+it to the second build. A difference exits 1. Use `--files` to locate a changed file.
+
+```sh
+before=$(cargo xtask facts-digest tests | cut -d' ' -f1)
+# After changing the implementation or compiler
+cargo xtask facts-digest tests --expect "$before"
+```
+
+Version 1 uses FNV-1a over explicitly encoded little-endian numbers, length-prefixed
+bytes and corpus-relative names. It covers the stored facts, rendered names, interned
+strings, metrics, both lexer modes and suppressions. Run on identical sources and
+architectures when comparing floating-point metrics. A fixed test vector guards the
+format. The historical results below used Rust's toolchain-dependent hasher and
+cannot be compared with v1.
 
 | corpus | files  | digest             |
 |--------|--------|--------------------|
