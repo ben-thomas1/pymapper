@@ -808,14 +808,25 @@ fn stdlib_imports_resolve() {
     attr.add_stdlib_dir(&root);
     let many = fixture_threads_with(&root, 14, &attr);
     let st = *many.imp.stats();
-    // Stdlib-attributed rows are built-in / extension modules (no source); dynamic ones are
-    // `globals()` / `__getattr__` modules. The rest would be resolver bugs or real breakage
-    // (`idlelib.idle_test` is not shipped, PEP 695 `type` statements are not extracted yet).
+    // A source-only Lib/ snapshot has no extension directory. The C API
+    // test modules are also absent from sys.stdlib_module_names. Keep their
+    // external status visible, but measure resolution on the remaining rows.
+    let test_extensions = if root.join("lib-dynload").is_dir() {
+        0
+    } else {
+        (0..many.ix.file_count())
+            .filter(|&f| many.ix.str(many.ix.file_module(f)).starts_with(b"test."))
+            .flat_map(|f| many.ix.file_facts(f).imports.range())
+            .filter(|&r| many.imp.status(r) == ImportStatus::External
+                && matches!(many.imp.ext_name(&many.ix, r), Some(b"_testcapi" | b"_testinternalcapi")))
+            .count() as u64
+    };
     let unexpected = st.by_status[ImportStatus::MissingName as usize]
         + st.by_status[ImportStatus::MissingModule as usize]
         + st.by_status[ImportStatus::BeyondTop as usize]
-        + st.by_status[ImportStatus::External as usize];
-    eprintln!("stdlib imports: {st:?}");
+        + st.by_status[ImportStatus::External as usize] - test_extensions;
+    let checked = st.rows - test_extensions;
+    eprintln!("stdlib imports: {st:?}, absent C API test imports: {test_extensions}");
     // `PYMAPPER_DEBUG_RESOLVE=1` prints the most common unresolved imports;
     // `=missing-name` (any status name) only those of that status.
     if let Some(only) = std::env::var_os("PYMAPPER_DEBUG_RESOLVE") {
@@ -846,7 +857,7 @@ fn stdlib_imports_resolve() {
             eprintln!("{n:6} {k}");
         }
     }
-    assert!(unexpected * 100 <= st.rows * 3, "{unexpected} of {} rows unresolved", st.rows);
+    assert!(unexpected * 100 <= checked * 3, "{unexpected} of {checked} rows unresolved");
     // Spot checks when the root is a stdlib (the variable may point at any tree).
     if many.imp.modules().lookup(&many.ix, b"json.decoder").is_some() {
         let rows: Vec<String> = many.rows("json").into_iter().filter(|r| r.contains("JSONDecoder")).collect();
