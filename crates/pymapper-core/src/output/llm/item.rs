@@ -237,38 +237,49 @@ impl<'r, 'a> Writer<'r, 'a> {
         }
     }
 
-    /// One duplicate pair: `12 duplicated lines: a.py:1-12 f = b.py:39-50 g`.
+    /// One reported pair, retaining both source ranges.
     fn pair(&mut self, pos: u32, out: &mut Out<'_>) {
         let r = self.r;
         let f = self.f(pos);
-        let args = r.findings().args(f);
-        if let Some(&Arg::U32(lines)) = args.first() {
-            out.u32(lines);
-            out.str(" duplicated lines: ");
+        let details = crate::analysis::dupes::Details::from_finding(r.findings(), f);
+        if let Some(d) = details {
+            out.u32(d.code_lines);
+            if d.code_lines != d.other_lines {
+                out.str(" and ");
+                out.u32(d.other_lines);
+            }
+            out.str(" code lines · ");
         }
-        self.loc(f, out);
-        let end = r.end_line(f);
-        if end > f.loc.line {
-            out.byte(b'-');
-            out.u32(end);
-        }
+        let span = |out: &mut Out<'_>, loc: crate::rules::Location, end: u32| {
+            out.byte(b':');
+            out.u32(loc.line);
+            if end > loc.line {
+                out.byte(b'-');
+                out.u32(end);
+            }
+            if let Some((cell, local)) = r.cell_at(loc) {
+                out.str(" (cell ");
+                out.u32(cell);
+                out.str(", line ");
+                out.u32(local);
+                out.byte(b')');
+            }
+        };
+        out.bytes(r.path(f));
+        span(out, f.loc, r.end_line(f));
         r.short_symbol(f, &mut self.sym);
         if !self.sym.is_empty() {
             out.byte(b' ');
             out.bytes(&self.sym);
         }
-        out.str(" = ");
-        if let [Arg::File(file), Arg::U32(line), Arg::U32(end), Arg::Symbol(other)] = *r.findings().extra(f) {
+        out.str(" ↔ ");
+        if let Some(d) = details {
+            let other = d.other_symbol;
             self.scratch.clear();
-            r.ctx().write_path(file, &mut self.scratch);
+            r.ctx().write_path(d.other.file, &mut self.scratch);
             lossy_tail(&mut self.scratch, 0);
             out.bytes(&self.scratch);
-            out.byte(b':');
-            out.u32(line);
-            if end > line {
-                out.byte(b'-');
-                out.u32(end);
-            }
+            span(out, d.other, d.other_end);
             if other != SymbolId::NONE {
                 self.sym.clear();
                 r.ctx().write_symbol_id(other, &mut self.sym);

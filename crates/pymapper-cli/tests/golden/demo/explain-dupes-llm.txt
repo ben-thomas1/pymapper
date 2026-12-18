@@ -8,10 +8,10 @@ callers: 1 certain/likely, 0 possible, 0 dispatch only
 callees: 0 certain/likely, 1 possible, 0 dispatch only
 modules importing services.pricing: 1 (app)
 
-PM501-a46f · Duplication · duplicate-code: 12 lines duplicated in services/invoice.py:1
-at services/pricing.py:39:1 · services.pricing:receipt_lines (function) · confidence 98
+PM501-a46f · Duplication · duplicate-code: 11 code lines similar to services/invoice.py:1
+at services/pricing.py:39:1 · services.pricing:receipt_lines (function) · confidence 99
 
-## Copy services/pricing.py:39-50 (services.pricing:receipt_lines)
+## Copy services/pricing.py:39-50 (services.pricing:receipt_lines) · 11 code lines
 39 | def receipt_lines(order):
 40 |     """PM501: duplicated in services/invoice.py."""
 41 |     lines = []
@@ -25,7 +25,7 @@ at services/pricing.py:39:1 · services.pricing:receipt_lines (function) · conf
 49 |     lines.append(f"{'TOTAL':<36} {order.total():>9.2f}")
 50 |     return lines
 
-## Copy services/invoice.py:1-12 (services.invoice:invoice_lines)
+## Copy services/invoice.py:1-12 (services.invoice:invoice_lines) · 11 code lines
  1 | def invoice_lines(order):
  2 |     """PM501: copy-pasted from services/pricing.py:receipt_lines."""
  3 |     lines = []
@@ -40,12 +40,13 @@ at services/pricing.py:39:1 · services.pricing:receipt_lines (function) · conf
 12 |     return lines
 
 ## Comparison
-2 of 12 lines differ (the match is token-based; these lines differ in names, literals or docstrings):
+The token comparison normalises names and literals and ignores indentation. Source ranges include docstrings and blank lines.
+2 of 12 source lines differ by position.
   1: def receipt_lines(order):  |  def invoice_lines(order):
-  2: """PM501: duplicated in services/invoice.py."""  |  """PM501: copy-pasted from services/pricing.py:receipt_lines."""
+  2:     """PM501: duplicated in services/invoice.py."""  |      """PM501: copy-pasted from services/pricing.py:receipt_lines."""
 
 ## Fix
-extract the 12 shared lines into one function (or base class) used by both copies
+compare both blocks before extracting shared logic
 
 ## Suppress
 add `# pymapper: ignore[PM501]` at the end of services/pricing.py:39

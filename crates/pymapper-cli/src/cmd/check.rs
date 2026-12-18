@@ -570,12 +570,22 @@ fn write_statistics(report: &Report<'_>, format: OutputFormat, out: &mut dyn Wri
     for (i, def) in rows.iter().enumerate() {
         let count = counts[def.code as usize];
         let (code, name) = (def.rule(), def.name);
+        let pairs = (code == rules::codes::DUPLICATE_CODE).then(|| report.duplicate_counts().0);
         if json {
             let sep = if i == 0 { "" } else { "," };
-            write!(out, r#"{sep}{{"code":"{code}","name":"{name}","count":{count}}}"#)?;
+            write!(out, r#"{sep}{{"code":"{code}","name":"{name}","count":{count}"#)?;
+            if let Some(n) = pairs {
+                write!(out, r#","pairs":{n}"#)?;
+            }
+            write!(out, "}}")?;
         } else {
             let tag = if def.preview() { " [preview]" } else { "" };
-            writeln!(out, "{count:>6}  {code}  {name}{tag}")?;
+            write!(out, "{count:>6}  {code}  {name}{tag}")?;
+            if let Some(n) = pairs {
+                let unit = if n == 1 { "pair" } else { "pairs" };
+                write!(out, " ({n} {unit})")?;
+            }
+            writeln!(out)?;
         }
     }
     if json {

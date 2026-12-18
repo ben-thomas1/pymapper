@@ -271,7 +271,7 @@ fn digits(v: u32) -> usize {
     if v == 0 { 0 } else { v.ilog10() as usize + 1 }
 }
 
-/// Items and module items (PM107) per section, indexed by `Section as usize`.
+/// Items and either module items (PM107) or copy findings (PM501) per section.
 type Counts = [(u32, u32); 8];
 
 fn tally(items: &[Item], fs: &[&Finding]) -> Counts {
@@ -282,6 +282,9 @@ fn tally(items: &[Item], fs: &[&Finding]) -> Counts {
         if fs[it.pos as usize].rule == LONG_MODULE {
             e.1 += 1;
         }
+    }
+    if c[Section::Duplication as usize].0 > 0 {
+        c[Section::Duplication as usize].1 = fs.iter().filter(|f| f.rule == super::DUPLICATE_CODE).count() as u32;
     }
     c
 }
@@ -294,9 +297,10 @@ fn plural(buf: &mut Vec<u8>, n: u32, one: &str, many: &str) {
 
 /// A section's count: functions (and modules) for complexity, pairs for duplication, items
 /// otherwise.
-fn count_text(section: Section, (n, modules): (u32, u32), buf: &mut Vec<u8>) {
+fn count_text(section: Section, (n, detail): (u32, u32), buf: &mut Vec<u8>) {
     match section {
         Section::Complexity => {
+            let modules = detail;
             let functions = n - modules;
             if functions > 0 || modules == 0 {
                 plural(buf, functions, "function", "functions");
@@ -308,7 +312,11 @@ fn count_text(section: Section, (n, modules): (u32, u32), buf: &mut Vec<u8>) {
                 plural(buf, modules, "module", "modules");
             }
         }
-        Section::Duplication => plural(buf, n, "pair", "pairs"),
+        Section::Duplication => {
+            plural(buf, n, "pair", "pairs");
+            buf.extend_from_slice(b", ");
+            plural(buf, detail, "copy finding", "copy findings");
+        }
         _ => push_u32(buf, n),
     }
 }

@@ -116,19 +116,24 @@ fn pairs_once_and_dependency_sites_merged() {
         Arg::U32(30),
         Arg::U32(40),
         Arg::Symbol(s(1)),
+        Arg::U32(5),
+        Arg::U32(11),
     ]);
     f.push_ext(DUPLICATE_CODE, at(1, 30), 40, s(1), 96, &[Arg::U32(11), Arg::File(FileId(0)), Arg::U32(10)], &[
         Arg::File(FileId(0)),
         Arg::U32(10),
         Arg::U32(20),
         Arg::Symbol(s(3)),
+        Arg::U32(5),
+        Arg::U32(11),
     ]);
     f.push(UNDECLARED_DEPENDENCY, at(0, 1), SymbolId::NONE, 90, &[Arg::Name(2), Arg::Name(3)]);
     f.push(UNDECLARED_DEPENDENCY, at(2, 3), SymbolId::NONE, 90, &[Arg::Name(2), Arg::Name(3)]);
     let notes = RunNotes { command: "check --select dependencies", root: "..", ..RunNotes::default() };
     let out = render(&f, &llm(0), &Summary { notes, ..Summary::default() });
-    assert_eq!(out.matches("duplicated lines").count(), 1, "{out}");
-    assert!(out.contains(" 11 duplicated lines: pkg/a.py:10-20 f = pkg/b.py:30-40 helper (conf 96)\n"), "{out}");
+    assert_eq!(out.matches(" code lines · ").count(), 1, "{out}");
+    assert!(out.contains(" 11 code lines · pkg/a.py:10-20 f ↔ pkg/b.py:30-40 helper (conf 96)\n"), "{out}");
+    assert!(out.contains("## Duplication (1 pair, 2 copy findings)"), "{out}");
     assert!(out.contains(" pkg/a.py:1 yaml is provided by PyYAML, which is not a declared dependency; also imported at pkg/c.py:3 (conf 90)\n"), "{out}");
     assert!(out.starts_with("# pymapper check --select dependencies · paths relative to the working directory\n"), "{out}");
     assert!(out.contains(super::DEPS_BLIND_SPOTS), "{out}");

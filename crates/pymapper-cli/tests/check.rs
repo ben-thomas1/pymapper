@@ -822,6 +822,52 @@ fn selecting_duplicates_enables_the_analysis() {
 }
 
 #[test]
+fn duplicate_notebook_ranges_follow_decoded_code_cells() {
+    let p = Project::new("dupe-notebook");
+    let body = format!("def work(value, offset):\n{DUPLICATED_BODY}");
+    let n = body.lines().count();
+    let notebook = format!(r#"{{"cells":[
+        {{"cell_type":"markdown","source":{body:?}}},
+        {{"cell_type":"code","source":"import os\n"}},
+        {{"cell_type":"code","source":{body:?}}}
+    ]}}"#);
+    p.file("app.py", &body).file("notes.ipynb", &notebook);
+    let args = ["--select", "PM501", "--output-format", "json"];
+    let r = p.check(&args);
+    assert!(r.stdout.contains(r#""PM501":{"count":2,"pairs":1"#), "{}", r.stdout);
+    assert_eq!(r.stdout.matches(&format!(r#""line":2,"col":1,"cell":3,"cell_line":1,"end_line":{}"#, n + 1)).count(), 2, "{}", r.stdout);
+    assert_eq!(p.check(&args).stdout, r.stdout);
+    let r = p.check(&["--select", "PM501", "--format", "sarif", "app.py"]);
+    assert!(r.stdout.contains(&format!(r#""virtualStartLine":2,"virtualEndLine":{},"cell":3,"cellLine":1"#, n + 1)), "{}", r.stdout);
+    assert!(!r.stdout.contains(r#""uri":"notes.ipynb","uriBaseId":"%SRCROOT%"},"region""#), "{}", r.stdout);
+}
+
+#[test]
+fn duplicate_pairs_count_visible_copy_findings() {
+    let p = Project::new("dupe-counts");
+    let body = format!("def work(value, offset):\n{DUPLICATED_BODY}");
+    p.file("a.py", &body).file("b.py", &body).file("c.py", &body);
+    let json = |args: &[&str]| p.check(&[&["--select", "PM501", "--format", "json"][..], args].concat()).stdout;
+    let all = json(&[]);
+    assert!(all.contains(r#""PM501":{"count":3,"pairs":2"#), "{all}");
+    assert_eq!(all.matches(r#""other":{"path":"#).count(), 3);
+    let one = json(&["b.py"]);
+    assert!(one.contains(r#""PM501":{"count":1,"pairs":1"#), "{one}");
+    assert!(one.contains(r#""other":{"path":"a.py""#), "{one}");
+    let ignored = json(&["--config", r#"rules.per-file-ignores={"c.py"=["PM501"]}"#]);
+    assert!(ignored.contains(r#""file_ignored":1"#) && ignored.contains(r#""PM501":{"count":2,"pairs":1"#), "{ignored}");
+    p.file("c.py", &body.replacen(":\n", ":  # pymapper: ignore[PM501]\n", 1));
+    let suppressed = json(&[]);
+    assert!(suppressed.contains(r#""suppressed":1"#) && suppressed.contains(r#""PM501":{"count":2,"pairs":1"#), "{suppressed}");
+    p.check(&["--select", "PM501", "--save-baseline", "old.json"]).expect_code(0);
+    p.file("c.py", &body);
+    let new = json(&["--baseline", "old.json"]);
+    assert!(new.contains(r#""baselined":2"#) && new.contains(r#""PM501":{"count":1,"pairs":1"#), "{new}");
+    let llm = p.check(&["--select", "PM501", "--llm", "--limit", "1"]);
+    assert!(llm.stdout.contains("2 pairs, 3 copy findings") && llm.stdout.contains("1 more finding not displayed"), "{}", llm.stdout);
+}
+
+#[test]
 fn project_scripts_are_entrypoints() {
     let p = simple_project("scripts");
     p.file("app/cli.py", "def main():\n    return 0\n");

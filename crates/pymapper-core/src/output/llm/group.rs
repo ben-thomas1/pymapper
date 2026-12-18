@@ -4,7 +4,7 @@
 //! ```text
 //!   findings (output order) ──> section per finding (O1 order)
 //!     ──> dead-chain roots: referrer extra arg ──> nearest reported ancestor ──> root
-//!     ──> PM501 pairs: the second copy of each pair dropped
+//!     ──> PM501 pairs: both directions share one key
 //!     ──> group key per finding ──> sort (key, root first, position) ──> one item per key
 //!     ──> items sorted by section, class, severity, confidence, overshoot, size, position
 //! ```
@@ -15,7 +15,7 @@
 use std::cmp::Reverse;
 
 use super::super::Report;
-use crate::intern::{FxHashMap, FxHashSet};
+use crate::intern::FxHashMap;
 use crate::rules::codes::{DUPLICATE_CODE, UNUSED_IMPORT, UNUSED_MODULE};
 use crate::rules::{Arg, Finding, Severity, SymbolId, ThresholdKey};
 
@@ -107,7 +107,7 @@ const K_SITES: u32 = 5;
 pub(super) fn build(r: &Report<'_>, fs: &[&Finding]) -> Groups {
     let n = fs.len();
     let roots = chain_roots(r, fs);
-    let dropped = second_copies(r, fs);
+    let mut pairs = super::super::DuplicatePairs::default();
     // Dead-chain roots that have dependents.
     let mut has_deps = vec![false; n];
     for (pos, &root) in roots.iter().enumerate() {
@@ -118,13 +118,11 @@ pub(super) fn build(r: &Report<'_>, fs: &[&Finding]) -> Groups {
     // (key, order within the group, position); order 0 puts a chain root first.
     let mut keys: Vec<([u32; 5], u32, u32)> = Vec::with_capacity(n);
     for (pos, f) in fs.iter().enumerate() {
-        if dropped.contains(&(pos as u32)) {
-            continue;
-        }
         let sec = section(f);
         let p = pos as u32;
         let file = f.loc.file.0;
         let key = match sec {
+            DUPLICATION if f.rule == DUPLICATE_CODE => [u32::from(sec), K_UNIQUE, pairs.observe(r.findings(), f, p), 0, 0],
             COMPLEXITY | COUPLING if f.symbol != SymbolId::NONE => [u32::from(sec), K_SYMBOL, f.symbol.0, 0, 0],
             DEAD if roots[pos] != NONE && (roots[pos] != p || has_deps[pos]) => {
                 [u32::from(sec), K_CHAIN, roots[pos], 0, 0]
@@ -278,22 +276,4 @@ fn chain_roots(r: &Report<'_>, fs: &[&Finding]) -> Vec<u32> {
         stack.clear();
     }
     root
-}
-
-/// Positions of the second copy of each PM501 pair (the analysis reports both directions).
-fn second_copies(r: &Report<'_>, fs: &[&Finding]) -> FxHashSet<u32> {
-    let mut seen: FxHashSet<((u32, u32), (u32, u32))> = FxHashSet::default();
-    let mut dropped = FxHashSet::default();
-    for (pos, f) in fs.iter().enumerate() {
-        if f.rule != DUPLICATE_CODE {
-            continue;
-        }
-        if let [Arg::File(file), Arg::U32(line), ..] = *r.findings().extra(f) {
-            let (a, b) = ((f.loc.file.0, f.loc.line), (file.0, line));
-            if !seen.insert((a.min(b), a.max(b))) {
-                dropped.insert(pos as u32);
-            }
-        }
-    }
-    dropped
 }

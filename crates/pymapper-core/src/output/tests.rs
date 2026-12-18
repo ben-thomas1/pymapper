@@ -83,7 +83,7 @@ fn sample() -> Findings {
     f.push(UNUSED_IMPORT, loc(1, 3, 1), s(1), 90, &[Arg::Name(2)]);
     let cycle = [Arg::U32(2), Arg::Phrase(1), Arg::Symbol(s(1)), Arg::Symbol(s(4)), Arg::Symbol(s(1))];
     f.push_ext(IMPORT_CYCLE, NOFILE, 0, SymbolId::NONE, 100, &cycle, &[Arg::Symbol(s(1)), Arg::Symbol(s(4))]);
-    let other = [Arg::File(FileId(1)), Arg::U32(40), Arg::U32(47), Arg::Symbol(s(2))];
+    let other = [Arg::File(FileId(1)), Arg::U32(40), Arg::U32(47), Arg::Symbol(s(2)), Arg::U32(1), Arg::U32(8)];
     f.push_ext(DUPLICATE_CODE, loc(0, 14, 9), 21, s(0), 96, &[Arg::U32(8), Arg::File(FileId(1)), Arg::U32(40)], &other);
     f.push(LOW_MAINTAINABILITY, loc(1, 20, 5), s(2), 100, &[Arg::Symbol(s(2)), Arg::F32(12.25), Arg::F32(20.0)]);
     f.push(UNUSED_FUNCTION, loc(2, 1, 1), s(5), 60, &[Arg::Symbol(s(5)), Arg::Phrase(0)]);

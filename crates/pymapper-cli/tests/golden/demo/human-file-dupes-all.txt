@@ -42,7 +42,7 @@ services/auth.py
     34:5   dead code      function create_authenticator  has no detected use    [preview] PM401-f0b1
 
 services/invoice.py
-     1:1   duplication    invoice_lines  ↔  services/pricing.py:39  receipt_lines  (12 lines) (confidence 98)  [preview] PM501-f258
+     1:1   duplication    invoice_lines  ↔  services/pricing.py:39  receipt_lines  (11 code lines) (confidence 99)  [preview] PM501-f258
 
 services/pricing.py
      1:8   unused import  json                                                  [preview] PM405-4ed8
@@ -67,4 +67,4 @@ utils/validation.py
     15:5   dead code      function validate_range  has no detected use          [preview] PM401-c422
 
 Dead-code mode: application ([project.scripts] in pyproject.toml)
-38 findings in 17 files (23 files checked) · architecture 2 · complexity 1 function · duplication 1 pair · dead code 28 · unused imports 2
+38 findings in 17 files (23 files checked) · architecture 2 · complexity 1 function · duplication 1 pair, 2 copy findings · dead code 28 · unused imports 2

@@ -12,10 +12,10 @@
 //!   services/pricing.py
 //!      6:5   calculate_price  McCabe 14>10 · cognitive 32>15                 PM101-0b2e +PM102
 //!
-//! Duplication  1 pair
-//!   services/invoice.py:1  invoice_lines  ↔  services/pricing.py:39  receipt_lines  (12 lines)  PM501-c912
+//! Duplication  1 pair, 2 copy findings
+//!   services/invoice.py:1  invoice_lines  ↔  services/pricing.py:39  receipt_lines  (11 code lines)  PM501-c912
 //!
-//! 5 findings in 3 files (23 files checked) · architecture 1 · complexity 1 function · duplication 1 pair
+//! 5 findings in 3 files (23 files checked) · architecture 1 · complexity 1 function · duplication 1 pair, 2 copy findings
 //! ```
 //!
 //! - **Sections** in priority order ([`Section`]): architecture (PM3xx), dependencies (PM6xx),
@@ -25,8 +25,8 @@
 //!   the structured value/threshold arguments; so do PM201-204 (same shape). The line ends
 //!   with the first finding's id, then the other codes (`+PM102,PM105`).
 //! - **Once:** an import cycle is one finding, under the file holding the import that closes
-//!   it; a contract break is under the importing file; of the two PM501 findings of a pair
-//!   (one per copy) only the first in output order is shown, with both locations.
+//!   it; a contract break is under the importing file. For each reported PM501
+//!   pair the first visible finding shows both locations.
 //! - **Ids** end every line, right-aligned to the line width: `COLUMNS` when set (clamped to
 //!   [`MIN_WIDTH`]..=[`MAX_WIDTH`]), else [`DEFAULT_WIDTH`]. A line too long for that gets the
 //!   id two spaces after its text (nothing is ever cut). There is deliberately no terminal
@@ -38,7 +38,7 @@ use super::buf::Out;
 use super::style;
 use super::{GroupBy, Options, Report, Summary};
 use crate::rules::codes::{DUPLICATE_CODE, UNUSED_IMPORT};
-use crate::rules::{Arg, FileId, Finding, Rule, SymbolId};
+use crate::rules::{Finding, Rule, SymbolId};
 
 mod body;
 mod render;
@@ -198,11 +198,11 @@ struct Item {
 /// The report's findings as output lines, in report order: metric findings merged, the second
 /// finding of each duplicate pair dropped.
 fn items(r: &Report<'_>, fs: &[&Finding]) -> Vec<Item> {
-    let mirrors = duplicate_mirrors(r, fs);
+    let mut pairs = super::DuplicatePairs::default();
     let mut items: Vec<Item> = Vec::with_capacity(fs.len());
     for (pos, f) in fs.iter().enumerate() {
         let pos = pos as u32;
-        if mirrors.binary_search(&pos).is_ok() {
+        if f.rule == DUPLICATE_CODE && pairs.observe(r.findings(), f, pos) != pos {
             continue;
         }
         let section = Section::of(f.rule);
@@ -221,39 +221,4 @@ fn items(r: &Report<'_>, fs: &[&Finding]) -> Vec<Item> {
         items.push(Item { section, pos, len: 1 });
     }
     items
-}
-
-/// The other copy of a PM501 pair, as `(file, line, end_line, symbol)` from its extra args.
-fn other_copy(r: &Report<'_>, f: &Finding) -> Option<(FileId, u32, u32, SymbolId)> {
-    match *r.findings().extra(f) {
-        [Arg::File(file), Arg::U32(line), Arg::U32(end), Arg::Symbol(sym)] => Some((file, line, end, sym)),
-        _ => None,
-    }
-}
-
-/// Sorted report positions of PM501 findings whose mirror (the same pair seen from the other
-/// copy) comes earlier in the report.
-fn duplicate_mirrors(r: &Report<'_>, fs: &[&Finding]) -> Vec<u32> {
-    // (file, line, other file, other line, position)
-    let mut pairs: Vec<(u32, u32, u32, u32, u32)> = Vec::new();
-    for (pos, f) in fs.iter().enumerate() {
-        if f.rule == DUPLICATE_CODE
-            && let Some((file, line, _, _)) = other_copy(r, f)
-        {
-            pairs.push((f.loc.file.0, f.loc.line, file.0, line, pos as u32));
-        }
-    }
-    pairs.sort_unstable();
-    let mut skip = Vec::new();
-    for &(a, al, b, bl, pos) in &pairs {
-        let i = pairs.partition_point(|p| (p.0, p.1, p.2, p.3) < (b, bl, a, al));
-        if let Some(m) = pairs.get(i)
-            && (m.0, m.1, m.2, m.3) == (b, bl, a, al)
-            && m.4 < pos
-        {
-            skip.push(pos);
-        }
-    }
-    skip.sort_unstable();
-    skip
 }

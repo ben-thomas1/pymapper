@@ -11,8 +11,8 @@ use crate::lex::{Token, TokenKind};
 ///   and f/t-string literal text a third, f- and t-string delimiters one start and one end
 ///   code (so `f"..."` and `t'...'` match);
 /// - keywords and operators keep their kind;
-/// - statement-level `import` / `from` statements are dropped entirely: import blocks are
-///   alike everywhere and would dominate the results.
+/// - imports and standalone string literals are skipped so a one-sided
+///   docstring cannot split a match immediately after its signature.
 ///
 /// Logical lines are recovered from the gaps between tokens (a line break that is not a
 /// backslash continuation, outside brackets) since the token stream has no NEWLINE.
@@ -26,7 +26,7 @@ pub(crate) struct Normaliser {
     prev_kind: TokenKind,
     /// A token was seen.
     started: bool,
-    /// Inside a dropped import statement.
+    /// Inside a dropped import or string statement.
     skipping: bool,
 }
 
@@ -46,10 +46,14 @@ impl Normaliser {
         if tok.start < self.prev_end {
             return None;
         }
-        // Statement starts matter only to enter or leave an import statement.
         let import = matches!(tok.kind, K::Import | K::From);
-        if (import || self.skipping) && self.at_stmt_start(src, tok.start) {
-            self.skipping = import;
+        if (import || self.skipping || tok.kind == K::String) && self.at_stmt_start(src, tok.start) {
+            // A colon alone may introduce an annotation or lambda result.
+            // Check for a whole literal statement, never a string operand.
+            self.skipping = import || tok.kind == K::String
+                && (self.prev_kind != K::Colon || line_break(src, self.prev_end, tok.start))
+                && matches!(src[tok.end() as usize..].iter().find(|&&b| !matches!(b, b' ' | b'\t' | 12)),
+                    None | Some(b'\n' | b'\r' | b'#' | b';'));
         }
         self.started = true;
         self.prev_end = tok.end();

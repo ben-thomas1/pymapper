@@ -90,7 +90,7 @@ fn text_paths_are_relative_to_the_working_directory() {
     assert!(out.contains("Filtered to services ("), "{out}");
     // Messages naming a file follow the same base.
     let (_, out) = check(&demo().join("services"), &["--output-format", "concise", "--config", "analysis.dupes = true"]);
-    assert!(out.contains("invoice.py:1:1: PM501 12 lines duplicated in pricing.py:39"), "{out}");
+    assert!(out.contains("invoice.py:1:1: PM501 11 code lines similar to pricing.py:39"), "{out}");
 }
 
 #[test]
@@ -216,8 +216,8 @@ fn llm_merges_chains_metrics_and_pairs() {
     // Metrics of one function: one line with every value and code.
     assert!(out.contains("calculate_price: McCabe 14>10, cognitive 32>15, nesting 5>4, params 8>7 (PM101,PM102,PM103,PM105)\n"), "{out}");
     // The duplicate pair once (PM501 is reported in both directions).
-    assert_eq!(out.matches("duplicated lines: ").count(), 1, "{out}");
-    assert!(out.contains("## Duplication (1 pair)"), "{out}");
+    assert_eq!(out.matches("11 code lines · ").count(), 1, "{out}");
+    assert!(out.contains("## Duplication (1 pair, 2 copy findings)"), "{out}");
 }
 
 #[test]

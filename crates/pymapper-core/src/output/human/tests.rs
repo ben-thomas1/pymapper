@@ -37,9 +37,9 @@ fn sample() -> Findings {
     f.push(FORBIDDEN_IMPORT, loc(0, 3, 1), s(3), 100, &[Arg::Symbol(s(3)), Arg::Name(0), Arg::Contract(0)]);
     // A duplicate pair: one finding per copy.
     let a = [Arg::U32(8), Arg::File(FileId(1)), Arg::U32(40)];
-    f.push_ext(DUPLICATE_CODE, loc(0, 14, 1), 21, s(0), 98, &a, &[Arg::File(FileId(1)), Arg::U32(40), Arg::U32(47), Arg::Symbol(s(2))]);
+    f.push_ext(DUPLICATE_CODE, loc(0, 14, 1), 21, s(0), 98, &a, &[Arg::File(FileId(1)), Arg::U32(40), Arg::U32(47), Arg::Symbol(s(2)), Arg::U32(1), Arg::U32(8)]);
     let b = [Arg::U32(8), Arg::File(FileId(0)), Arg::U32(14)];
-    f.push_ext(DUPLICATE_CODE, loc(1, 40, 1), 47, s(2), 98, &b, &[Arg::File(FileId(0)), Arg::U32(14), Arg::U32(21), Arg::Symbol(s(0))]);
+    f.push_ext(DUPLICATE_CODE, loc(1, 40, 1), 47, s(2), 98, &b, &[Arg::File(FileId(0)), Arg::U32(14), Arg::U32(21), Arg::Symbol(s(0)), Arg::U32(1), Arg::U32(8)]);
     f.push(UNUSED_FUNCTION, loc(1, 30, 5), s(4), 100, &[Arg::Symbol(s(4)), Arg::Phrase(0)]);
     let decorated = crate::rules::dead_code::reason::UNKNOWN_DECORATOR;
     f.push_with_reasons(UNUSED_METHOD, loc(1, 20, 9), s(2), 40, &[Arg::Symbol(s(2)), Arg::Phrase(7)], decorated);
@@ -72,7 +72,7 @@ fn category_layout() {
     let want = "Architecture  2\n  pkg/alpha.py\n     2:1   import cycle (2 modules): pkg.alpha -> pkg.zeta -> pkg.alpha   ";
     assert!(got.starts_with(want), "{got}");
     // Sections by priority, not by code.
-    let order = ["Complexity  1 function", "Coupling  1", "Duplication  1 pair", "Dead code  2", "Unused imports  1"];
+    let order = ["Complexity  1 function", "Coupling  1", "Duplication  1 pair, 2 copy findings", "Dead code  2", "Unused imports  1"];
     let mut at = 0;
     for h in order {
         let i = got[at..].find(&format!("\n\n{h}\n"));
@@ -114,10 +114,11 @@ fn metrics_merge_into_one_line_with_one_id() {
 fn a_duplicate_pair_is_shown_once_with_both_locations() {
     let got = render(&sample());
     assert_eq!(got.matches('↔').count(), 1, "{got}");
-    assert!(got.contains("\n  pkg/alpha.py:40  Big.run  ↔  pkg/zeta.py:14  handle  (8 lines) (confidence 98)"), "{got}");
+    assert!(got.contains("Duplication  1 pair, 2 copy findings\n"), "{got}");
+    assert!(got.contains("\n  pkg/alpha.py:40  Big.run  ↔  pkg/zeta.py:14  handle  (8 code lines) (confidence 98)"), "{got}");
     let got = render_with(&sample(), GroupBy::File, false, DEFAULT_WIDTH);
     assert_eq!(got.matches('↔').count(), 1, "{got}");
-    assert!(got.contains("\n    40:1   duplication    Big.run  ↔  pkg/zeta.py:14  handle  (8 lines)"), "{got}");
+    assert!(got.contains("\n    40:1   duplication    Big.run  ↔  pkg/zeta.py:14  handle  (8 code lines)"), "{got}");
 }
 
 #[test]
@@ -152,7 +153,7 @@ fn footer_tallies_sections_and_notes() {
     assert_eq!(
         tail[2],
         "11 findings in 2 files (1 below confidence 80; 9 files checked) · architecture 2 · complexity 1 function · coupling 1 · \
-         duplication 1 pair · dead code 2 · unused imports 1"
+         duplication 1 pair, 2 copy findings · dead code 2 · unused imports 1"
     );
     assert_eq!(tail[1], "2 more below confidence 80 (use --confidence 0 to show them)");
     assert_eq!(tail[0], "Not shown: 2 suppressed, 1 ignored by per-file-ignores.");

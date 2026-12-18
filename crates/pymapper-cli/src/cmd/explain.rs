@@ -30,7 +30,7 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 use pymapper_core::analysis::deadcode::DeadCode;
-use pymapper_core::analysis::dupes::DupesParams;
+use pymapper_core::analysis::dupes::{Details as Duplicate, DupesParams};
 use pymapper_core::config::{Config, OutputFormat};
 use pymapper_core::index::{Index, NodeId, NodeKind};
 use pymapper_core::output::{self, FindError, FindingIds, Report};
@@ -359,25 +359,17 @@ fn explain_symbol(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, target: &str) {
         (f.rule == IMPORT_CYCLE || f.rule == DUPLICATE_CODE) && cx.findings.extra(f).contains(&Arg::Symbol(SymbolId(v)))
     };
     let mut hits: Vec<usize> = (0..cx.items.len()).filter(|&i| on(cx.items[i])).collect();
-    // A duplicate pair is reported from both copies: keep the one on the symbol itself.
-    let copy_at = |f: &Finding| match *cx.findings.extra(f) {
-        [Arg::File(file), Arg::U32(line), ..] => Some((file, line)),
-        _ => None,
-    };
-    let mirrored: Vec<usize> = hits
-        .iter()
-        .copied()
-        .filter(|&i| {
-            let f = cx.items[i];
-            f.rule == DUPLICATE_CODE
-                && !subtree.contains(&f.symbol.0)
-                && hits.iter().any(|&j| {
-                    let g = cx.items[j];
-                    g.rule == DUPLICATE_CODE && copy_at(f) == Some((g.loc.file, g.loc.line)) && copy_at(g) == Some((f.loc.file, f.loc.line))
-                })
-        })
-        .collect();
-    hits.retain(|i| !mirrored.contains(i));
+    // Show each pair once, preferring the side on the requested symbol.
+    let pair = |i: usize| Duplicate::pair_key(cx.findings, cx.items[i]);
+    let mut chosen = pymapper_core::intern::FxHashMap::default();
+    for &i in &hits {
+        let Some(key) = pair(i) else { continue };
+        let first = chosen.entry(key).or_insert(i);
+        if !subtree.contains(&cx.items[*first].symbol.0) && subtree.contains(&cx.items[i].symbol.0) {
+            *first = i;
+        }
+    }
+    hits.retain(|&i| pair(i).is_none_or(|key| chosen[&key] == i));
     doc.head(&format!("{} ({}) at {}", ix.qid_string(v), ix.kind(v).as_str(), cx.def_at(doc, v)));
     let gated = hits.iter().filter(|&&i| cx.items[i].confidence >= cx.min_confidence).count();
     doc.sub(&format!(

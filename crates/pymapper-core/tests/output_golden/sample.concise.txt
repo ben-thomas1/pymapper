@@ -8,6 +8,6 @@ pkg/alpha.py:3:1: PM405 import `yaml` has no detected use (confidence 90)
 pkg/alpha.py:20:5: PM106 `pkg.alpha:Big.run` has a low maintainability index (12.2 < 20.0)
 pkg/café/�.py:2: PM601 `yaml` is provided by `PyYAML`, which is not a declared dependency
 pkg/zeta.py:12:5: PM101 `pkg.zeta:handle` is too complex (McCabe 14 > 10)
-pkg/zeta.py:14:9: PM501 8 lines duplicated in pkg/alpha.py:40 (confidence 96)
-Found 11 findings in 5 files (1 below min-confidence 80; 42 files checked).
+pkg/zeta.py:14:9: PM501 8 code lines similar to pkg/alpha.py:40 (confidence 96)
+Found 11 findings in 5 files (1 below min-confidence 80; PM501 1 pair, 1 copy finding; 42 files checked).
 Not shown: 1 suppressed, 3 ignored by per-file-ignores, 1 below min-confidence.

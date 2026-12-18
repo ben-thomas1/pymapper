@@ -94,6 +94,14 @@ pub(super) fn footer(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mu
         out.str(" below min-confidence ");
         out.u32(u32::from(opts.min_confidence));
     }
+    let (pairs, copies) = r.duplicate_counts();
+    if copies > 0 {
+        open(out);
+        out.str("PM501 ");
+        count(out, u64::from(pairs), "pair", "pairs");
+        out.str(", ");
+        count(out, u64::from(copies), "copy finding", "copy findings");
+    }
     if summary.files_checked > 0 {
         open(out);
         count(out, u64::from(summary.files_checked), "file", "files");

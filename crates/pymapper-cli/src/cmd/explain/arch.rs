@@ -176,8 +176,8 @@ pub fn contract(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) 
 /// The duplication explanation: both spans with their source and how they differ.
 pub fn duplication(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Finding) {
     let ix = cx.ix;
-    let extra = cx.findings.extra(f);
-    let [Arg::File(of), Arg::U32(oline), Arg::U32(oend), Arg::Symbol(osym)] = *extra else { return };
+    let Some(d) = pymapper_core::analysis::dupes::Details::from_finding(cx.findings, f) else { return };
+    let (of, oline, oend, osym) = (d.other.file, d.other.line, d.other_end, d.other_symbol);
     if f.loc.file.0 >= ix.file_count() || of.0 >= ix.file_count() {
         return;
     }
@@ -185,30 +185,31 @@ pub fn duplication(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, f: &Findin
     let a_path = ix.file_path(f.loc.file.0).to_path_buf();
     let b_path = ix.file_path(of.0).to_path_buf();
     let mut spans: Vec<(String, Vec<String>)> = Vec::new();
-    for (path, first, last, sym) in [(&a_path, f.loc.line, end, f.symbol), (&b_path, oline, oend, osym)] {
+    for (path, first, last, sym, lines) in [(&a_path, f.loc.line, end, f.symbol, d.code_lines), (&b_path, oline, oend, osym, d.other_lines)] {
         let title = format!(
             "{}:{first}-{last}{}",
             doc.rel(path),
             if sym.0 < ix.node_count() { format!(" ({})", ix.qid_string(sym.0)) } else { String::new() }
         );
-        doc.section(&format!("Copy {title}"));
+        doc.section(&format!("Copy {title} · {lines} code lines"));
         let Some(src) = sources.get(path) else {
             doc.line("(cannot read the file)");
             continue;
         };
         doc.quote(src, first, last, &[]);
-        spans.push((title, (first..=last.min(src.len())).map(|n| src.line(n).trim().to_owned()).collect()));
+        spans.push((title, (first..=last.min(src.len())).map(|n| src.line(n).to_owned()).collect()));
     }
     if spans.len() != 2 {
         return;
     }
     doc.section("Comparison");
+    doc.line("The token comparison normalises names and literals and ignores indentation. Source ranges include docstrings and blank lines.");
     let (a, b) = (&spans[0].1, &spans[1].1);
     let diffs: Vec<usize> = (0..a.len().max(b.len())).filter(|&i| a.get(i) != b.get(i)).collect();
     if diffs.is_empty() {
-        doc.line(&format!("identical ({} lines, ignoring indentation)", a.len()));
+        doc.line(&format!("All {} source lines match, including indentation.", a.len()));
     } else {
-        doc.line(&format!("{} of {} lines differ (the match is token-based; these lines differ in names, literals or docstrings):", diffs.len(), a.len().max(b.len())));
+        doc.line(&format!("{} of {} source lines differ by position.", diffs.len(), a.len().max(b.len())));
         for &i in diffs.iter().take(8) {
             let x = a.get(i).map_or("", String::as_str);
             let y = b.get(i).map_or("", String::as_str);

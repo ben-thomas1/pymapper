@@ -123,7 +123,7 @@ Codes PM000-PM099 and PM700-PM999 are unassigned.
 | [PM403](#pm403-unused-method) | `unused-method` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Method of a live class with no detected live call |
 | [PM404](#pm404-unused-module) | `unused-module` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | First-party module that nothing imports and that is not an entry point |
 | [PM405](#pm405-unused-import) | `unused-import` | `imports` | warning | preview | with `--preview` | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
-| [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code duplicated elsewhere (token-based clone) |
+| [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code with a similar token sequence elsewhere |
 | [PM601](#pm601-undeclared-dependency) | `undeclared-dependency` | `dependencies` | error | stable | on | O(n) | scored | Import of a third-party distribution not declared in `pyproject.toml` |
 | [PM602](#pm602-unused-dependency) | `unused-dependency` | `dependencies` | warning | preview | with `--preview` | O(n) | scored | Declared dependency with no detected import or runtime use |
 | [PM603](#pm603-private-import) | `private-import` | `dependencies` | warning | stable | on | O(n) | 100 | Import of a private module or name of a third-party package |
@@ -507,21 +507,23 @@ Suppress on a line with `# pymapper: ignore[PM405]`.
 
 ### PM501 duplicate-code
 
-Block of code duplicated elsewhere (token-based clone).
+Block of code with a similar token sequence elsewhere.
 
-- Message: `<int> lines duplicated in <file>:<int>`
+- Message: `<int> code lines similar to <file>:<int>`
 - Severity: info
 - Default: off
 - [Preview](../ISSUES.md#f9-output-metric-and-query-defects). Docstrings can inflate clone sizes and both copies can be reported.
 - Cost: expensive
 - Threshold: `thresholds.dupes-min-tokens` (parameter; default 50)
 - Threshold: `thresholds.dupes-min-lines` (parameter; default 6)
-- Confidence: Similarity of the two copies: 100 when their tokens are identical, lower when they only match after normalising identifiers and literals.
-- Fix hint (`--llm`, JSON `fix`): `extract the <int> shared lines into one function (or base class) used by both copies`
+- Confidence: Estimated token similarity. Names and literals are normalised for matching. The score compares short token hashes, so even 100 cannot establish equal source or behaviour.
+- Fix hint (`--llm`, JSON `fix`): `compare both blocks before extracting shared logic`
 
-Token sequences of at least `dupes-min-tokens` tokens spanning at least `dupes-min-lines` lines that occur more than once, after normalising identifiers and literals (so renamed copies match). Reported at each copy, pointing at another copy; JSON output adds the copy's `end_line`, its `symbol` (the innermost class or function containing the whole copy, if any) and an `other` object with the other copy's `path`, `line`, `end_line` and `symbol`. Import statements are ignored, stub files (`.pyi`) are skipped, and a copy never starts or ends on an `@overload` signature or a docstring (it is trimmed to the code in between, and dropped if too little is left), so runs of overloads are not reported. Duplicates must be kept in sync by hand and drift apart.
+A match requires at least `dupes-min-tokens` normalised tokens and `dupes-min-lines` code lines in each copy. Count a line if a retained token starts on it. Blank lines, comments, import statements, standalone strings such as docstrings and overload signatures do not count. Stub files are skipped. Source ranges still include intervening lines.
 
-Fix: extract the shared code into a function or base class.
+Each copy gets one finding pointing to its best match. A pair groups the visible findings for two matching ranges, regardless of direction. Three copies can give three findings and two pairs. Filtering, suppressions and baselines apply to individual findings. JSON preserves both ranges and their `code_lines` counts. The PM501 summary gives `count` for findings and `pairs` for the distinct reported pairs.
+
+Fix: compare both blocks before extracting shared logic into a function or base class.
 
 Use `pymapper check --select duplicates` to enable token-window hashing across first-party files.
 

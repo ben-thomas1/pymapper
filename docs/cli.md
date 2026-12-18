@@ -319,8 +319,15 @@ Unknown locations or symbols can be null. Additional fields depend on the rule.
   entry in `edges` has `from`, `to`, `kind` and a `site` with `path`, `line`
   and `col`. `eager_modules` counts distinct members on any eager cycle.
 - PM401–405 can give `reasons` for the score.
-- PM501 gives the `other` copy with its path, line range and enclosing symbol.
-  Each copy can have a separate finding. The human report groups pairs.
+- PM501 retains both source ranges. `code_lines` and `other.code_lines`
+  count lines where comparable code tokens start in each range. Docstrings,
+  comments, blank lines, imports and overload signatures do not count.
+  Each copy reports one best match. `summary.rules.PM501.count` counts
+  copy findings and `pairs` counts distinct unordered links among those
+  findings. Three copies can produce three findings and two reported pairs.
+  The human and LLM reports show one row per pair. File filters, suppressions
+  and baselines remove individual findings. If only one side remains, it
+  still identifies its partner.
 - `summary.incomplete` is present for partial analysis. It counts files with
   parser recovery, read and walk errors, skipped targets and flags an empty
   project. SARIF reports these under `runs[].properties.incomplete`. Recovery
@@ -331,6 +338,10 @@ SARIF declares the source root in `originalUriBaseIds` and gives one-based Unico
 code point columns. It rereads each affected source file at most once to convert
 byte offsets. If that source is unavailable, it omits columns that need conversion.
 Related locations show the other duplicate or the other members of a cycle.
+For PM501, run properties include `duplicatePairs` and `duplicateFindings`.
+Result properties include `codeLines` and `otherCodeLines`.
+For notebook copies, SARIF properties identify the starting cell and the
+virtual Python line range. No physical line in the notebook JSON is implied.
 Scored dead-code results include `properties.reasons`.
 
 ## Suppressions, per-file ignores, baselines
