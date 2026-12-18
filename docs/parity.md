@@ -53,15 +53,26 @@ Run `cargo xtask diff-ruff DIR` on each interpreter's `lib/python3.N` directory.
 | CPython 3.13.5 | 1,043 | 1,043 | 24,394 | 10,040 | 83,013 | 0 |
 | CPython 3.14.11 | 1,877 | 1,872 | 84,376 | 17,279 | 399,869 | 0 |
 | CPython 3.15.3 | 2,065 | 2,060 | 89,361 | 18,888 | 428,411 | 0 |
+| CPython 3.12.13 without site-packages | 686 | 686 | 18,580 | 4,556 | 61,834 | 0 |
+| CPython 3.13.5 without site-packages | 632 | 632 | 18,148 | 4,483 | 60,373 | 0 |
+| CPython fixture | 2,064 | 2,059 | 89,364 | 18,889 | 428,414 | 0 |
 | pandas fixture | 1,462 | 1,462 | 31,126 | 18,444 | 215,568 | 0 |
 | Requests fixture | 19 | 19 | 320 | 426 | 986 | 0 |
 | Pluggy fixture | 13 | 13 | 125 | 147 | 321 | 0 |
 | Pathspec fixture | 31 | 31 | 135 | 251 | 388 | 0 |
+| SymPy 1.14.0 wheel | 1,533 | 1,533 | 37,849 | 35,474 | 362,589 | 0 |
+| SciPy 1.18.0 wheel | 1,002 | 1,002 | 26,576 | 10,753 | 177,740 | 0 |
+| Torch 2.13.0 wheel | 2,414 | 2,414 | 60,616 | 38,275 | 304,615 | 0 |
 
-The 3.12 and 3.13 interpreter directories include their installed packages.
-The measurements in [benchmarks.md](benchmarks.md) exclude those packages.
-The fixture rows use the [evaluation snapshots](../xtask/evaluation/README.md).
-The separately seeded CPython fixture also matched on 2,059 comparable files.
+The 3.12 and 3.13 installations were checked both with and without installed
+packages. The [benchmarks](benchmarks.md) exclude those packages. The fixture
+rows use the [evaluation snapshots](../xtask/evaluation/README.md). Several
+inputs overlap, so the table counts comparisons across runs.
+The wheel rows used local package sources without importing the packages.
+A syntax match cannot establish which overload a call uses. Separate checks
+on Torch 2.13.0 verified that the plain ID for `torch.functional:tensordot`
+belongs to the implementation on line 1306. The four preceding TorchScript
+signatures have numbered IDs.
 
 Both parsers now normalise `ｗｗｗ` to `www` in `test/test_traceback.py`.
 Pymapper keeps source spans in the original bytes. Ruff skipped three non-UTF-8

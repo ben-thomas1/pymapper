@@ -438,6 +438,9 @@ writes the report to a file. Warnings and timings use stderr.
 `check --statistics` reports counts by rule, in descending frequency, as text
 or a JSON array of `code`, `name` and `count`. `--stats` reports performance
 on stderr, including timings, files, lines, cache results and peak RSS.
+`facts_bytes` and `metrics_bytes` count the retained table rows. File headers,
+unused capacity and temporary working memory are excluded from these two counts.
+See [measurement details](benchmarks.md#correctness-branch).
 `--show-files` lists loaded Python paths and `--show-settings` prints effective
 TOML. Neither needs to run the rule analyses.
 
@@ -660,7 +663,11 @@ A symbol can be a qualified ID (`pkg.mod:Class.method`), dotted path
 (`pkg.mod.Class.method`) or unique suffix (`Class.method`, `method`).
 Ambiguous and unknown names exit 2 and list candidate matches, when available.
 Sibling definitions with the same name get `#2`, `#3` and so on. An overload
-implementation uses the plain name. Quote symbols with shell metacharacters.
+implementation uses the plain name. Pymapper recognises `typing.overload`,
+`typing_extensions.overload` and the `_overload` and `_overload_method`
+decorators from `torch.jit` and `torch._jit_internal`, including aliases.
+A local decorator with the same spelling does not mark a signature.
+Quote symbols with shell metacharacters.
 
 `callers`, `callees` and `impact` default to a single function or the full
 subtree of a package, module or class. Override with `--scope node` or

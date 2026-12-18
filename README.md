@@ -222,15 +222,18 @@ the reporting threshold. Generate a report with `coverage run -m pytest && cover
 
 ## Performance
 
-On a 14-core M4 Pro, the 0.5 release checked a combined 2.71 million lines of
-Python standard library source in **264 ms** with caching disabled and **90 ms**
-warm. A repeated-source scale test reached 10.86 million lines in 1.09 s
-uncached and 351 ms warm. See the [method and comparison with 0.4](docs/benchmarks.md#cli-050-default-checks).
+On a 14-core Apple M4 Pro, the default check took **247 ms with caching
+disabled and 84 ms warm** across 2.71 million lines of Python standard
+library source. A 1.31-million-line Torch wheel took 159 ms and 82 ms.
+Four copies of the standard library corpus (10.85 million lines) took
+945 ms and 226 ms. These are median end-to-end measurements with a warm
+OS filesystem cache. See the [comparison and preview costs](docs/benchmarks.md#correctness-branch).
 
 The loader streams files into compact fact tables and interns names across modules.
 Pymapper stores first-party facts per file, third-party facts per distribution and
-standard library facts per interpreter in `.pymapper_cache`. The first 0.5 run
-rebuilds older caches to account for Python 3.15 import facts.
+standard library facts per interpreter in `.pymapper_cache`. A change in
+the stored data format invalidates older caches. The default check skips
+call and liveness facts. Analyses that need those facts use a separate cache entry.
 
 Measure your own project with `pymapper check --stats`. Repeat for warm-cache
 results or use `-n` to bypass the cache. `--threads N` limits parallel workers.

@@ -17,6 +17,114 @@ directory and measures with that binary. `--profile profiling` measures a build 
 tables for sampling profilers. `--use-current-exe` skips the build (tests use it; debug numbers
 mean nothing).
 
+## Correctness branch
+
+Measured on 18 December 2026 on a 14-core Apple M4 Pro with 48 GB of RAM
+and macOS. Both executables were built in release mode with the pinned Rust
+toolchain. The base is the 0.5.0 checkout before the correctness work. The
+candidate includes the new parser, resolver, cache and reporting behaviour.
+These comparisons keep the rule selection and inputs the same on both sides.
+
+### End-to-end checks
+
+Wall time includes process startup, discovery, analysis and writing the
+human report to a null sink. The OS file cache was warm. **Disabled** means
+`check --stats -n`. **Warm** uses `check --stats` with a separate, populated
+project cache per executable and selection. Every measured warm check hit the
+cache on all input files. Both modes include the cost of collecting `--stats`.
+
+| Input and rules | Build | Disabled | Warm | Median peak RSS disabled / warm |
+|---|---|---:|---:|---:|
+| Torch, default | Base | 159.7 ms | 87.8 ms | 73.2 / 79.4 MB |
+| Torch, default | Candidate | 159.1 ms | 81.7 ms | 53.5 / 43.9 MB |
+| Mixed standard libraries, default | Base | 253.2 ms | 101.2 ms | 137.4 / 168.2 MB |
+| Mixed standard libraries, default | Candidate | **247.3 ms** | **84.0 ms** | **86.8 / 90.8 MB** |
+| Mixed, `--preview --ignore PM6` | Base | 357.0 ms | 175.9 ms | 159.1 / 191.2 MB |
+| Mixed, `--preview --ignore PM6` | Candidate | 358.9 ms | 190.6 ms | 167.1 / 187.4 MB |
+| Four copies of mixed, default | Base | 985.2 ms | 283.3 ms | 399.6 / 567.3 MB |
+| Four copies of mixed, default | Candidate | **944.9 ms** | **225.5 ms** | **219.7 / 244.6 MB** |
+
+- Torch 2.13.0 contained 2,414 Python inputs and 1,314,561 lines.
+- The mixed tree contained the Python 3.12.13, 3.13.5, 3.14.11 and 3.15.3
+  standard libraries under distinct prefixes. It excluded site-packages
+  and symlinks. CLI defaults selected 5,252 files and 2,712,425 lines.
+- Four physical copies under separate top-level directories gave 21,008
+  inputs and 10,849,700 lines. This measures scaling with repeated sources.
+  A project with more distinct names or a different directory layout can
+  have different costs.
+- Each configuration used one warm-up and 13 measured runs with alternating
+  executable order. The four-copy case used seven measured runs. Times and
+  peak memory are independent medians. The first cache write, excluded from
+  these medians, took 307 ms on mixed and 1.08 s on four copies.
+- No virtual environment or architecture contract was active. Ten rules ran
+  by default and 15 ran with the preview selection. The mixed tree yielded
+  7,259 and 7,255 default findings on base and candidate respectively. All
+  four removed findings were PM107 on Sphinx-generated `pydoc_data/topics.py`
+  files. These counts do not measure precision.
+
+On the mixed tree the default median fell 2.3% with caching disabled and
+17.0% warm. The preview median rose 0.5% with caching disabled and 8.3% warm.
+The smaller differences can fall within normal run-to-run variation. In
+paired warm runs the candidate was faster on 12 of 13 default checks and
+slower on all 13 preview checks. Default checks skip liveness and call facts.
+The preview pass builds the call graph and follows scope, receiver and
+registration evidence. The two plans use separate cache entries.
+
+### Environment discovery
+
+A separate synthetic environment contained 1,000 distributions and one
+Python application file. Nine alternating warm runs at 14 threads gave
+median environment discovery times of 58.6 ms on the base and 5.0 ms on the
+candidate. Median process wall time fell from 83.5 to 29.3 ms. This isolates
+metadata reuse. It does not include analysis of installed Python sources.
+
+### Extraction and retained data
+
+The CLI's `facts_bytes` counter measures rows. On the mixed tree the default
+plan retained 13,609,187 bytes of fact rows (5.02 bytes per line). The preview
+plan retained 46,333,038 bytes (17.08 bytes per line). Both plans also retained
+5,706,207 bytes of metrics (2.10 bytes per line). Including 128 bytes of file
+metadata per input brings the combined totals to 7.37 and 19.43 bytes per line.
+Allocators, string tables, resolution and reporting also contribute to RSS.
+
+The microbenchmarks use the full corpus walk. This includes eight more files
+than the default CLI, giving 5,260 files, 100,197,655 bytes and 2,715,153
+lines. Each target uses one warm-up and five measured runs. The stage figures
+below use the best run selected by `xtask`. The in-memory counters exclude I/O
+and express decimal MB per second of measured worker time.
+
+| One-worker target | What is included | MB/s per core |
+|---|---|---:|
+| `lex-mem` | Tokenization | 738 |
+| `parse-mem` | Lexer and parser with a counting visitor | 328 |
+| `metrics-mem` | Lexer, parser and metrics | 245 |
+| `extract-mem` | Lexer, parser, metrics and full interned facts | 161 |
+
+Full extraction reached 40% of the historical 400 MB/s per-core goal.
+The parser alone also falls short of that goal. At 17.33 bytes per line
+including file headers, full facts exceeded the 15-byte target by 2.33 bytes
+per line before metrics. These are open optimisation targets.
+
+With 14 workers the fastest walk and read took 187 ms. Streaming the full
+extraction with the walk took 232 ms, building the full index took 248 ms,
+and loading the cached index took 46 ms. These are separate runs. The
+filesystem cost accounts for much of the elapsed time even when the OS
+cache is warm.
+
+To repeat the stage measurements, put each interpreter's source tree in
+its own directory beneath `$CORPUS` and run the following from the checkout.
+
+```sh
+cargo xtask bench --no-compare -c "mixed=$CORPUS" -j 1 -n 5 \
+  -t lex-mem -t parse-mem -t metrics-mem -t extract-mem -t read -t parse-only
+cargo xtask bench --no-compare -c "mixed=$CORPUS" -j 14 -n 5 \
+  -t read -t parse-only -t load -t load-warm -t resolve -t calls
+```
+
+The sections below retain measurements from earlier releases and development
+stages. Corpus contents, the selected rules and the stored facts changed over
+time. Use paired runs of the same workload to assess a regression.
+
 ## CLI 0.5.0 default checks
 
 Measured on a 14-core Apple M4 Pro with 48 GB of RAM, macOS, release builds
