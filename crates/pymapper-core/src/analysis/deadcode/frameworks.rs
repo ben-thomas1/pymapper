@@ -2,13 +2,64 @@
 //! external import or an actual external base, never just a class name.
 
 use crate::extract::facts::import_flags;
-use crate::index::{FileId, Index, NONE};
-use crate::intern::Sym;
+use crate::index::{FileId, Index, NONE, NodeKind};
+use crate::intern::{FxHashMap, Sym};
+use crate::reach::{RootSet, root_kind};
 use crate::resolve::{Classes, Global, Imports, class_flags};
 use crate::roots::Origin;
 
 mod automatic;
 pub(super) use automatic::infer;
+
+/// Alembic imports its environment and runs top-level revision hooks in
+/// `versions/`. A matching hook name outside such a layout is insufficient.
+pub(super) fn migrations(ix: &Index, opts: &super::DeadCodeOptions<'_>, included: &[bool], roots: &mut RootSet) {
+    let upgrade = ix.strings().get(b"upgrade");
+    let downgrade = ix.strings().get(b"downgrade");
+    if upgrade.is_none() && downgrade.is_none() {
+        return;
+    }
+    let mut locations = FxHashMap::default();
+    if let Some(units) = opts.units {
+        for (dir, test) in &units.alembic {
+            if !opts.production_only || !test {
+                locations.insert(dir.as_path(), NONE);
+            }
+        }
+    }
+    for f in 0..ix.file_count() {
+        let path = ix.file_path(f);
+        if included[f as usize] && path.ends_with("env.py") && let Some(dir) = path.parent() {
+            locations.insert(dir, ix.file_node(f));
+        }
+    }
+    if locations.is_empty() {
+        return;
+    }
+    for f in 0..ix.file_count() {
+        if !included[f as usize] {
+            continue;
+        }
+        let path = ix.file_path(f);
+        let Some(dir) = path.parent().filter(|p| p.ends_with("versions")).and_then(|p| p.parent()) else { continue };
+        let Some(&env) = locations.get(dir) else { continue };
+        // Alembic skips package initialisers and editor lock files.
+        let Some(name) = path.file_name().map(|s| s.as_encoded_bytes()) else { continue };
+        if !name.ends_with(b".py") || name.starts_with(b"__init__") || name.starts_with(b".#") {
+            continue;
+        }
+        let module = ix.file_node(f);
+        for v in ix.children(module) {
+            if ix.kind(v) == NodeKind::Function && [upgrade, downgrade].contains(&Some(ix.name_sym(v))) {
+                roots.add(v, root_kind::SCRIPT);
+                roots.add(module, root_kind::SCRIPT);
+                if env != NONE {
+                    roots.add(env, root_kind::SCRIPT);
+                }
+            }
+        }
+    }
+}
 
 /// Expand the head through the written import. This works even for unloaded
 /// modules and for lazy package exports such as pydantic.BaseModel.

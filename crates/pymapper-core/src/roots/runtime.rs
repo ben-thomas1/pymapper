@@ -16,7 +16,7 @@ pub(crate) fn needed(engine: &RuleEngine) -> bool {
 }
 
 pub(crate) fn is_command_file(name: &[u8]) -> bool {
-    matches!(name, b"Makefile" | b"makefile" | b"GNUmakefile" | b"Procfile" | b"Dockerfile" | b"Containerfile")
+    matches!(name, b"Makefile" | b"makefile" | b"GNUmakefile" | b"Procfile" | b"Dockerfile" | b"Containerfile" | b"alembic.ini")
         || name.starts_with(b"Dockerfile.") || name.ends_with(b".Dockerfile")
         || (name.starts_with(b"compose.") || name.starts_with(b"docker-compose.")) && (name.ends_with(b".yml") || name.ends_with(b".yaml"))
 }
@@ -63,6 +63,18 @@ pub(super) fn collect(units: &mut ProjectUnits, files: &[&Path], diags: &mut Vec
             continue;
         }
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { continue };
+        if name == "alembic.ini" {
+            let mut section = false;
+            for line in buf.lines().map(str::trim) {
+                if line.starts_with('[') {
+                    section = line == "[alembic]";
+                } else if section && let Some((key, value)) = line.split_once('=') && key.trim() == "script_location" {
+                    units.add_alembic(parent, unquote(value.trim()));
+                    break;
+                }
+            }
+            continue;
+        }
         let unit = units.unit_of_dir(parent.as_os_str().as_bytes());
         let test = path.strip_prefix(units.dir(0)).is_ok_and(|rel| crate::analysis::testfiles::is_test_config(rel.as_os_str().as_bytes()));
         let commands = units.commands.entry((unit, test)).or_default();

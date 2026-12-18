@@ -201,6 +201,8 @@ pub mod def_flags {
     pub const OTHER_DECORATOR: u16 = 1 << 13;
     /// Class created inside a recognised exception assertion.
     pub const EXPECTED_EXCEPTION: u16 = 1 << 14;
+    /// Module row only. A later percent-delimited cell contains runtime code.
+    pub const INTERACTIVE: u16 = 1 << 15;
 }
 
 /// Decorator flags.
@@ -1220,7 +1222,53 @@ pub struct FileView<'a> {
     pub ff: &'a FileFacts,
 }
 
+/// Imports and single-name assignments visible at runtime, in source order.
+pub(crate) enum NameBinding {
+    Import(usize),
+    Assignment(usize),
+}
+
+pub(crate) struct RuntimeBindings<'a> {
+    view: FileView<'a>,
+    imports: std::iter::Peekable<std::ops::Range<usize>>,
+    assignments: std::iter::Peekable<std::ops::Range<usize>>,
+}
+
+impl RuntimeBindings<'_> {
+    /// Advance only up to a declaration. A later rebinding cannot change
+    /// the receiver of one of its decorators.
+    pub(crate) fn before(&mut self, line: u32) -> Option<(Scope, Sym, NameBinding)> {
+        let im = &self.view.store.imports;
+        let b = &self.view.store.bindings;
+        loop {
+            let il = self.imports.peek().map_or(u32::MAX, |&i| im.line[i]);
+            let bl = self.assignments.peek().map_or(u32::MAX, |&i| b.line[i]);
+            if il.min(bl) >= line {
+                return None;
+            }
+            if il <= bl {
+                let i = self.imports.next()?;
+                if im.flags[i] & (import_flags::STAR | import_flags::TYPE_CHECKING) != 0 || im.load(i).is_some() {
+                    continue;
+                }
+                if let Some(name) = im.alias[i].or(im.name[i]).or_else(|| self.view.import_module(i).first().copied()) {
+                    return Some((im.scope[i], name, NameBinding::Import(i)));
+                }
+            } else {
+                let i = self.assignments.next()?;
+                if b.target_len[i] == 1 && b.flags[i] & binding_flags::TYPE_CHECKING == 0 {
+                    return Some((b.scope[i], b.target[i], NameBinding::Assignment(i)));
+                }
+            }
+        }
+    }
+}
+
 impl<'a> FileView<'a> {
+    pub(crate) fn runtime_bindings(self) -> RuntimeBindings<'a> {
+        RuntimeBindings { view: self, imports: self.ff.imports.range().peekable(), assignments: self.ff.bindings.range().peekable() }
+    }
+
     /// Number of def rows (including `<module>`).
     #[inline]
     pub fn def_count(&self) -> u32 {

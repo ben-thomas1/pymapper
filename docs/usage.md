@@ -126,6 +126,25 @@ Flask app or blueprint also enables route detection automatically. Confirm
 the inferred presets with `--stats`. Verify candidates against
 framework configuration, callbacks, dynamic references and runtime tests.
 
+A Python cell script can be an entry point even when it lives inside a
+package. For example, save this as `pkg/report.py` alongside `pkg/__init__.py`.
+
+```python
+# %%
+def render():
+    print("report")
+
+def old_render():
+    pass
+
+# %%
+render()
+```
+
+In application mode, `pymapper check --select deadcode --mode application`
+identifies `old_render` while following the call to `render` from the second
+cell. The [CLI guide](cli.md#python-cell-scripts) also covers marimo cells.
+
 ## Trace a change across files
 
 ```bash

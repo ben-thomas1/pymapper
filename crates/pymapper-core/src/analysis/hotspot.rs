@@ -368,6 +368,7 @@ fn scan(ix: &Index, t: &Thresholds, emit: Emit, excluded: &[bool], out: &mut Fin
     let before = out.len();
     // Per def of the current file: inside a function (reused across files).
     let mut in_fn: Vec<bool> = Vec::new();
+    let cells = super::cells::marimo(ix);
     for f in 0..n as FileId {
         let ff = ix.file_facts(f);
         let node = ix.file_node(f);
@@ -405,6 +406,11 @@ fn scan(ix: &Index, t: &Thresholds, emit: Emit, excluded: &[bool], out: &mut Fin
             }
             let flags = defs.flags[g];
             if kind != DefKind::Function as u8 || flags & def_flags::OVERLOAD != 0 {
+                continue;
+            }
+            // Anonymous cell parameters encode notebook dependencies. Their
+            // nested helpers are still measured as ordinary functions.
+            if !cells.is_empty() && node != NONE && cells.contains(node + d as u32) && ix.name(node + d as u32) == b"_" {
                 continue;
             }
             // One metrics row per def row except `<module>`, files in FileId order.
