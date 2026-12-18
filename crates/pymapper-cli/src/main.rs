@@ -136,6 +136,7 @@ enum Query {
 // One command per process. Resolve global CLI options before starting workers or watch mode.
 struct Settings {
     overrides: Overrides,
+    changed_dir: bool,
     quiet: bool,
     verbose: bool,
 }
@@ -165,6 +166,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
     }
+    let changed_dir = !g.paths.directory.is_empty();
     for dir in g.paths.directory {
         std::env::set_current_dir(&dir).with_context(|| format!("cannot change directory to {}", dir.display()))?;
     }
@@ -178,7 +180,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             overrides.config_file = Some(arg.into());
         }
     }
-    SETTINGS.set(Settings { overrides, quiet: g.quiet || g.silent, verbose: g.verbose }).ok().expect("one invocation");
+    SETTINGS.set(Settings { overrides, changed_dir, quiet: g.quiet || g.silent, verbose: g.verbose }).ok().expect("one invocation");
     match cli.command {
         Command::Check(args) => cmd::check::run(*args),
         Command::Explain(args) => cmd::explain::run(*args),

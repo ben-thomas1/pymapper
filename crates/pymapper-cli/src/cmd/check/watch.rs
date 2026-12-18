@@ -38,13 +38,14 @@ use crate::pipeline::{self, warn};
 
 /// Runs `check --watch` (see the module docs). Errors of the first load are fatal; later
 /// configuration errors are printed and the next change is awaited.
-pub fn run(args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     if args.output.stats {
         timing::enable(true);
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let explicit = !args.paths.is_empty();
     let overrides = args.config.into_overrides(args.paths);
+    args.output.explain_args = crate::cmd::config::explain_args(&cwd, &overrides);
     let tty = args.output.output_file.is_none() && !crate::quiet() && is_tty();
     let mut threads = false;
     let mut first = true;

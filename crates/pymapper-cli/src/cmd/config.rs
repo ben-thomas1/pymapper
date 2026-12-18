@@ -40,7 +40,7 @@ pub struct ProjectArgs {
     #[arg(short = 'n', long, help_heading = "Miscellaneous")]
     no_cache: bool,
     /// Cache directory.
-    #[arg(long, value_name = "DIR", hide_short_help = true, help_heading = "Miscellaneous")]
+    #[arg(long, value_name = "DIR", overrides_with = "cache_dir", hide_short_help = true, help_heading = "Miscellaneous")]
     cache_dir: Option<PathBuf>,
     /// Worker threads (0 = one per logical CPU).
     #[arg(long, short = 'j', value_name = "N", value_parser = clap::value_parser!(u32).range(0..=config::MAX_THREADS as i64),
@@ -180,10 +180,91 @@ impl ConfigArgs {
             ..self.analysis.overrides(paths)
         }
     }
+}
 
-    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<Loaded> {
-        load_overrides(&std::env::current_dir()?, &self.into_overrides(paths))
+/// Reproduce analysis settings in a copyable explain command. Avoid replaying output
+/// destinations, watches or arbitrary inline configuration in an agent transcript.
+pub(super) fn explain_args(cwd: &Path, o: &Overrides) -> Option<String> {
+    use super::explain::shell_word;
+
+    let mut args = String::new();
+    let mut add = |key: &str, value: &str| {
+        args.push(' ');
+        if !key.is_empty() {
+            args.push_str(key);
+            args.push(' ');
+        }
+        args.push_str(&shell_word(value));
+    };
+    if crate::settings().changed_dir {
+        add("-C", cwd.to_str()?);
     }
+    if o.isolated {
+        add("", "--isolated");
+    }
+    if let Some(file) = &o.config_file {
+        add("--config", file.to_str()?);
+    }
+    for fragment in &o.set {
+        let (key, value) = fragment.split_once('=')?;
+        let value = value.trim();
+        // Only reproduce known scalar overrides. Strings, comments and compound
+        // values can contain private data, even when the parsed value is harmless.
+        if !(matches!(value, "true" | "false") || value.parse::<f64>().is_ok())
+            || !key.trim().bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+        {
+            return None;
+        }
+        add("--config", &format!("{}={value}", key.trim()));
+    }
+    for (flag, group) in [("--select", o.select.as_deref().unwrap_or_default()), ("--extend-select", &o.extend_select), ("--ignore", &o.ignore)] {
+        for selector in group {
+            add(flag, &selector.to_string());
+        }
+    }
+    for (flag, values) in [("--exclude", o.exclude.as_deref().unwrap_or_default()), ("--extend-exclude", &o.extend_exclude)] {
+        for glob in values {
+            add(flag, glob);
+        }
+    }
+    if let Some(mode) = o.mode {
+        add("--mode", mode.as_str());
+    }
+    for preset in &o.presets {
+        add("--preset", preset.as_str());
+    }
+    if let Some(n) = o.min_confidence {
+        add("--confidence", &n.to_string());
+    }
+    if let Some(dir) = &o.cache_dir {
+        add("--cache-dir", dir.to_str()?);
+    }
+    if let Some(venv) = &o.venv {
+        add("--venv", venv.to_str()?);
+    }
+    if let Some(path) = &o.coverage {
+        add("--coverage", path.to_str()?);
+    }
+    if o.no_coverage {
+        add("", "--no-coverage");
+    }
+    for (value, yes, no) in [
+        (o.include_deps, "--include-deps", "--no-deps"),
+        (o.include_stdlib, "--include-stdlib", "--no-stdlib"),
+        (o.respect_gitignore, "--respect-gitignore", "--no-respect-gitignore"),
+        (o.preview.filter(|_| o.select.is_some() || !o.extend_select.is_empty()), "--preview", "--no-preview"),
+    ] {
+        if let Some(on) = value {
+            add("", if on { yes } else { no });
+        }
+    }
+    if !o.paths.is_empty() {
+        add("", "--");
+        for path in &o.paths {
+            add("", path.to_str()?);
+        }
+    }
+    (!args.contains(['\n', '\r'])).then_some(args)
 }
 
 pub fn load_overrides(cwd: &Path, overrides: &Overrides) -> anyhow::Result<Loaded> {

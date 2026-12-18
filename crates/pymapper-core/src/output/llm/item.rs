@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::group::{COMPLEXITY, COUPLING, DEAD, DUPLICATION, Groups, IMPORTS, Item, Kind};
 use crate::output::buf::Out;
-use crate::output::{FindingIds, Report, lossy_tail};
+use crate::output::{FindingIds, Report, RunNotes, Verification, lossy_tail};
 use crate::rules::codes::*;
 use crate::rules::{Arg, ArgKind, ConfidenceModel, FileId, Finding, SymbolId, reason_names};
 
@@ -21,6 +21,7 @@ pub(super) struct Writer<'r, 'a> {
     g: &'r Groups,
     /// The project root as reached from the working directory (`grep` commands).
     root: &'r str,
+    verification: Verification<'r>,
     msg: String,
     fix: String,
     sym: Vec<u8>,
@@ -29,13 +30,14 @@ pub(super) struct Writer<'r, 'a> {
 }
 
 impl<'r, 'a> Writer<'r, 'a> {
-    pub fn new(r: &'r Report<'a>, fs: &'r [&'a Finding], ids: &'r FindingIds, g: &'r Groups, root: &'r str) -> Self {
+    pub fn new(r: &'r Report<'a>, fs: &'r [&'a Finding], ids: &'r FindingIds, g: &'r Groups, notes: &'r RunNotes<'r>) -> Self {
         Writer {
             r,
             fs,
             ids,
             g,
-            root,
+            root: if notes.root.is_empty() { "." } else { notes.root },
+            verification: notes.verification,
             msg: String::with_capacity(crate::output::SCRATCH),
             fix: String::with_capacity(crate::output::SCRATCH),
             sym: Vec::with_capacity(crate::output::SCRATCH),
@@ -90,7 +92,7 @@ impl<'r, 'a> Writer<'r, 'a> {
         }
         out.str(" (conf ");
         out.u32(u32::from(f.confidence));
-        if f.confidence < 100 {
+        if f.reasons != 0 {
             for (i, name) in reason_names(f).enumerate() {
                 out.str(if i == 0 { ": " } else { ", " });
                 out.str(name);
@@ -118,8 +120,16 @@ impl<'r, 'a> Writer<'r, 'a> {
     }
 
     fn explain(&self, pos: u32, out: &mut Out<'_>) {
-        out.str("pymapper explain ");
-        self.ids.get(pos as usize).push(out.buf());
+        if self.verification == Verification::Manual {
+            out.str("pymapper rule ");
+            crate::output::buf::push_code(out.buf(), self.f(pos).rule.code());
+        } else {
+            out.str("pymapper explain ");
+            self.ids.get(pos as usize).push(out.buf());
+            if let Verification::Args(args) = self.verification {
+                out.str(args);
+            }
+        }
         out.byte(b'\n');
     }
 
@@ -210,12 +220,12 @@ impl<'r, 'a> Writer<'r, 'a> {
         self.fix(worst, 0, out);
         // Module metrics: no callers to count.
         let module = matches!(first.rule, LONG_MODULE | HIGH_FAN_OUT | MAIN_SEQUENCE_DISTANCE | GOD_MODULE);
-        if module {
+        if module || self.verification != Verification::Local {
             self.explain(members[0], out);
         } else {
             r.symbol_id(first, &mut self.sym);
             out.str("pymapper analyze callers ");
-            out.bytes(&self.sym);
+            shell_word(out, &self.sym);
             out.byte(b'\n');
         }
     }
@@ -392,6 +402,9 @@ impl Writer<'_, '_> {
     /// `grep -rnw --exclude-dir=.venv name <root>` (`project`) or `grep -nw name <file>`, with
     /// `-E 'a|b'` for several names (at most [`MAX_GREP_NAMES`]).
     fn grep_names(&mut self, members: &[u32], project: bool, out: &mut Out<'_>) {
+        if self.verification != Verification::Local {
+            return self.explain(members[0], out);
+        }
         self.names.clear();
         let mut count = 0;
         for &pos in members {
@@ -417,21 +430,31 @@ impl Writer<'_, '_> {
         if project {
             out.str("--exclude-dir=.venv ");
         }
-        if count > 1 {
-            out.byte(b'\'');
-            out.bytes(&self.names);
-            out.byte(b'\'');
-        } else {
-            out.bytes(&self.names);
-        }
+        shell_word(out, &self.names);
         out.byte(b' ');
-        if project {
-            out.str(self.root);
-        } else {
-            out.bytes(self.r.path(self.f(members[0])));
+        let path = if project { self.root.as_bytes() } else { self.r.path(self.f(members[0])) };
+        if path.starts_with(b"-") {
+            out.str("./");
         }
+        shell_word(out, path);
         out.byte(b'\n');
     }
+}
+
+/// One POSIX shell word, including paths with spaces or apostrophes.
+fn shell_word(out: &mut Out<'_>, word: &[u8]) {
+    if !word.is_empty() && word.iter().all(|c| c.is_ascii_alphanumeric() || b"._/-:".contains(c)) {
+        out.bytes(word);
+        return;
+    }
+    out.byte(b'\'');
+    for (i, part) in word.split(|&c| c == b'\'').enumerate() {
+        if i > 0 {
+            out.str("'\\''");
+        }
+        out.bytes(part);
+    }
+    out.byte(b'\'');
 }
 
 /// `function`, `class`, `method` or `module`.

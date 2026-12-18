@@ -119,3 +119,30 @@ fn quiet_and_closed_pipes_preserve_findings_status() {
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stderr.is_empty());
 }
+
+#[test]
+fn agent_report_keeps_the_invocation_and_exit_policy() {
+    let p = Project::new();
+    let (out, _) = p.check(&["--llm", "--limit", "1", "--exit-zero", "--mode", "application", "--select", "PM303,PM601"], 0);
+    assert!(out.contains("exit 0 (--exit-zero)"), "{out}");
+    assert!(out.contains("Architecture 1") && out.contains("Dependencies 1"), "{out}");
+    assert!(out.contains("Verify before removing a dependency"), "{out}");
+    let hint = out.lines().find_map(|line| line.split_once("verify: pymapper ")).unwrap().1;
+    assert!(hint.contains("--mode application"), "{hint}");
+    assert!(hint.contains("-C "), "{hint}");
+    assert!(hint.contains("--select PM303"), "{hint}");
+    let checked = Command::new(env!("CARGO_BIN_EXE_pymapper")).args(hint.split_whitespace()).env_remove("VIRTUAL_ENV").output().unwrap();
+    assert!(checked.status.success(), "{hint}: {}", String::from_utf8_lossy(&checked.stderr));
+
+    let (out, _) = p.check(&["--llm", "--config", "entrypoints.names = ['do_not_copy_this']"], 1);
+    assert!(!out.contains("do_not_copy_this"));
+    assert!(out.contains("inline"), "{out}");
+}
+
+#[test]
+fn later_cache_directory_overrides_an_earlier_one() {
+    let p = Project::new();
+    p.check(&["--cache-dir", "first", "--cache-dir", "second"], 1);
+    assert!(p.0.join("second").is_dir());
+    assert!(!p.0.join("first").exists());
+}

@@ -43,7 +43,7 @@ mod tests;
 
 use self::group::{COMPLEXITY, DEAD, DEPS, DUPLICATION, Groups, IMPORTS, SECTIONS};
 use super::buf::Out;
-use super::{Options, Report, RunNotes, Summary};
+use super::{Options, Report, RunNotes, Summary, Verification};
 use crate::rules::codes::LONG_MODULE;
 use crate::rules::{FileId, Finding};
 
@@ -84,7 +84,25 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary<'_>, out: 
             modules[item.section as usize] += 1;
         }
     }
-    let mut w = item::Writer::new(r, &fs, &ids, &g, if notes.root.is_empty() { "." } else { notes.root });
+    if opts.footer && shown < g.items.len() {
+        out.str("Items by category:");
+        for (i, (items, _, visible)) in counts.iter().enumerate() {
+            if *items == 0 {
+                continue;
+            }
+            out.byte(b' ');
+            out.str(SECTIONS[i]);
+            out.byte(b' ');
+            out.u32(*items);
+            if *visible < *items {
+                out.str(" (");
+                out.u32(*visible);
+                out.str(" shown)");
+            }
+        }
+        out.byte(b'\n');
+    }
+    let mut w = item::Writer::new(r, &fs, &ids, &g, notes);
     let mut current = u8::MAX;
     for item in &g.items[..shown] {
         if item.section != current {
@@ -115,7 +133,15 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary<'_>, out: 
         out.str("). Use --limit 0 to show all, or --select <code> to narrow.\n");
     }
     if opts.footer {
-        out.str(NEXT);
+        match notes.verification {
+            Verification::Local => out.str(NEXT),
+            Verification::Args(args) => {
+                out.str("Next: pymapper explain <id>");
+                out.str(args);
+                out.str(" for evidence and source · suppress with # pymapper: ignore[PMxxx] on the reported line\n");
+            }
+            Verification::Manual => out.str("Next: explain the ID with the original paths and inline configuration. Sensitive overrides are omitted.\n"),
+        }
     }
 }
 
@@ -200,9 +226,20 @@ fn header(r: &Report<'_>, g: &Groups, opts: &Options, summary: &Summary<'_>, sho
             out.str(what);
         }
     }
-    out.str(if gated > 0 { " · exit 1 = findings, not an error\n" } else { " · exit 0 = clean\n" });
-    out.str(if command.contains("dependencies") { DEPS_BLIND_SPOTS } else { CHECK_BLIND_SPOTS });
-    out.byte(b'\n');
+    out.str(match (gated, notes.exit_zero) {
+        (0, _) => " · exit 0 = clean\n",
+        (_, true) => " · exit 0 (--exit-zero)\n",
+        _ => " · exit 1 = findings, not an error\n",
+    });
+    let deps_only = command.contains("dependencies");
+    if !deps_only && (!notes.modes.is_empty() || g.items.iter().any(|it| it.section != DEPS)) {
+        out.str(CHECK_BLIND_SPOTS);
+        out.byte(b'\n');
+    }
+    if deps_only || g.items.iter().any(|it| it.section == DEPS) {
+        out.str(DEPS_BLIND_SPOTS);
+        out.byte(b'\n');
+    }
     if !notes.skipped.is_empty() {
         out.str("Rules not run: ");
         for (i, s) in notes.skipped.iter().enumerate() {
@@ -241,7 +278,7 @@ fn section_header(section: u8, (items, findings, shown): (u32, u32, u32), module
         }
         DEAD if findings != items => {
             out.u32(items);
-            out.str(" items, ");
+            out.str(plural(items, " item, ", " items, "));
             out.u32(findings);
             out.str(" symbols");
         }

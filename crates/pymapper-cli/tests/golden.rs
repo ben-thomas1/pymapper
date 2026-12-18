@@ -209,10 +209,10 @@ fn llm_merges_chains_metrics_and_pairs() {
     let (_, out) = check(&demo(), &["--llm", "--config", "analysis.dupes = true", "--confidence", "0", "--limit", "0"]);
     // A dead chain is one item: the root, then what only it uses.
     assert!(out.contains(
-        "middleware/pipeline.py:21 format_receipt (function): never used (conf 100)\n  also dead if it goes: utils/formatting.py: format_currency:5\n"
+        "middleware/pipeline.py:21 format_receipt (function): never used (conf 100: no-references)\n  also dead if it goes: utils/formatting.py: format_currency:5\n"
     ), "{out}");
     assert!(!out.contains("\nPM401-") || !out.lines().any(|l| l.contains(" format_currency (function)")), "{out}");
-    assert!(out.contains("verify: grep -rnwE --exclude-dir=.venv 'format_receipt|format_currency' .\n"), "{out}");
+    assert!(out.contains("verify: pymapper explain PM401-61ec --config 'analysis.dupes=true' --confidence 0\n"), "{out}");
     // Metrics of one function: one line with every value and code.
     assert!(out.contains("calculate_price: McCabe 14>10, cognitive 32>15, nesting 5>4, params 8>7 (PM101,PM102,PM103,PM105)\n"), "{out}");
     // The duplicate pair once (PM501 is reported in both directions).

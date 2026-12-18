@@ -54,12 +54,12 @@ fn chain() -> Findings {
 fn dead_chains_are_one_item() {
     let out = render(&chain(), &llm(0), &Summary::default());
     assert!(out.contains(
-        " pkg/a.py:3 root (function): never used (conf 100)\n  also dead if it goes: pkg/b.py: helper:7, other:9\n"
+        " pkg/a.py:3 root (function): never used (conf 100: no-references)\n  also dead if it goes: pkg/b.py: helper:7, other:9\n"
     ), "{out}");
     assert!(out.contains("verify: grep -rnwE --exclude-dir=.venv 'root|helper|other' .\n"), "{out}");
     assert!(out.contains("## Dead code (2 items, 4 symbols)"), "{out}");
     // Unused imports of a file: one item.
-    assert!(out.contains(" pkg/c.py: json:1, os:2 (conf 100)\n"), "{out}");
+    assert!(out.contains(" pkg/c.py: json:1, os:2 (conf 100: no-references)\n"), "{out}");
     assert!(out.contains("(likewise for the other) · verify: grep -nwE 'json|os' pkg/c.py\n"), "{out}");
     assert!(out.ends_with(super::NEXT), "{out}");
 }
@@ -73,7 +73,7 @@ fn referrer_cycles_take_their_first_member_as_root() {
         f.push_full(UNUSED_FUNCTION, at(1, sym * 10), 0, s(sym), 100, reason::ONLY_USED_BY_UNUSED_CODE, &args, &[Arg::Symbol(s(by))]);
     }
     let out = render(&f, &llm(0), &Summary::default());
-    assert!(out.contains(" pkg/b.py:10 helper (function): only used by unused code (conf 100)\n  also dead if it goes: pkg/b.py: other:20\n"), "{out}");
+    assert!(out.contains(" pkg/b.py:10 helper (function): only used by unused code (conf 100: only-used-by-unused-code)\n  also dead if it goes: pkg/b.py: other:20\n"), "{out}");
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn pairs_once_and_dependency_sites_merged() {
 fn header_facts() {
     let modes = ["pkg: library (no [project.scripts] and no plausible __main__ guard)".to_owned(), ".: application (forced by `mode`)".to_owned()];
     let skipped = ["PM501: needs `analysis.dupes = true`".to_owned()];
-    let notes = RunNotes { command: "check", root: ".", modes: &modes, skipped: &skipped, filter: "pkg (2 of 3 first-party files)" };
+    let notes = RunNotes { command: "check", root: ".", modes: &modes, skipped: &skipped, filter: "pkg (2 of 3 first-party files)", ..RunNotes::default() };
     let filter = FilterStats { below_confidence: 4, suppressed: 2, ..FilterStats::default() };
     let out = render(&chain(), &llm(50), &Summary { files_checked: 3, filter, notes });
     let head: Vec<&str> = out.lines().take(8).collect();

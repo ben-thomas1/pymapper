@@ -3,6 +3,7 @@ Dead-code mode: application ([project.scripts] in pyproject.toml)
 26 findings in 15 files, 19 items, showing 3 · 10 below confidence 80 not shown (--confidence 0 shows them) · exit 1 = findings, not an error
 Not analysed: notebooks, C extensions, names used only via getattr or strings. Verify dead code before deleting it.
 Rules not run: PM501: use --select duplicates
+Items by category: Architecture 2 Complexity 1 Dead code 14 (0 shown) Unused imports 2 (0 shown)
 
 ## Architecture (2)
 PM303-e6ff models/order.py:2 models.order imports forbidden module repo.order_repo (contract "models are independent of repo")

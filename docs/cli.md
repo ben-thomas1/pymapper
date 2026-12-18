@@ -98,7 +98,7 @@ The same rule applies to analysis queries, file listing and watch updates.
 | `--include-deps`, `--no-deps` | Load installed third-party source or disable it. |
 | `--include-stdlib`, `--no-stdlib` | Load standard library source or disable it. |
 | `-n, --no-cache` | Disable cache reads and writes. |
-| `--cache-dir DIR` | Override the project-local `.pymapper_cache`. |
+| `--cache-dir DIR` | Override the project-local `.pymapper_cache`. The last value wins. |
 | `-j N, --threads N` | Bound the worker pool. Zero uses one worker per logical CPU. |
 
 Dependency checks can use installed metadata without parsing third-party
@@ -172,6 +172,11 @@ or a JSON array of `code`, `name` and `count`. `--stats` reports performance
 on stderr, including timings, files, lines, cache results and peak RSS.
 `--show-files` lists loaded Python paths and `--show-settings` prints effective
 TOML. Neither needs to run the rule analyses.
+
+Agent reports list category totals when the item cap hides results. Verification
+commands preserve project paths, directory changes and analysis options. For
+inline TOML containing strings or tables, Pymapper prints a rule lookup and
+asks you to supply the original overrides when explaining a finding.
 
 ### JSON
 

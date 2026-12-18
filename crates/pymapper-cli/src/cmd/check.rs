@@ -78,13 +78,16 @@ pub struct Args {
     update_baseline: bool,
     #[arg(long, hide = true, conflicts_with_all = ["watch", "show_files", "show_settings", "update_baseline", "statistics", "output_file", "baseline"])]
     save_baseline: Option<PathBuf>,
-    /// Exit successfully even when checks find problems.
-    #[arg(short = 'e', long, help_heading = "Miscellaneous")]
-    exit_zero: bool,
 }
 
 #[derive(clap::Args)]
 struct OutputArgs {
+    /// Exit successfully even when checks find problems.
+    #[arg(short = 'e', long, help_heading = "Miscellaneous")]
+    exit_zero: bool,
+    /// Shell arguments for verification hints. None when a value needs redaction.
+    #[arg(skip)]
+    explain_args: Option<String>,
     /// Write the report to a file instead of stdout.
     #[arg(short = 'o', long, value_name = "FILE", help_heading = "Output")]
     output_file: Option<PathBuf>,
@@ -102,7 +105,7 @@ struct OutputArgs {
 pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     args.output.stats |= crate::verbose();
     if args.watch {
-        let exit_zero = args.exit_zero;
+        let exit_zero = args.output.exit_zero;
         let code = watch::run(args)?;
         return Ok(if exit_zero { ExitCode::SUCCESS } else { code });
     }
@@ -112,7 +115,11 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let explicit = !args.paths.is_empty();
-    let mut loaded = timing::time("config", || args.config.load(args.paths))?;
+    let overrides = args.config.into_overrides(args.paths);
+    let mut loaded = timing::time("config", || super::config::load_overrides(&cwd, &overrides))?;
+    if loaded.config.output_format == OutputFormat::Llm {
+        args.output.explain_args = super::config::explain_args(&cwd, &overrides);
+    }
     if args.show_settings {
         if let Some(path) = args.baseline {
             loaded.config.baseline = Some(cwd.join(path));
@@ -162,7 +169,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         let extra = Extra { cache: project.cache.as_ref(), walk_errors: project.walk_errors, config_evidence: project.config_evidence.as_ref() };
         print_stats(t0, &setup, &input, &done, &extra);
     }
-    Ok(if args.exit_zero { ExitCode::SUCCESS } else { ExitCode::from(done.status.code()) })
+    Ok(if args.output.exit_zero { ExitCode::SUCCESS } else { ExitCode::from(done.status.code()) })
 }
 
 /// Everything `check` derives from the configuration before loading the project.
@@ -426,7 +433,7 @@ impl Setup {
             let mut opts = Options::from_config(config, args.output_file.is_none() && io::stdout().is_terminal());
             opts.footer = !crate::quiet();
             let notes = LlmNotes::new(self, &modes, files_checked, files_total);
-            let summary = Summary { files_checked, filter, notes: notes.as_run_notes(self.plan.deps_only) };
+            let summary = Summary { files_checked, filter, notes: notes.as_run_notes(self.plan.deps_only, args) };
             // A closed pipe (`pymapper check | head`) is not an error (`Outcome::Closed`); the
             // exit status still reflects the findings.
             let outcome = timing::time("output", || write_output(args.output_file.as_deref(), |out| {
@@ -549,9 +556,17 @@ impl LlmNotes {
         LlmNotes { root, modes, skipped, filter }
     }
 
-    fn as_run_notes(&self, deps_only: bool) -> RunNotes<'_> {
+    fn as_run_notes<'a>(&'a self, deps_only: bool, args: &'a OutputArgs) -> RunNotes<'a> {
         let command = if deps_only { "check --select dependencies" } else { "check" };
-        RunNotes { command, root: &self.root, modes: &self.modes, skipped: &self.skipped, filter: &self.filter }
+        let verification = match args.explain_args.as_deref() {
+            Some("") => output::Verification::Local,
+            Some(s) => output::Verification::Args(s),
+            None => output::Verification::Manual,
+        };
+        RunNotes {
+            command, root: &self.root, modes: &self.modes, skipped: &self.skipped, filter: &self.filter,
+            exit_zero: args.exit_zero, verification,
+        }
     }
 }
 

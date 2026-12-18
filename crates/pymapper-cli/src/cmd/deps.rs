@@ -185,9 +185,11 @@ fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: u
     let _ = writeln!(out, "# pymapper analyze deps{}", if opts.score { " --score" } else { "" });
     let _ = writeln!(
         out,
-        "root: {root} · {} of {total} distributions used by first-party code ({} first-party files) · listed: {}{}",
+        "root: {root} · {} of {total} distribution{} used by first-party code ({} first-party file{}) · listed: {}{}",
         report.used(),
+        if total == 1 { "" } else { "s" },
         report.first_party_files,
+        if report.first_party_files == 1 { "" } else { "s" },
         rows.len(),
         if opts.all { " (--all)" } else { "" }
     );

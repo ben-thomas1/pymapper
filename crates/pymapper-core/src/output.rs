@@ -128,6 +128,16 @@ pub struct Summary<'a> {
     pub notes: RunNotes<'a>,
 }
 
+/// How to run verification commands from the directory where the user invoked the CLI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Verification<'a> {
+    #[default]
+    Local,
+    Args(&'a str),
+    /// The caller supplied configuration that cannot be safely reproduced in a report.
+    Manual,
+}
+
 /// Facts about the run that the findings do not carry, stated in the llm header (and available
 /// to other text formats). Every field is optional: empty means "not stated".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,6 +157,8 @@ pub struct RunNotes<'a> {
     pub skipped: &'a [String],
     /// The path filter (`services (5 of 23 first-party files)`); empty without positional paths.
     pub filter: &'a str,
+    pub exit_zero: bool,
+    pub verification: Verification<'a>,
 }
 
 /// Rendering options.
