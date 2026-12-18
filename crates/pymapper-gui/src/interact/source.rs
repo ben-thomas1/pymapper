@@ -81,7 +81,15 @@ impl Highlighted {
 /// Bytes of `path` from the start of the line containing byte `start` up to `end` (at most
 /// [`MAX_SOURCE_BYTES`] after `start`). Returns the bytes and whether they were cut.
 pub fn read_span(path: &Path, start: u32, end: u32) -> io::Result<(Vec<u8>, bool)> {
-    let mut f = File::open(path)?;
+    if pymapper_core::extract::notebook::is_notebook(path) {
+        // Definition offsets are in the joined code cells, not the JSON file.
+        let source = pymapper_core::extract::notebook::read_source(path)?;
+        return span(io::Cursor::new(source), start, end);
+    }
+    span(File::open(path)?, start, end)
+}
+
+fn span(mut f: impl Read + Seek, start: u32, end: u32) -> io::Result<(Vec<u8>, bool)> {
     let end = end.max(start);
     let back = start.min(LINE_BACKTRACK);
     let from = start - back;
@@ -355,6 +363,9 @@ mod tests {
         assert!(!cut);
         assert_eq!(b, b"    def m(self):\n        return 1");
         let h = load(&p, start, end, 4).unwrap();
+        let notebook = dir.join("code.ipynb");
+        std::fs::write(&notebook, br#"{"cells":[{"cell_type":"markdown","source":"intro"},{"cell_type":"code","source":"import os\n\nclass A:\n    def m(self):\n        return 1\n"}]}"#).unwrap();
+        assert_eq!(read_span(&notebook, start, end).unwrap().0, b);
         assert_eq!(h.first_line, 4);
         assert_eq!(h.lines(), 2);
         // A span at the file start.

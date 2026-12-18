@@ -224,6 +224,20 @@ fn watched_findings_follow_evidence_and_python_edits() {
 }
 
 #[test]
+fn findings_follow_explicit_native_evidence() {
+    let p = TempProject::new(&[
+        ("pymapper.toml", "[rules]\nselect=['PM401']\n[analysis]\nnative-files=['bridge.pyx']\n"),
+        ("app.py", "def handle(): pass\ndef spare(): pass\nif __name__ == '__main__': pass\n"),
+        ("bridge.pyx", "from app import handle\n"),
+    ]);
+    let params = LoadParams { isolated: false, ..p.params(true) };
+    let a = load(&params, &|_| {}).unwrap();
+    assert_eq!(unused_functions(&a), ["app:spare"]);
+    p.write("bridge.pyx", "from app import spare\n");
+    assert_eq!(unused_functions(&a), ["app:handle"]);
+}
+
+#[test]
 fn findings_apply_coverage_baselines_and_report_bad_suppressions() {
     let p = TempProject::new(&[
         ("pymapper.toml", "baseline='base.json'\n[rules]\nselect=['PM401']\n[analysis]\ncoverage='cov.json'\n"),

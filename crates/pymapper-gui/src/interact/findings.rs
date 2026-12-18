@@ -176,9 +176,14 @@ pub fn analyse(a: &Analysis, q: &Query<'_>) -> Insights {
                 None
             }
         });
-        let opts = DeadCodeOptions::from_config(config, &matcher, Some(&a.units), &scripts)
+        let native = deadcode::native::read(ix, imp, &config.analysis.native_files).unwrap_or_else(|e| {
+            warnings.push(format!("Ignoring unavailable native evidence: {e}"));
+            Vec::new()
+        });
+        let mut opts = DeadCodeOptions::from_config(config, &matcher, Some(&a.units), &scripts)
             .with_config_evidence(a.config_evidence.as_ref())
             .with_coverage(coverage.as_ref());
+        opts.native = &native;
         deadcode::analyse(ix, imp, a.calls(), &opts, &engine, &mut out);
         passes.push("dead code");
     }
