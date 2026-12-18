@@ -11,7 +11,7 @@
 pub enum Mapping {
     /// Installed metadata (`top_level.txt`, `RECORD`): confidence 100.
     Metadata,
-    /// The built-in [`KNOWN`] table: confidence 90.
+    /// The built-in `KNOWN` table: confidence 90.
     Table,
     /// The normalised import name: confidence 60 (below the default gate of 80).
     Guess,
@@ -97,7 +97,7 @@ pub const KNOWN: &[(&str, &str)] = &[
 /// Top-level names that are never distributions: type-checker-only modules.
 const NOT_DISTRIBUTIONS: &[&str] = &["_typeshed"];
 
-/// The distributions of an import name that is not installed: its [`KNOWN`] entries (first =
+/// The distributions of an import name that is not installed: its `KNOWN` entries (first =
 /// the one to name), else the name itself as a guess. `None` for names that are not
 /// distributions.
 pub fn distributions_of(top: &[u8]) -> Option<Known<'_>> {
@@ -115,14 +115,14 @@ pub fn distributions_of(top: &[u8]) -> Option<Known<'_>> {
 /// Result of [`distributions_of`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Known<'a> {
-    /// The [`KNOWN`] entries of the name (one or more), [`Mapping::Table`].
+    /// The `KNOWN` entries of the name (one or more), [`Mapping::Table`].
     Table(&'static [(&'static str, &'static str)]),
     /// The import name as the distribution name, [`Mapping::Guess`].
     Guess(&'a [u8]),
 }
 
 /// Import names of a distribution that is not installed, by normalised name (`norm`): its
-/// [`KNOWN`] entries with [`Mapping::Table`], then the guess (`-` and `.` as `_`, in
+/// `KNOWN` entries with [`Mapping::Table`], then the guess (`-` and `.` as `_`, in
 /// `scratch`) with [`Mapping::Guess`] unless an entry already named it (`attrs` installs both
 /// `attr` and `attrs`). Calls `f` once per name. The table is tiny and only asked for declared
 /// dependencies that are not installed.

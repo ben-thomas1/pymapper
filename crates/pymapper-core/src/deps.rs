@@ -18,7 +18,7 @@
 //! ```
 //!
 //! Scorecards never produce findings and never affect any exit code. See `docs/deps.md` for
-//! the metrics and the grade formula, and [`score`] for their exact definitions.
+//! the metrics and grade formula, and [`scorecards`] for their calculation.
 //!
 //! # Cost
 //!

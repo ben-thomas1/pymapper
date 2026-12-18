@@ -1,9 +1,9 @@
-//! Stable finding ids: `PM401-3fa2` (design: ISSUES O5).
+//! Stable finding IDs such as `PM401-3fa2`.
 //!
 //! # Derivation
 //!
 //! The id of a finding is its rule code, `-`, then a prefix of the lower-case hex rendering of
-//! [`stable_hash`] of its baseline key ([`KeyBuf`]: rule + stable id + stable message
+//! [`stable_hash`] of its baseline key (rule + stable id + stable message
 //! arguments, never numbers or lines). So an id survives line moves, metric changes and
 //! re-runs, and is the same with or without the cache and from any working directory.
 //!

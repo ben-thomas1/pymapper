@@ -26,15 +26,15 @@ pub enum ImportStatus {
     /// The module resolved but binds no such name.
     MissingName = 4,
     /// A prefix resolved to a regular package or module, the rest did not (an extension
-    /// module, a missing file); [`Imports::module`] is the deepest prefix.
+    /// module, a missing file); [`Imports::module`](crate::resolve::Imports::module) is the deepest prefix.
     MissingModule = 5,
     /// A relative import above the top-level package.
     BeyondTop = 6,
-    /// Not loaded; the top-level name is a stdlib module ([`Imports::ext`] is its `Sym`).
+    /// A standard library name with no loaded file. See [`Imports::ext_name`](crate::resolve::Imports::ext_name).
     Stdlib = 7,
-    /// Not loaded; provided by a third-party distribution ([`Imports::ext`] is the `DistId`).
+    /// Provided by an unloaded distribution. See [`Imports::dist`](crate::resolve::Imports::dist).
     ThirdParty = 8,
-    /// Not loaded and of unknown origin ([`Imports::ext`] is the top-level name's `Sym`).
+    /// An unresolved external name. See [`Imports::ext_name`](crate::resolve::Imports::ext_name).
     External = 9,
 }
 
@@ -77,7 +77,7 @@ impl ImportStatus {
     }
 }
 
-/// Flags of a resolved import row ([`Imports::flags`]) and of module edges.
+/// Flags of a resolved import row ([`Imports::flags`](crate::resolve::Imports::flags)) and of module edges.
 pub mod res_flags {
     /// Inside `if TYPE_CHECKING:`: a type-only edge.
     pub const TYPE_ONLY: u8 = 1 << 0;

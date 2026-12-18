@@ -1298,7 +1298,7 @@ fn cache_inputs(root: &Path) -> anyhow::Result<CacheInputs> {
     Ok((Inputs::from_roots(&r, &files), Some(r), errors))
 }
 
-/// The third-party files under `root` from [`Roots::sources`]: `RECORD` files of every
+/// The third-party files under `root` from [`Roots::sources`](pymapper_core::roots::Roots::sources): `RECORD` files of every
 /// distribution, plus a walk of what no `RECORD` claims. Returns the files and walk errors.
 fn record_files(r: &pymapper_core::roots::Roots, root: &Path) -> anyhow::Result<(PathList, u64)> {
     use pymapper_core::roots::Source;

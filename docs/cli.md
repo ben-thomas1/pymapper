@@ -458,7 +458,7 @@ Unknown locations or symbols can be null. Additional fields depend on the rule.
   and an example `witness` loop. Its `timing` describes that witness. Each
   entry in `edges` has `from`, `to`, `kind` and a `site` with `path`, `line`
   and `col`. `eager_modules` counts distinct members on any eager cycle.
-- PM401–405 can give `reasons` for the score.
+- PM401–406 can give `reasons` for the score.
 - PM501 retains both source ranges. `code_lines` and `other.code_lines`
   count lines where comparable code tokens start in each range. Docstrings,
   comments, blank lines, imports and overload signatures do not count.

@@ -43,8 +43,8 @@
 //!
 //! # Formats
 //!
-//! - `human`: grouped by category (or file), merged, coloured on a terminal ([`human`]).
-//! - `llm`: compact prioritised agent report, capped at [`Options::limit`] items ([`llm`]).
+//! - `human`: grouped by category (or file), merged, coloured on a terminal.
+//! - `llm`: compact prioritised agent report, capped at [`Options::limit`] items.
 //! - `concise`: `path:line:col: CODE message`, confidence appended when below 100, then a
 //!   summary footer.
 //! - `json`: one document, schema version [`JSON_VERSION`] (see [`json`]).
@@ -554,8 +554,8 @@ impl<'a> Report<'a> {
         let _ = self.findings.write_fix(f, self.ctx, buf);
     }
 
-    /// Fix hint for the human and llm formats, like [`Report::message_plain`]: no backticks, and
-    /// symbols of the finding's own module without the `pkg.mod:` prefix.
+    /// Fix hint for the human and llm formats. Omits backticks and shortens
+    /// symbols in the finding's own module by removing the `pkg.mod:` prefix.
     pub fn fix_plain(&self, f: &Finding, buf: &mut String, scratch: &mut Vec<u8>) {
         self.fix(f, buf);
         self.make_plain(f, buf, scratch);

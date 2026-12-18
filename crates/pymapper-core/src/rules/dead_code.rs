@@ -120,7 +120,7 @@ pub const USE_INHERITED: u32 = 18;
 pub const USE_TEST_CALLER: u32 = 19;
 pub const USE_NATIVE: u32 = 20;
 
-/// PM404 phrases (see [`IMPORTED`]).
+/// PM404 phrase for a module with no detected importers.
 pub const IMP_NEVER: u32 = 0;
 pub const IMP_ONLY_UNUSED: u32 = 1;
 pub const IMP_MAYBE_UNUSED: u32 = 2;

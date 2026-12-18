@@ -269,7 +269,7 @@ pub struct CycleRow {
     pub dst: NodeId,
     pub file: u32,
     pub line: u32,
-    /// The row's [`res_flags`](pymapper_core::resolve::res_flags).
+    /// The row's [`res_flags`].
     pub flags: u8,
     /// Import row (store-absolute), for the imported names.
     pub row: usize,

@@ -55,7 +55,7 @@
 //!   if any is a star import, as in [`ModuleEdge`](crate::resolve::ModuleEdge).
 //!
 //! Known approximation of `sites`: edges of one site are consecutive in
-//! [`ResolvedCalls::edges`], and sites are told apart by (row, caller) only, because call rows
+//! [`ResolvedCalls::edges`](crate::resolve::ResolvedCalls::edges), and sites are told apart by (row, caller) only, because call rows
 //! and decorator rows are numbered in different tables. When the last call site of a file and
 //! its first uncalled decorator have the same row number and the same caller, they count as
 //! one site. Decorator rows are numbered far below call rows except in the first files, so this

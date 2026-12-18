@@ -588,7 +588,7 @@ fn probe(exe: &Path, args: &Args, target: &FuzzTarget, input: &[u8]) -> anyhow::
     Ok(Probe { result, status: out.status, stderr: out.stderr })
 }
 
-/// "killed the fuzzing process (<status>): <last stderr lines>".
+/// `killed the fuzzing process (<status>): <last stderr lines>`.
 fn death_message(status: ExitStatus, stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();

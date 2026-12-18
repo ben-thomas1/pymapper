@@ -21,15 +21,15 @@
 //! - Python version: config, else `pyvenv.cfg`, else `requires-python`, else the stdlib found.
 //!   It picks the stdlib (falling back to the venv's interpreter when not installed); the venv's
 //!   site-packages always follow the venv's own version (`pyvenv.cfg`, else `lib/python3.N`).
-//! - Distributions ([`Distributions`]): every `*.dist-info` / `*.egg-info` of each site is parsed
-//!   (always, the toggles only control analysis): name, version, `RECORD` files (third-party
+//! - [`Distributions`] reads or validates cached metadata for each distribution,
+//!   including name, version, `RECORD` files (third-party
 //!   code needs no walk), top-level import names, editable flag. File -> distribution and
 //!   import name -> distribution lookups are O(1) hash lookups.
 //! - Toggles: [`RootOptions::include_deps`] / [`RootOptions::include_stdlib`] set
 //!   [`ImportRoot::analyse`]; [`Roots::sources`] lists what to load.
 //! - Files: [`Roots::classify`] maps a path to its root (longest root prefix, O(roots)),
 //!   origin and distribution; [`Roots::module_map`] / [`ModuleMapBuilder`] apply PEP 420 / PEP
-//!   561 semantics and `.pyi`-over-`.py` preference ([`modules`]).
+//!   561 semantics and `.pyi`-over-`.py` preference.
 //!
 //! Never fails: problems become [`Diagnostic`]s.
 

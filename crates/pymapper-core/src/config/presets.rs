@@ -6,7 +6,7 @@
 use super::{Glob, name_enum};
 
 name_enum!(
-    /// A framework preset; enabling one adds its [`PresetRules`] to the entrypoint rules.
+    /// Enabling a framework preset adds its patterns to the entrypoint rules.
     Preset, "preset", {
         /// Flask routes, hooks, CLI commands and class-based views.
         Flask = "flask",
