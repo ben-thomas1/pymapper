@@ -69,6 +69,15 @@ fn template_as_shipped_is_the_defaults() {
 }
 
 #[test]
+fn runtime_dependencies_accept_only_distribution_names() {
+    let cfg = ok("[analysis]\nruntime-dependencies = ['Kernel.Provider','plug-in']\n");
+    assert_eq!(ok(&cfg.to_toml()), cfg);
+    for name in ["*", "plugin[dev]", "plugin>=1", "pkg:main"] {
+        assert!(one_err(&format!("[analysis]\nruntime-dependencies=['{name}']")).message.contains("distribution name"));
+    }
+}
+
+#[test]
 fn unit_modes_use_exact_project_relative_paths() {
     let c = ok("[unit-modes]\n'.'='library'\n'./apps/tool/'='application'\n");
     assert_eq!(c.unit_modes, [(PathBuf::from("."), Mode::Library), (PathBuf::from("apps/tool"), Mode::Application)]);

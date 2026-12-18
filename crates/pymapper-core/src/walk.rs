@@ -75,6 +75,8 @@ pub struct WalkOptions {
     /// [`Walk::projects`] (project units, see [`crate::roots::ProjectUnits`]). Default `false`;
     /// on for first-party code. Ignore files and excludes apply to them as to sources.
     pub projects: bool,
+    /// Include first-party runtime commands in the project metadata list.
+    pub commands: bool,
     /// Include first-party Jupyter notebooks as virtual Python sources.
     pub notebooks: bool,
     /// File-name globs (wildmatch syntax, e.g. `*.yaml`) of non-Python config files to list in
@@ -96,6 +98,7 @@ impl Default for WalkOptions {
             exclude_base: None,
             sort: true,
             projects: false,
+            commands: false,
             notebooks: false,
             configs: Vec::new(),
             production_configs: false,
@@ -107,11 +110,13 @@ impl WalkOptions {
     /// Options for the first-party `paths` of a loaded configuration: `respect-gitignore`,
     /// `exclude` + `extend-exclude` relative to the project root.
     pub fn first_party(config: &Config, project_root: &Path) -> WalkOptions {
+        let engine = crate::rules::RuleEngine::new(config);
         WalkOptions {
             gitignore: config.respect_gitignore,
             excludes: config.all_excludes().map(str::to_owned).collect(),
             exclude_base: Some(project_root.to_path_buf()),
             projects: true,
+            commands: crate::roots::runtime::needed(&engine),
             notebooks: true,
             configs: if config.analysis.config_evidence { config.analysis.config_evidence_globs.clone() } else { Vec::new() },
             production_configs: config.analysis.production_only,
@@ -973,7 +978,8 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
         match kind {
             Kind::File => {
                 if !(is_python(name) || opts.notebooks && name.ends_with(b".ipynb")) {
-                    if opts.projects && matches!(name, PYPROJECT | b"setup.cfg")
+                    if (opts.projects && matches!(name, PYPROJECT | b"setup.cfg")
+                        || opts.commands && crate::roots::runtime::is_command_file(name))
                         && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include
                     {
                         w.projects.push([&task.path[..], name].concat().into_boxed_slice());

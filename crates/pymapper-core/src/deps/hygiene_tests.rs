@@ -294,7 +294,7 @@ impl Proj {
         let imp = resolve_imports(&ix, &Attribution::from_roots(&roots));
         let mut names = Interner::new();
         let decls = Declarations::load(&units, ix.file_count(), &mut names);
-        let cx = HygieneCtx { ix: &ix, imp: &imp, dists: &roots.dists, units: &units, decls: &decls, venv: roots.venv.as_ref() };
+        let cx = HygieneCtx { ix: &ix, imp: &imp, dists: &roots.dists, units: &units, decls: &decls, venv: roots.venv.as_ref(), runtime_dependencies: &[] };
         let mut out = Findings::new();
         analyse(&cx, HygieneRules::ALL, &mut names, &mut out);
         let ctx = HygieneContext::new(IndexContext::new(&ix, &self.0, &[]), &names, &decls, &self.0);

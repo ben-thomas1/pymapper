@@ -125,7 +125,7 @@ Codes PM000-PM099 and PM700-PM999 are unassigned.
 | [PM405](#pm405-unused-import) | `unused-import` | `imports` | warning | preview | with `--preview` | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
 | [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code duplicated elsewhere (token-based clone) |
 | [PM601](#pm601-undeclared-dependency) | `undeclared-dependency` | `dependencies` | error | stable | on | O(n) | scored | Import of a third-party distribution not declared in `pyproject.toml` |
-| [PM602](#pm602-unused-dependency) | `unused-dependency` | `dependencies` | warning | preview | with `--preview` | O(n) | scored | Declared dependency that no first-party module imports |
+| [PM602](#pm602-unused-dependency) | `unused-dependency` | `dependencies` | warning | preview | with `--preview` | O(n) | scored | Declared dependency with no detected import or runtime use |
 | [PM603](#pm603-private-import) | `private-import` | `dependencies` | warning | stable | on | O(n) | 100 | Import of a private module or name of a third-party package |
 | [PM604](#pm604-transitive-dependency) | `transitive-dependency` | `dependencies` | warning | preview | off | O(n) | scored | Import of a distribution installed only as a dependency of a dependency |
 
@@ -549,7 +549,7 @@ Suppress on a line with `# pymapper: ignore[PM601]`.
 
 ### PM602 unused-dependency
 
-Declared dependency that no first-party module imports.
+Declared dependency with no detected import or runtime use.
 
 - Message: `dependency <name> is declared but never imported`
 - Severity: warning
@@ -557,11 +557,11 @@ Declared dependency that no first-party module imports.
 - [Preview](../ISSUES.md#f10-deps-defects). Runtime plugins and command-line tools can appear unused.
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
-- Fix hint (`--llm`, JSON `fix`): `remove dependency <name>, or move it to the group that needs it`
+- Fix hint (`--llm`, JSON `fix`): `check runtime use of <name> before removing it or moving it to another group`
 
-A distribution in `[project.dependencies]` (or poetry's main dependencies) provides no module that the unit's first-party code imports. Optional and development groups are not checked. A distribution that installs no importable name (a command-line tool, a meta-package) is reported with confidence 50. Plugins, CLI tools and runtime-only extras are legitimate exceptions; ignore them with `per-file-ignores` on `pyproject.toml` or an inline suppression on the dependency line.
+A distribution in `[project.dependencies]` (or poetry's main dependencies) provides no module that the unit's first-party code imports. Optional and development groups are not checked. Literal commands in Makefiles, Dockerfiles, Compose files and Procfiles, plus project entry points, can show runtime use. Installed plugin registrations and distributions without importable names lower confidence to 50. Declare external runtime use in `analysis.runtime-dependencies`.
 
-Fix: remove the dependency, or move it to the group that needs it.
+Fix: check runtime use before removing a dependency or moving it to another group.
 
 Suppress on a line with `# pymapper: ignore[PM602]`.
 

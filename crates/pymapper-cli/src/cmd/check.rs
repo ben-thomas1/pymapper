@@ -676,6 +676,7 @@ pub(crate) fn print_stats(t0: Instant, setup: &Setup, input: &Input<'_>, done: &
             ("third_party_imports", u64::from(hs.third_party_rows)),
             ("undeclared_unit_files", u64::from(hs.undeclared_files)),
             ("metadata_reads", u64::from(hs.metadata_reads)),
+            ("entry_point_reads", u64::from(hs.entry_point_reads)),
         ]);
     }
     if let Some(s) = &done.coverage {

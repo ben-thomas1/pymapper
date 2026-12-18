@@ -34,6 +34,10 @@ pub struct ProjectUnits {
     import_unit: Vec<u32>,
     /// Per unit: how many of its scripts are commands ([`PyprojectInfo::app_scripts`]).
     app_scripts: Vec<u32>,
+    /// Make, Docker and Compose commands by owning unit. These do not
+    /// determine whether a unit should be treated as an application.
+    /// Keep test commands separate for production-only review.
+    pub(crate) commands: FxHashMap<(u32, bool), super::runtime::Commands>,
 }
 
 impl ProjectUnits {
@@ -50,6 +54,7 @@ impl ProjectUnits {
             import_dirs: Vec::new(),
             import_unit: Vec::new(),
             app_scripts,
+            commands: FxHashMap::default(),
         }
     }
 
@@ -64,9 +69,14 @@ impl ProjectUnits {
         // legacy metadata once an explicit layout has been found for a unit.
         let mut layout = vec![pyproject.is_some_and(|p| !p.source_dirs.is_empty())];
         let mut diags = Vec::new();
+        let mut commands = Vec::new();
         for path in pyprojects.iter() {
             let Some(dir) = path.parent().map(normalize) else { continue };
             if !is_under(&dir, &units.dirs[0]) {
+                continue;
+            }
+            if path.file_name().is_some_and(|n| super::runtime::is_command_file(n.as_bytes())) {
+                commands.push(path);
                 continue;
             }
             let existing = if dir == units.dirs[0] { Some(0) } else { units.by_dir.get(dir.as_os_str().as_bytes()).copied() };
@@ -121,6 +131,8 @@ impl ProjectUnits {
             units.by_dir.insert(dir.as_os_str().as_bytes().into(), units.dirs.len() as u32);
             units.dirs.push(dir);
         }
+        // A Dockerfile may sort before the manifest of its own unit.
+        super::runtime::collect(&mut units, &commands, &mut diags);
         (units, diags)
     }
 

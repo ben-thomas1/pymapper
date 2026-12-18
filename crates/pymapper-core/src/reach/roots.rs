@@ -25,7 +25,7 @@ pub mod root_kind {
     pub const NAME: u8 = 1 << 4;
     /// A subclass (or method of a subclass) of an entrypoint base class.
     pub const BASE: u8 = 1 << 5;
-    /// A `[project.scripts]` / `entry_points.txt` target.
+    /// A script, plugin entry point or literal runtime command target.
     pub const SCRIPT: u8 = 1 << 6;
     /// Public API (library mode).
     pub const PUBLIC: u8 = 1 << 7;
@@ -462,6 +462,39 @@ impl RootSet {
         *k |= kind;
     }
 
+    fn script(&mut self, ix: &Index, module: NodeId, target: NodeId) {
+        self.add(module, root_kind::SCRIPT);
+        self.add(target, root_kind::SCRIPT);
+        if let Some(f) = ix.file(target) {
+            self.add(ix.file_node(f), root_kind::SCRIPT);
+        }
+    }
+
+    /// Command discovery is independent of mode selection. A project-root
+    /// launcher can name a member. A member's launcher stays in that unit.
+    pub(crate) fn commands(&mut self, ix: &Index, imp: &Imports, modes: &FileModes, units: &ProjectUnits, excluded: &[bool]) -> Vec<NodeId> {
+        let mut uncertain = Vec::new();
+        for (&(u, test), cmds) in &units.commands {
+            if test && !excluded.is_empty() {
+                continue;
+            }
+            let local = |m| ix.file(m).is_some_and(|f| !is_excluded(excluded, f) && ix.file_origin(f) == Origin::FirstParty && (u == 0 || modes.unit(f) == u));
+            for target in &cmds.targets {
+                if let Some((m, v)) = script_target(ix, Some(imp), target.as_bytes()) && local(m)
+                    && !ix.file(v).is_some_and(|f| is_excluded(excluded, f))
+                {
+                    self.script(ix, m, v);
+                }
+            }
+            for module in &cmds.dynamic {
+                if let Some(m) = ix.find(module.as_bytes()) && local(m) {
+                    uncertain.push(m);
+                }
+            }
+        }
+        uncertain
+    }
+
     /// [`root_kind`] bits of `v` (0 if `v` is not a root).
     #[inline]
     pub fn kind(&self, v: NodeId) -> u8 {
@@ -584,11 +617,7 @@ pub fn roots(ix: &Index, imp: Option<&Imports>, calls: Option<&ResolvedCalls>, o
                 if [m, v].iter().any(|&n| ix.file(n).is_some_and(|f| is_excluded(opts.excluded, f))) {
                     continue;
                 }
-                set.add(m, root_kind::SCRIPT);
-                set.add(v, root_kind::SCRIPT);
-                if let Some(f) = ix.file(v) {
-                    set.add(ix.file_node(f), root_kind::SCRIPT);
-                }
+                set.script(ix, m, v);
             }
             None => set.unmatched.push(i as u32),
         }

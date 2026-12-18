@@ -570,6 +570,8 @@ pub struct AnalysisConfig {
     pub config_evidence: bool,
     /// File-name globs of the config files read for `config_evidence`.
     pub config_evidence_globs: Vec<String>,
+    /// PM602: explicitly used command-line tools, plugins and runtime-only distributions.
+    pub runtime_dependencies: Vec<String>,
     /// Call resolution: link a call on an unknown receiver to the only method with that name
     /// (confidence `possible`) (O(calls)).
     pub unique_method_fallback: bool,
@@ -592,6 +594,7 @@ impl Default for AnalysisConfig {
             name_fallback: true,
             config_evidence: true,
             config_evidence_globs: DEFAULT_CONFIG_EVIDENCE_GLOBS.iter().map(|g| (*g).to_owned()).collect(),
+            runtime_dependencies: Vec::new(),
             unique_method_fallback: true,
             type_checking_cycles: false,
             include_tests_in_metrics: false,

@@ -226,6 +226,66 @@ fn transitive_rule_replaces_undeclared_when_enabled() {
 }
 
 #[test]
+fn runtime_tools_and_plugins_leave_uninvoked_tools_visible() {
+    let p = Project::new("runtime-tools");
+    p.file("pymapper.toml", "[analysis]\nruntime-dependencies=['Kernel.Provider']\n")
+        .file("pyproject.toml", "[project]\nname='app'\ndependencies=['tool','plugin','kernel-provider','idle','PyYAML']\n[project.entry-points.ext]\nx='yaml:load'\n")
+        .file("app.py", "print('app')\n")
+        .file("Makefile", "serve:\n\t@uv run launch-app\n\t@echo idle\n")
+        .file(".venv/pyvenv.cfg", "version=3.12.5\n")
+        .dist("tool", "1", &["tool"], &[])
+        .dist("plugin", "1", &["plugin"], &[])
+        .dist("idle", "1", &["idle"], &[])
+        .file(&format!("{SITE}/tool-1.dist-info/entry_points.txt"), "[console_scripts]\nlaunch-app = tool:main\n")
+        .file(&format!("{SITE}/plugin-1.dist-info/entry_points.txt"), "[pytest11]\nplug = plugin\n")
+        .file(&format!("{SITE}/idle-1.dist-info/entry_points.txt"), "[console_scripts]\nidle = idle:cli\n");
+    let r = p.run(&["--select", "PM602", "--confidence", "0"]);
+    assert_eq!(r.findings().len(), 2, "{}", r.stdout);
+    assert!(r.findings().iter().any(|s| s.contains("plugin") && s.contains("confidence 50")), "{}", r.stdout);
+    assert!(r.findings().iter().any(|s| s.contains("idle")), "{}", r.stdout);
+}
+
+#[test]
+fn test_launchers_do_not_supply_production_roots_but_still_consume_tools() {
+    let p = Project::new("test-tools");
+    p.file("pymapper.toml", "mode='application'\n[analysis]\nconfig-evidence=false\n")
+        .file("pyproject.toml", "[project]\nname='project'\ndependencies=['uvicorn']\n")
+        .file("app.py", "def serve(): pass\n")
+        .file("tests/Dockerfile", "CMD uvicorn app:serve\n");
+    p.run(&["--select", "PM401,PM602"]).expect_code(0);
+    let r = p.run(&["--select", "PM401,PM602", "--production-only"]);
+    r.expect_code(1);
+    assert!(r.findings().is_empty(), "{}", r.stdout);
+    assert!(r.stdout.contains("PM401") && r.stdout.contains("app:serve"), "{}", r.stdout);
+}
+
+#[test]
+fn startup_targets_keep_only_the_selected_application_and_its_callees() {
+    let p = Project::new("launch");
+    p.file("pymapper.toml", "mode='application'\n[analysis]\nconfig-evidence=false\n")
+        .file("app.py", "def serve(): helper()\ndef helper(): pass\n")
+        .file("other.py", "def serve(): pass\n")
+        .file("Dockerfile", "ENTRYPOINT [\"python\", \"-m\", \"uvicorn\"]\nCMD [\"app:serve\"]\n")
+        .file("compose.yaml", "services:\n  worker:\n    command: [python, -m, jobs.worker]\n  ad_hoc:\n    command: python jobs/task.py\n")
+        .file("jobs/__init__.py", "")
+        .file("jobs/worker.py", "x=1\n")
+        .file("jobs/task.py", "x=1\n");
+    let run = || p.run(&["--select", "PM401,PM404", "--confidence", "0"]);
+    let r = run();
+    assert!(r.stdout.contains("other:serve") && !r.stdout.contains("app:serve") && !r.stdout.contains("app:helper"), "{}", r.stdout);
+    assert!(!r.stdout.contains("jobs/"), "{}", r.stdout);
+    p.file("Dockerfile", "CMD gunicorn --config python:gunicorn_config --bind unix:web app:serve\n");
+    let r = run();
+    assert!(!r.stdout.contains("app:serve") && !r.stdout.contains("app:helper"), "{}", r.stdout);
+    p.file("Dockerfile", "CMD gunicorn app:$FACTORY\n");
+    let r = run();
+    assert!(r.stdout.lines().any(|s| s.contains("app:serve") && s.contains("confidence 50")), "{}", r.stdout);
+    p.file("Dockerfile", "RUN echo 'uvicorn app:serve'\n");
+    let r = run();
+    assert!(r.stdout.contains("app:serve") && r.stdout.contains("app:helper"), "{}", r.stdout);
+}
+
+#[test]
 fn rethrow_requires_the_dependency_but_keeps_the_probe() {
     let p = Project::new("rethrow");
     p.file("pyproject.toml", "[project]\nname='app'\ndependencies=[]\n")
@@ -578,7 +638,7 @@ fn llm_mode_groups_sites_and_ends_with_next_step() {
     assert!(out.contains("exit 1 = findings, not an error"), "{out}");
     assert!(out.contains("\n## Dependencies ("), "{out}");
     assert!(out.contains("pyproject.toml:7 dependency idle is declared but never imported"), "{out}");
-    assert!(out.contains("fix: remove dependency idle, or move it to the group that needs it"), "{out}");
+    assert!(out.contains("fix: check runtime use of idle before removing it or moving it to another group"), "{out}");
     assert!(out.ends_with("on the reported line\n"), "{out}");
     assert!(!out.contains("Found "), "{out}");
 }

@@ -71,7 +71,7 @@ pub(super) const THRESHOLD_KEYS: &[&str] = &[
 ];
 pub(super) const ENTRYPOINT_KEYS: &[&str] = &["decorators", "bases", "names", "members", "project-scripts"];
 pub(super) const ANALYSIS_KEYS: &[&str] =
-    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "production-only", "coverage"];
+    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "runtime-dependencies", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "production-only", "coverage"];
 pub(super) const CONTRACT_COMMON_KEYS: &[&str] = &["name", "kind", "allow-type-checking", "transitive", "ignore-imports"];
 pub(super) const LAYERS_KEYS: &[&str] = &["layers", "containers", "independent-siblings"];
 pub(super) const FORBIDDEN_KEYS: &[&str] = &["source", "forbidden"];
@@ -616,6 +616,17 @@ fn apply_analysis(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "name-fallback" => set(&mut an.name_fallback, cx.bool(&path, v)),
             "config-evidence" => set(&mut an.config_evidence, cx.bool(&path, v)),
             "config-evidence-globs" => set(&mut an.config_evidence_globs, cx.string_list(&path, v)),
+            "runtime-dependencies" => {
+                let names = cx.list(&path, v, "an array of distribution names", |cx, p, item| {
+                    let name = cx.nonempty_str(p, item)?;
+                    if crate::deps::parse_requirement(name).is_none_or(|(n, _)| n != name) {
+                        cx.error(item.span(), format!("`{p}` expects a distribution name, got `{name}`"), None);
+                        return None;
+                    }
+                    Some(name.to_owned())
+                });
+                set(&mut an.runtime_dependencies, names);
+            }
             "unique-method-fallback" => set(&mut an.unique_method_fallback, cx.bool(&path, v)),
             "type-checking-cycles" => set(&mut an.type_checking_cycles, cx.bool(&path, v)),
             "include-tests-in-metrics" => set(&mut an.include_tests_in_metrics, cx.bool(&path, v)),
