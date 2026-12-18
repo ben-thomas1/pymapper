@@ -162,6 +162,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
                 Namespace::Globals => self.st.decls.push(scope, DECL_GLOBAL_READ, name),
                 Namespace::Locals => self.st.decls.push(scope, DECL_VALUE, name),
                 Namespace::Object(t) => {
+                    self.module_member(&[t], Token { start: s, len: l, kind: K::Name });
                     let owner = self.sym(t);
                     self.st.decls.push(scope, DECL_DICTIONARY, owner);
                     self.st.decls.push(scope, DECL_DICT_KEY, name)

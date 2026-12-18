@@ -936,6 +936,90 @@ fn selecting_duplicates_enables_the_analysis() {
 }
 
 #[test]
+fn module_constants_are_opt_in_and_have_independent_ids() {
+    let p = Project::new("constant-ids");
+    p.file("pymapper.toml", "mode='application'\n")
+        .file("app.py", "x=2; STALE_PRICE: int = -2\nVISITED = 10\nprint(VISITED)\nPROVIDER = register()\nMISSING: int\nclass HTTP: pass\n");
+    assert!(!p.check(&[]).stdout.contains("PM406"));
+    let args = ["--select", "unused-constant", "--format", "json"];
+    let first = p.check(&args);
+    first.expect_code(1);
+    assert!(!first.stderr.contains("no entry points"), "{}", first.stderr);
+    assert_eq!(first.stdout.matches(r#""code":"PM406""#).count(), 1, "{}", first.stdout);
+    assert!(first.stdout.contains(r#""line":1,"col":6,"end_line":1,"symbol":"app:STALE_PRICE""#), "{}", first.stdout);
+    assert_eq!(p.check(&args).stdout, first.stdout);
+    let id = first.stdout.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
+    for target in [id, "app:STALE_PRICE", "app:VISITED", "app:PROVIDER", "app:MISSING", "app:HTTP"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_pymapper")).current_dir(&p.dir)
+            .args(["explain", target]).env_remove("VIRTUAL_ENV").output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success(), "{target} {text}");
+        if target == "app:HTTP" {
+            assert!(text.contains("PM402") && !text.contains("PM406"), "{text}");
+            continue;
+        }
+        assert!(text.contains("application (forced"), "{target} {text}");
+        if target == id || target.ends_with("STALE_PRICE") {
+            assert!(text.contains(id) && text.contains("app:STALE_PRICE"), "{text}");
+        } else {
+            assert!(text.contains("No PM406 finding"), "{text}");
+        }
+    }
+    p.check(&["--select", "PM406", "--save-baseline", "prior.json"]).expect_code(0);
+    p.file("app.py", "NEW_PRICE = 1\nSTALE_PRICE = 2\nSKIP = 0 # pymapper: ignore[PM406]\n");
+    let r = p.check(&["--select", "PM406", "--baseline", "prior.json"]);
+    assert_eq!(r.codes(), ["PM406"]);
+    assert!(r.findings()[0].contains("NEW_PRICE"), "{}", r.stdout);
+}
+
+#[test]
+fn constant_reads_follow_straight_line_receiver_rebindings() {
+    let p = Project::new("constant-rebinding");
+    p.file("pymapper.toml", "mode='application'\n")
+        .file("app.py", "BEFORE=1\nSAVED=2\nSTALE_PRICE=3\nATTR=4\nKEY=5\n")
+        .file("other.py", "STALE_PRICE=6\n")
+        .file("read.py", "\
+import app, other
+print(app.BEFORE)
+saved = app
+app = Thing()
+print(app.STALE_PRICE, getattr(app, 'ATTR'), vars(app)['KEY'])
+print(saved.SAVED)
+app = other
+print(app.STALE_PRICE)
+");
+    let r = p.check(&["--select", "PM406", "--confidence", "0"]);
+    let findings = r.findings();
+    assert_eq!(findings.len(), 3, "{}", r.stdout);
+    for name in ["STALE_PRICE", "ATTR", "KEY"] {
+        assert!(findings.iter().any(|s| s.starts_with("app.py:") && s.contains(name)), "{}", r.stdout);
+    }
+}
+
+#[test]
+fn module_constants_respect_consumers_exports_and_production_mode() {
+    let p = Project::new("constant-refs");
+    p.file("pymapper.toml", "mode='application'\n")
+        .file("pkg/__init__.py", "")
+        .file("pkg/prices.py", "BASE=1\nPUBLIC=2\nTESTED=3\nSTALE=4\nCONFIG=5\nREBOUND=6\nREBOUND=7\n__all__=['PUBLIC']\n")
+        .file("app.py", "import pkg.prices\nprint(pkg.prices.BASE, other.STALE)\n")
+        .file("tests/test_cost.py", "from pkg.prices import TESTED as cost\nprint(cost)\n")
+        .file("settings.yaml", "key: pkg.prices.CONFIG\n");
+    let r = p.check(&["--select", "PM406"]);
+    assert_eq!(r.codes(), ["PM406"], "{}", r.stdout);
+    assert!(r.findings()[0].contains("STALE"));
+    let r = p.check(&["--select", "PM406", "--confidence", "0"]);
+    assert!(r.stdout.contains("used-only-in-tests") && r.findings().len() == 2, "{}", r.stdout);
+    let r = p.check(&["--select", "PM406", "--production-only"]);
+    assert_eq!(r.findings().len(), 2, "{}", r.stdout);
+    let r = p.check(&["--select", "PM406", "--mode", "library", "--confidence", "0"]);
+    assert!(r.stdout.contains("confidence 70") && !r.stdout.contains("PUBLIC"), "{}", r.stdout);
+    p.file("pkg/prices.py", "STALE = 1\n");
+    let r = p.check(&["--select", "PM406", "--mode", "library", "--confidence", "0"]);
+    assert!(r.stdout.contains("confidence 30"), "{}", r.stdout);
+}
+
+#[test]
 fn duplicate_notebook_ranges_follow_decoded_code_cells() {
     let p = Project::new("dupe-notebook");
     let body = format!("def work(value, offset):\n{DUPLICATED_BODY}");

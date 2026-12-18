@@ -481,6 +481,7 @@ fn kind_word(f: &Finding) -> &'static str {
         UNUSED_CLASS => "class",
         UNUSED_METHOD => "method",
         UNUSED_MODULE => "module",
+        UNUSED_CONSTANT => "constant",
         _ => "function",
     }
 }

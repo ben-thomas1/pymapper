@@ -450,6 +450,8 @@ impl RuleDef {
                          "Inferred entry points, callbacks and dynamic imports can obscure live code."),
             405 => ("f5-dynamic-loading-patterns-are-not-recognised",
                     "Dynamic access and annotation references can hide import usage."),
+            406 => ("f25-module-constants-have-no-unused-rule",
+                    "Module constants may be read externally or through dynamic configuration."),
             501 => (metrics, "Docstrings can inflate clone sizes and both copies can be reported."),
             602 => (deps, "Runtime plugins and command-line tools can appear unused."),
             604 => (deps, "Transitive dependencies through extras need further validation."),

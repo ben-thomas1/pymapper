@@ -914,7 +914,9 @@ fn analyse(
         opts.native = &native;
         opts.explicit = scope;
         let dc = timing::time("deadcode", || deadcode::analyse(ix, imp, calls, &opts, engine, &mut out));
-        warn_no_entry_points(&dc, p.units, scope, config.analysis.production_only);
+        if engine.enabled().iter().any(|r| matches!(r.code(), 401..=405)) {
+            warn_no_entry_points(&dc, p.units, scope, config.analysis.production_only);
+        }
         for (key, pattern) in matcher.unmatched() {
             warn(format_args!(
                 "entrypoint pattern `{pattern}` (`entrypoints.{key}`) matches nothing in the project{}",

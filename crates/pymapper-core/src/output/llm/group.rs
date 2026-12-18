@@ -16,7 +16,7 @@ use std::cmp::Reverse;
 
 use super::super::Report;
 use crate::intern::FxHashMap;
-use crate::rules::codes::{DUPLICATE_CODE, UNUSED_IMPORT, UNUSED_MODULE};
+use crate::rules::codes::{DUPLICATE_CODE, UNUSED_CONSTANT, UNUSED_IMPORT, UNUSED_MODULE};
 use crate::rules::{Arg, Finding, Severity, SymbolId, ThresholdKey};
 
 /// Sections, in output order (ISSUES O1 rule 1).
@@ -127,7 +127,7 @@ pub(super) fn build(r: &Report<'_>, fs: &[&Finding]) -> Groups {
             DEAD if roots[pos] != NONE && (roots[pos] != p || has_deps[pos]) => {
                 [u32::from(sec), K_CHAIN, roots[pos], 0, 0]
             }
-            DEAD if f.rule != UNUSED_MODULE => {
+            DEAD if !matches!(f.rule, UNUSED_MODULE | UNUSED_CONSTANT) => {
                 let phrase = match r.findings().args(f).get(1) {
                     Some(&Arg::Phrase(i)) => i,
                     _ => NONE,
@@ -214,7 +214,7 @@ pub(super) fn overshoot(r: &Report<'_>, f: &Finding) -> f32 {
 /// reported module); referrer cycles take their first member as the root.
 fn chain_roots(r: &Report<'_>, fs: &[&Finding]) -> Vec<u32> {
     let n = fs.len();
-    let dead = |f: &Finding| section(f) == DEAD;
+    let dead = |f: &Finding| section(f) == DEAD && f.rule != UNUSED_CONSTANT;
     let count = fs.iter().filter(|f| dead(f)).count();
     let mut by_symbol: FxHashMap<u32, u32> = FxHashMap::with_capacity_and_hasher(count, Default::default());
     for (pos, f) in fs.iter().enumerate() {

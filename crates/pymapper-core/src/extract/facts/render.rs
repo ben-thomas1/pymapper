@@ -176,6 +176,8 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             ValueKind::Strings => " <strings>".to_owned(),
             ValueKind::Other => " <expr>".to_owned(),
             ValueKind::LoadedModule => format!(" load {}", chain(view.binding_value(i))),
+            ValueKind::Constant => " <constant>".to_owned(),
+            ValueKind::ReadConstant => " <constant-read>".to_owned(),
         };
         let _ = write!(out, "bind {} L{} {} {kind}{value}", scope(b.scope[i]), b.line[i], chain(view.binding_target(i)));
         flag_list(&mut out, (b.flags[i] & !binding_flags::VALUE_MASK) as u16, &[
@@ -206,6 +208,8 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_PLUGIN_PACKAGE => "plugin_package",
             _ if d.kind[i] == super::DECL_PLUGIN_SUBPACKAGES => "plugin_subpackages",
             _ if d.kind[i] == super::DECL_GLOBAL_READ => "global_read",
+            _ if d.kind[i] == super::DECL_CONSTANT_ATTRIBUTE => "constant_attribute",
+            _ if d.kind[i] == super::DECL_CONSTANT_RECEIVER => "constant_receiver",
             _ if d.kind[i] == super::DECL_DICTIONARY => "dictionary",
             _ if d.kind[i] == super::DECL_SCAN_BASE => "scan_base",
             _ if d.kind[i] == super::DECL_GLOBAL_LOOKUP => "global_lookup",

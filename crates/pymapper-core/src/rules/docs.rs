@@ -186,7 +186,8 @@ to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`)
 its selectors with commas. The same selectors work in the `[rules]` table.
 
 Specific selections opt into matching preview rules. For example, `--select deadcode`
-runs PM401–PM404, `--select imports` runs PM405, and `--select PM4` runs all five.
+runs PM401–PM404 and PM406, `--select imports` runs PM405, and `--select PM4` runs all six.
+PM406 is opt-in even with `--preview`. Select `unused-constant` or `PM406` to run it alone.
 `--select duplicates` enables the expensive duplicate analysis without a second flag.
 `--preview` alone skips that analysis. To include it in the default set, use
 `--extend-select duplicates` or `analysis.dupes = true`.
@@ -228,7 +229,7 @@ first is `name`, the next `name#2`, and so on. In a group with `@overload` signa
 implementation (the last definition of the group that is not an `@overload`) is the plain `name`
 and the signatures are `name#2`, `name#3`, ... in source order, so adding an overload does not
 change the id metric findings and baselines use (overload signatures themselves are never
-reported by the metric rules). Unused imports (PM405) are shown as `pkg.mod:<bound name>` in
+reported by the metric rules). Unused imports (PM405) and constants (PM406) use `pkg.mod:<bound name>` in
 JSON and SARIF output.
 
 ## Confidence

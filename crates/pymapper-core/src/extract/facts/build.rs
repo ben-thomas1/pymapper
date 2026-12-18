@@ -106,6 +106,10 @@ enum Binding {
     Local,
     /// Offset of the value, consulted only by computed attribute lookups.
     Assigned(u32),
+    /// Receiver copied from a visible name, at this point in source order.
+    Alias { at: u32, base: Sym },
+    /// Keep the same offset for computed lookups and mark lexical reads on the row.
+    Constant { at: u32, row: u32 },
 }
 
 /// Slots of the evidence dedup filter (power of two).
@@ -250,6 +254,8 @@ struct Builder<'a, S: StrSink, const FULL: bool> {
     ga_len: usize,
     /// A dictionary key already recorded with its owning namespace.
     namespace_key: u32,
+    /// Quick negative filter for forward references to module constants.
+    constants: u64,
 }
 
 pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: &mut FactStore, strs: &mut S, extra: V) -> (FileFacts, V) {
@@ -322,6 +328,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
         ga: [Getattr::default(); GA_NEST],
         ga_len: 0,
         namespace_key: u32::MAX,
+        constants: 0,
     };
     let mut p = Parser::new(src, Tee(b, extra));
     p.parse_file();
@@ -472,6 +479,12 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         }
         for &(h, scope, _) in &self.sc.reads {
             if scope == NO_PARENT {
+                continue;
+            }
+            if self.constants & (1 << (h & 63)) != 0
+                && let Some(&Binding::Constant { row, .. }) = self.sc.bound.get(&(0, h))
+            {
+                self.st.bindings.read_constant(row);
                 continue;
             }
             if self.sc.evidence.fresh(h) {
@@ -1148,6 +1161,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         // Value first: it usually repeats the chain of the call event just seen.
         // An unpacked target gets one element of the value: its shape is unknown.
         let (value, value_chain) = match a.value {
+            _ if FULL && a.scalar && self.scope() == 0 && self.sc.blocks.is_empty()
+                && constant_name(self.text(a.target[0])) =>
+                (ValueKind::Constant, ChainCol { c: Sym::from_index(a.pos.col), len: 0 }),
             Value::None => (ValueKind::None, ChainCol::EMPTY),
             _ if a.unpacked => (ValueKind::Other, ChainCol::EMPTY),
             Value::Call { names } => match self.loaded {
@@ -1194,9 +1210,21 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                     self.sc.conditional.push((self.sc.blocks.len(), scope, h, a.op.start + a.op.len));
                 }
             } else {
-                self.bind(h, Binding::Assigned(a.op.start + a.op.len));
-                if FULL && let Value::Name([v]) = a.value {
-                    self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
+                let at = a.op.end();
+                if value == ValueKind::Constant {
+                    self.constants |= 1 << (h & 63);
+                    self.bind(h, Binding::Constant { at, row: self.st.bindings.len() });
+                } else if FULL && let Value::Name([v]) = a.value {
+                    let source = identifier_hash(v.text(self.src));
+                    let binding = match self.binding(source) {
+                        Binding::Visible if !a.unpacked => Binding::Alias { at, base: value_chain.c },
+                        Binding::Alias { base, .. } if !a.unpacked => Binding::Alias { at, base },
+                        _ => Binding::Assigned(at),
+                    };
+                    self.bind(h, binding);
+                    self.sc.aliases.push([(source, value_chain.c), (h, target.c)]);
+                } else {
+                    self.bind(h, Binding::Assigned(at));
                 }
             }
         }
@@ -1230,8 +1258,17 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     fn name(&mut self, tok: Token) {
         if !FULL { return; }
         let h = identifier_hash(self.text(tok));
-        if self.binding(h) != Binding::Visible || self.lambda_local(tok) {
+        if self.lambda_local(tok) {
             return;
+        }
+        match self.binding(h) {
+            Binding::Constant { .. } => {
+                // A later comprehension target can still shadow this read.
+                self.sc.reads.push((h, self.scope(), tok.start));
+                return;
+            }
+            Binding::Visible => {}
+            _ => return,
         }
         self.last_read = (tok.start, DECL_VALUE);
         self.sc.reads.push((h, self.scope(), tok.start));
@@ -1249,6 +1286,35 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         self.sc.member_hashes.push(h);
         self.last_read = (tok.start, DECL_ATTRIBUTE);
         self.sc.attributes.push((h, self.scope(), base, DECL_RECEIVER));
+    }
+
+    #[inline(always)]
+    fn track_scalars(&self) -> bool { FULL }
+
+    #[inline]
+    fn module_member(&mut self, receiver: &[Token], tok: Token) {
+        if !FULL || receiver.is_empty() || receiver.len() > 8 || !constant_name(self.text(tok)) {
+            return;
+        }
+        let head = receiver[0];
+        if self.lambda_local(head) {
+            return;
+        }
+        // Resolve the receiver at the read. The final namespace also contains
+        // earlier imports shadowed by a subsequent assignment.
+        let base = match self.binding(identifier_hash(self.text(head))) {
+            Binding::Visible => self.sym(head),
+            Binding::Alias { base, .. } => base,
+            _ => return,
+        };
+        let scope = self.scope();
+        self.st.decls.push(scope, DECL_CONSTANT_RECEIVER, base);
+        for &t in &receiver[1..] {
+            let part = self.sym(t);
+            self.st.decls.push(scope, DECL_CONSTANT_RECEIVER, part);
+        }
+        let name = self.sym(tok);
+        self.st.decls.push(scope, DECL_CONSTANT_ATTRIBUTE, name);
     }
 
     #[inline]
@@ -1388,7 +1454,7 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
             .find(|&&(_, scope, h, _)| scope == self.scope() && h == hash)
             .map(|&(_, _, _, at)| at)
             .or_else(|| match self.binding(hash) {
-                Binding::Assigned(at) => Some(at),
+                Binding::Assigned(at) | Binding::Constant { at, .. } | Binding::Alias { at, .. } => Some(at),
                 _ => None,
             })?;
         Some(self.src[at as usize..].trim_ascii_start())
@@ -1436,9 +1502,14 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
     fn getattr_end(&mut self, ga: Getattr) {
         let shape = if ga.arg == 0 { NameShape::Variable } else { ga.shape };
         if let NameShape::Const(s, l) = shape {
-            if !ga.qualified && l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
-                let name = &self.src[s as usize..(s + l) as usize];
-                self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver, DECL_RECEIVER));
+            if l > 0 && (l as usize) <= MAX_EVIDENCE_STR {
+                if !ga.qualified {
+                    let name = &self.src[s as usize..(s + l) as usize];
+                    self.sc.attributes.push((evidence_hash(name), self.scope(), ga.receiver, DECL_RECEIVER));
+                }
+                if let Some(base) = ga.receiver && !ga.constructed {
+                    self.module_member(&[base], Token { start: s, len: l, kind: crate::lex::TokenKind::Name });
+                }
             }
             return;
         }

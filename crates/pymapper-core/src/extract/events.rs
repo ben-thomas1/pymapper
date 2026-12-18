@@ -303,6 +303,8 @@ pub struct Assign<'a> {
     /// Operator token (`=`, `+=`, `:=`, ...); for/as targets: the `for`/`as` keyword.
     pub op: Token,
     pub value: Value<'a>,
+    /// A single module-level target with a direct scalar literal initializer.
+    pub scalar: bool,
     pub pos: Pos,
 }
 
@@ -479,6 +481,12 @@ pub trait Visitor {
     fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
         self.attribute(tok);
     }
+    /// Attribute on a plain name chain, before the final name is appended.
+    #[inline(always)]
+    fn module_member(&mut self, receiver: &[Token], name: Token) {}
+    /// Whether the visitor needs direct scalar initializer information.
+    #[inline(always)]
+    fn track_scalars(&self) -> bool { false }
     /// First attribute of a simple call result. `callee` spans the dotted name.
     #[inline(always)]
     fn result_attribute(&mut self, tok: Token, callee: Token) {

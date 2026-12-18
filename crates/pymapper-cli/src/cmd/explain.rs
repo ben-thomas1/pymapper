@@ -30,13 +30,14 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 use pymapper_core::analysis::deadcode::DeadCode;
+use pymapper_core::analysis::deadcode::constants::Constant;
 use pymapper_core::analysis::dupes::{Details as Duplicate, DupesParams};
 use pymapper_core::config::{Config, OutputFormat};
 use pymapper_core::index::{Index, NodeId, NodeKind};
 use pymapper_core::output::{self, FindError, FindingIds, Report};
 use pymapper_core::query::{LookupOptions, Query, Resolved};
 use pymapper_core::resolve::{Confidence, Imports, resolve_calls};
-use pymapper_core::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE};
+use pymapper_core::rules::codes::{DUPLICATE_CODE, IMPORT_CYCLE, UNUSED_CONSTANT};
 use pymapper_core::rules::{Arg, Category, Finding, Findings, SymbolId, reason_names};
 
 use self::doc::{Doc, Sources};
@@ -80,6 +81,7 @@ pub(crate) struct Cx<'a> {
     pub ids: FindingIds,
     pub min_confidence: u8,
     pub dead: Option<&'a DeadCode>,
+    units: &'a pymapper_core::roots::ProjectUnits,
     /// Dead-code mode per project unit (`check --stats` lines).
     pub modes: &'a [String],
 }
@@ -148,13 +150,20 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let mut overrides = args.config.overrides(args.paths);
     let target = args.target.trim();
     let rule = target.split_once('-').and_then(|(code, _)| pymapper_core::rules::lookup_code(&code.to_ascii_uppercase()));
+    let constant = target.rsplit_once(':').filter(|(_, n)| pymapper_core::extract::facts::constant_name(n.as_bytes()));
     overrides.output_format = if args.llm { Some(OutputFormat::Llm) } else { args.output_format };
     // An explicit lookup should work even for a finding from a preview or opt-in pass.
     if overrides.select.is_none() && overrides.extend_select.is_empty() {
         if let Some(rule) = rule {
             overrides.extend_select.push(rule.rule().to_string().parse()?);
-        } else if overrides.preview.is_none() {
-            overrides.preview = Some(true);
+        } else {
+            // An uppercase symbol may still be a class or function.
+            if overrides.preview.is_none() {
+                overrides.preview = Some(true);
+            }
+            if constant.is_some() {
+                overrides.extend_select.push("PM406".parse()?);
+            }
         }
     }
     let loaded = load_overrides(&cwd, &overrides)?;
@@ -206,11 +215,25 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         ids,
         min_confidence: min,
         dead: analysed.dead_code.as_ref(),
+        units: &project.units,
         modes: &analysed.modes,
     };
-    let selected = match cx.ids.find(target) {
-        Ok(pos) => Selection::Finding(pos),
-        Err(e @ (FindError::NotFound | FindError::Ambiguous)) => {
+    let binding = constant.and_then(|(module, name)| {
+        let owner = ix.find(module.as_bytes())?;
+        if !matches!(ix.kind(owner), NodeKind::Module | NodeKind::Package) || ix.find(target.as_bytes()).is_some() {
+            return None;
+        }
+        let name = ix.strings().get(name.as_bytes())?;
+        let c = *cx.dead?.constant(ix.file(owner)?, name)?;
+        let hit = cx.finding_on(owner, |f| {
+            f.rule == UNUSED_CONSTANT && cx.findings.args(f).first() == Some(&Arg::Name(name.to_raw()))
+        });
+        Some(hit.map_or(Selection::Constant(c), Selection::Finding))
+    });
+    let selected = match (binding, cx.ids.find(target)) {
+        (Some(selection), _) => selection,
+        (None, Ok(pos)) => Selection::Finding(pos),
+        (None, Err(e @ (FindError::NotFound | FindError::Ambiguous))) => {
             let hint = match e {
                 FindError::NotFound => {
                     " (the code changed since, or other options hide it: run `pymapper check` with the same options for current ids)"
@@ -219,7 +242,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             };
             return fail(&format!("`{target}`: {e}{hint}"));
         }
-        Err(FindError::Malformed) => match q.resolve(target.as_bytes(), &LookupOptions::default()) {
+        (None, Err(FindError::Malformed)) => match q.resolve(target.as_bytes(), &LookupOptions::default()) {
             Resolved::Unique(v) => Selection::Symbol(v),
             Resolved::Ambiguous(m) => return candidates(ix, &cwd, &project.roots, target, true, &m),
             Resolved::NotFound(m) if !m.is_empty() => return candidates(ix, &cwd, &project.roots, target, false, &m),
@@ -230,6 +253,11 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     match selected {
         Selection::Finding(pos) => explain_finding(&cx, &mut doc, pos, target),
         Selection::Symbol(v) => explain_symbol(&cx, &mut doc, v, target),
+        Selection::Constant(c) => {
+            doc.head(&format!("{target} (module constant)"));
+            doc.sub("No PM406 finding for this binding.");
+            explain_constant(&cx, &mut doc, &c);
+        }
     }
     let mut out = io::stdout().lock();
     match out.write_all(doc.out.as_bytes()).and_then(|()| out.flush()) {
@@ -243,6 +271,23 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 enum Selection {
     Finding(usize),
     Symbol(NodeId),
+    Constant(Constant),
+}
+
+fn explain_constant(cx: &Cx<'_>, doc: &mut Doc, c: &Constant) {
+    let file = c.loc.file.0;
+    doc.section("Constant evidence");
+    doc.line(&format!("Declaration at {}:{}", doc.rel(cx.ix.file_path(file)), c.loc.line));
+    if let Some(dc) = cx.dead {
+        let mut mode = String::new();
+        dc.modes().describe(cx.ix, cx.units, cx.root, dc.modes().unit(file), &mut mode);
+        doc.line(&format!("Dead-code mode is {mode}."));
+    }
+    doc.line(c.status.description());
+    if let Some(f) = c.consumer {
+        doc.line(&format!("Reference in {}", doc.rel(cx.ix.file_path(f))));
+    }
+    doc.line("Check external and dynamic consumers before changing this binding.");
 }
 
 /// Writes `pymapper: error: msg` and returns exit code 2.
@@ -283,6 +328,7 @@ enum Family {
     Duplication,
     DeadCode,
     UnusedImport,
+    Constant,
     Dependency,
     Other,
 }
@@ -295,6 +341,7 @@ fn family(f: &Finding) -> Family {
         _ if f.rule == DUPLICATE_CODE => Family::Duplication,
         401..=404 => Family::DeadCode,
         405 => Family::UnusedImport,
+        406 => Family::Constant,
         601..=604 => Family::Dependency,
         _ => Family::Other,
     }
@@ -312,7 +359,13 @@ fn head_details(cx: &Cx<'_>, doc: &mut Doc, pos: usize) {
     let f = cx.items[pos];
     let mut line = format!("at {}", cx.at(doc, f));
     if let Some(v) = Cx::node(f) {
-        line.push_str(&format!(" · {} ({})", cx.ix.qid_string(v), cx.ix.kind(v).as_str()));
+        if f.rule == UNUSED_CONSTANT && let Some(&Arg::Name(n)) = cx.findings.args(f).first()
+            && let Some(name) = pymapper_core::intern::Sym::from_raw(n)
+        {
+            line.push_str(&format!(" · {}:{} (constant)", cx.ix.qid_string(v), String::from_utf8_lossy(cx.ix.str(name))));
+        } else {
+            line.push_str(&format!(" · {} ({})", cx.ix.qid_string(v), cx.ix.kind(v).as_str()));
+        }
     }
     line.push_str(&format!(" · confidence {}", f.confidence));
     let reasons: Vec<&str> = reason_names(f).collect();
@@ -482,6 +535,14 @@ fn render(cx: &Cx<'_>, doc: &mut Doc, group: &[usize]) {
         Family::Duplication => arch::duplication(cx, doc, &mut sources, f),
         Family::DeadCode => dead::explain(cx, doc, &mut sources, pos),
         Family::UnusedImport => dead::unused_import(cx, doc, &mut sources, f),
+        Family::Constant => {
+            if let Some(&Arg::Name(n)) = cx.findings.args(f).first()
+                && let Some(name) = pymapper_core::intern::Sym::from_raw(n)
+                && let Some(c) = cx.dead.and_then(|dc| dc.constant(f.loc.file.0, name))
+            {
+                explain_constant(cx, doc, c);
+            }
+        }
         Family::Dependency => deps::explain(cx, doc, &mut sources, f),
         Family::Other => generic(cx, doc, &mut sources, f),
     }

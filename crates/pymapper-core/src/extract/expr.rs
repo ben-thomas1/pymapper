@@ -412,6 +412,9 @@ impl<V: Visitor> Parser<'_, V> {
                         self.v.result_attribute(t, callee);
                     } else {
                         self.v.attribute_of(t, base);
+                        if s.chain_base == ChainBase::Plain {
+                            self.v.module_member(&self.chain, t);
+                        }
                     }
                     self.chain.push(t);
                 } else {
@@ -628,6 +631,7 @@ impl<V: Visitor> Parser<'_, V> {
                     starred: false,
                     op: t,
                     value: Value::Other,
+                    scalar: false,
                     pos,
                 });
             }
@@ -769,7 +773,7 @@ impl<V: Visitor> Parser<'_, V> {
     }
 
     /// Emits `assign` for recorded targets `from..to` with the value of `shape`.
-    fn emit_assigns(&mut self, from: usize, to: usize, kind: AssignKind, op: Token, shape: Shape) {
+    fn emit_assigns(&mut self, from: usize, to: usize, kind: AssignKind, op: Token, shape: Shape, scalar_end: u32) {
         let value = match shape {
             Shape::Call => Value::Call { names: &self.shape },
             Shape::Name => Value::Name(&self.shape),
@@ -788,7 +792,22 @@ impl<V: Visitor> Parser<'_, V> {
                 self.typing.bind(name.text(self.src), binding);
             }
             let pos = self.lines.pos(target[0].start);
-            self.v.assign(&Assign { kind, target, unpacked: r.unpacked, starred: r.starred, op, value, pos });
+            let scalar = scalar_end != 0 && scalar_end == self.last_end && to == 1 && !r.unpacked && target.len() == 1;
+            self.v.assign(&Assign { kind, target, unpacked: r.unpacked, starred: r.starred, op, value, scalar, pos });
+        }
+    }
+
+    /// A possible scalar ends here. Any following operator, call or additional
+    /// assignment changes the expression's end or number of targets.
+    fn scalar_end(&mut self) -> u32 {
+        if !self.v.track_scalars() || self.def_depth != 0 || self.tgt_recs.len() != 1 {
+            return 0;
+        }
+        let value = self.peek(0);
+        match value.kind {
+            K::Int | K::Float | K::Imaginary | K::String | K::True | K::False | K::None => value.end(),
+            K::Plus | K::Minus if matches!(self.kind(1), K::Int | K::Float | K::Imaginary) => self.peek(1).end(),
+            _ => 0,
         }
     }
 
@@ -808,26 +827,27 @@ impl<V: Visitor> Parser<'_, V> {
             let n = if self.tgt_recs.len() == 1 && !self.tgt_recs[0].unpacked { 1 } else { 0 };
             let colon = self.bump();
             self.expr(S_ASSIGN | S_TYPE);
-            let (op, shape) = match self.eat(K::Equal) {
-                Some(eq) => (eq, self.expr(export)),
-                None => (colon, Shape::Empty),
+            let (op, scalar, shape) = match self.eat(K::Equal) {
+                Some(eq) => (eq, self.scalar_end(), self.expr(export)),
+                None => (colon, 0, Shape::Empty),
             };
-            self.emit_assigns(0, n, AssignKind::Annotated, op, shape);
+            self.emit_assigns(0, n, AssignKind::Annotated, op, shape, scalar);
         } else if is_augassign(k) {
             let n = if self.tgt_recs.len() == 1 && !self.tgt_recs[0].unpacked { 1 } else { 0 };
             let op = self.bump();
             let shape = self.expr(export);
-            self.emit_assigns(0, n, AssignKind::Augmented, op, shape);
+            self.emit_assigns(0, n, AssignKind::Augmented, op, shape, 0);
         } else if k == K::Equal {
-            let (op, value_start, shape) = loop {
+            let (op, value_start, shape, scalar) = loop {
                 let op = self.bump();
                 let value_start = self.tgt_recs.len();
+                let scalar = self.scalar_end();
                 let shape = self.scan_group(S_ASSIGN | export);
                 if !self.at(K::Equal) {
-                    break (op, value_start, shape);
+                    break (op, value_start, shape, scalar);
                 }
             };
-            self.emit_assigns(0, value_start, AssignKind::Plain, op, shape);
+            self.emit_assigns(0, value_start, AssignKind::Plain, op, shape, scalar);
         }
         if self.last_end <= first.start {
             // Nothing consumed: a token that cannot start a statement here.
@@ -868,7 +888,7 @@ impl<V: Visitor> Parser<'_, V> {
         self.scan_group(stop);
         let kind = if op.kind == K::For { AssignKind::ForTarget } else { AssignKind::AsTarget };
         let n = self.tgt_recs.len();
-        self.emit_assigns(0, n, kind, op, Shape::Empty);
+        self.emit_assigns(0, n, kind, op, Shape::Empty, 0);
     }
 
     /// Type expression of an `except` clause; the last names of its plain dotted

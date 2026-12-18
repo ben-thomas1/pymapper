@@ -17,7 +17,8 @@ to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`)
 its selectors with commas. The same selectors work in the `[rules]` table.
 
 Specific selections opt into matching preview rules. For example, `--select deadcode`
-runs PM401–PM404, `--select imports` runs PM405, and `--select PM4` runs all five.
+runs PM401–PM404 and PM406, `--select imports` runs PM405, and `--select PM4` runs all six.
+PM406 is opt-in even with `--preview`. Select `unused-constant` or `PM406` to run it alone.
 `--select duplicates` enables the expensive duplicate analysis without a second flag.
 `--preview` alone skips that analysis. To include it in the default set, use
 `--extend-select duplicates` or `analysis.dupes = true`.
@@ -59,7 +60,7 @@ first is `name`, the next `name#2`, and so on. In a group with `@overload` signa
 implementation (the last definition of the group that is not an `@overload`) is the plain `name`
 and the signatures are `name#2`, `name#3`, ... in source order, so adding an overload does not
 change the id metric findings and baselines use (overload signatures themselves are never
-reported by the metric rules). Unused imports (PM405) are shown as `pkg.mod:<bound name>` in
+reported by the metric rules). Unused imports (PM405) and constants (PM406) use `pkg.mod:<bound name>` in
 JSON and SARIF output.
 
 ## Confidence
@@ -100,7 +101,7 @@ a shebang, executable permissions or a main guard remain included.
 | PM1xx | [Complexity and size](#complexity-and-size) | 7 |
 | PM2xx | [Coupling](#coupling) | 4 |
 | PM3xx | [Import cycles and layering](#import-cycles-and-layering) | 4 |
-| PM4xx | [Dead code](#dead-code) | 5 |
+| PM4xx | [Dead code](#dead-code) | 6 |
 | PM5xx | [Duplication](#duplication) | 1 |
 | PM6xx | [Dependencies](#dependencies) | 4 |
 
@@ -130,6 +131,7 @@ Codes PM000-PM099 and PM700-PM999 are unassigned.
 | [PM403](#pm403-unused-method) | `unused-method` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | Method of a live class with no detected live call |
 | [PM404](#pm404-unused-module) | `unused-module` | `deadcode` | warning | preview | with `--preview` | O(V+E) | scored | First-party module that nothing imports and that is not an entry point |
 | [PM405](#pm405-unused-import) | `unused-import` | `imports` | warning | preview | with `--preview` | O(V+E) | scored | Import that neither its module nor any importer of that module uses |
+| [PM406](#pm406-unused-constant) | `unused-constant` | `deadcode` | warning | preview | off | O(V+E) | scored | Module constant with no detected use |
 | [PM501](#pm501-duplicate-code) | `duplicate-code` | `duplicates` | info | preview | off | expensive | scored | Block of code with a similar token sequence elsewhere |
 | [PM601](#pm601-undeclared-dependency) | `undeclared-dependency` | `dependencies` | error | stable | on | O(n) | scored | Import of a third-party distribution not declared in `pyproject.toml` |
 | [PM602](#pm602-unused-dependency) | `unused-dependency` | `dependencies` | warning | preview | with `--preview` | O(n) | scored | Declared dependency with no detected import or runtime use |
@@ -508,6 +510,24 @@ Unlike per-file linters, this also follows re-exports: an import counts as used 
 Fix: delete the import, or add the name to `__all__` if it is part of the module's API.
 
 Suppress on a line with `# pymapper: ignore[PM405]`.
+
+### PM406 unused-constant
+
+Module constant with no detected use.
+
+- Message: `constant <name> [has no detected use | may be part of a public library API | is omitted from __all__ but may be imported directly | may be accessed dynamically | may be used through a wildcard import | is named in configuration | is referenced only by tests | has no detected production use (test reference excluded)]`
+- Severity: warning
+- Default: off
+- [Preview](../ISSUES.md#f25-module-constants-have-no-unused-rule). Module constants may be read externally or through dynamic configuration.
+- Cost: O(V+E)
+- Confidence: 100 without a detected use in application mode. Public library names score 30, or 70 when omitted from a static __all__. Possible dynamic access, wildcard imports, bare configuration references and test-only references cap confidence at 50.
+- Fix hint (`--llm`, JSON `fix`): `check external and dynamic uses of <name> before changing the declaration`
+
+Select PM406 to check uppercase module names assigned one scalar literal. Simple annotations with an initializer are supported. Rebindings, conditional assignments, unpacking, calls, computed initializers and annotations without a value are skipped. Explicit exports, lexical reads, direct imports and resolved module attributes count as uses. External callers, dynamic lookups and configuration can still escape detection.
+
+Fix: check external and dynamic consumers before changing the declaration.
+
+Suppress on a line with `# pymapper: ignore[PM406]`.
 
 
 ## Duplication
