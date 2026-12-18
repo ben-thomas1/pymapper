@@ -163,32 +163,48 @@ impl<'a> ModuleProp<'a> {
     pub fn plugin_scans(&mut self, ix: &Index, imp: &Imports, units: &crate::roots::ProjectUnits,
                         modes: &crate::reach::FileModes, included: &[bool], live: &[u8]) {
         use std::os::unix::ffi::OsStrExt;
-        use crate::extract::facts::{DECL_PLUGIN_DIR, DECL_PLUGIN_TREE, DECL_PLUGIN_PACKAGE, DECL_PLUGIN_SUBPACKAGES};
+        use crate::analysis::testfiles::is_test_file;
+        use crate::extract::facts::{DECL_PLUGIN_DIR, DECL_PLUGIN_TREE, DECL_PLUGIN_PACKAGE, DECL_PLUGIN_SUBPACKAGES, DECL_PLUGIN_SIBLINGS, DECL_PLUGIN_PREFIX};
         use crate::intern::FxHashSet;
         use crate::resolve::Global;
 
         let mut direct = FxHashSet::default();
         let mut recursive = FxHashSet::default();
+        let mut siblings = FxHashSet::default();
         let d = &ix.facts().decls;
         for f in 0..ix.file_count() {
             if !included[f as usize] {
                 continue;
             }
-            for row in ix.file_facts(f).decls.range() {
+            let rows = ix.file_facts(f).decls.range();
+            for row in rows.clone() {
                 let kind = d.kind[row];
-                if !matches!(kind, DECL_PLUGIN_DIR | DECL_PLUGIN_TREE | DECL_PLUGIN_PACKAGE | DECL_PLUGIN_SUBPACKAGES) {
+                if !matches!(kind, DECL_PLUGIN_DIR | DECL_PLUGIN_TREE | DECL_PLUGIN_PACKAGE | DECL_PLUGIN_SUBPACKAGES | DECL_PLUGIN_SIBLINGS) {
                     continue;
                 }
                 let scope = d.scope[row];
                 if scope == 0 && self.level(ix.file_node(f)).unwrap_or(0) == 0
-                    || live[ix.def_node(f, scope) as usize] == 0
+                    || live[ix.def_node(f, scope) as usize] != level::LIVE
                 {
+                    continue;
+                }
+                if kind == DECL_PLUGIN_SIBLINGS {
+                    let m = ix.file_node(f);
+                    if !is_test_file(ix, f) && (ix.kind(m) == NodeKind::Package || ix.parent(m).is_some_and(|p| ix.kind(p) == NodeKind::Package))
+                        && let Some(parent) = ix.file_path(f).parent()
+                    {
+                        siblings.insert(parent);
+                    }
                     continue;
                 }
                 let dir = if matches!(kind, DECL_PLUGIN_PACKAGE | DECL_PLUGIN_SUBPACKAGES) {
                     let Some(Global::Module(pkg)) = imp.global(ix, f, d.name[row]) else { continue };
                     if ix.kind(pkg) != NodeKind::Package { continue; }
-                    let Some(directory) = ix.file(pkg).and_then(|file| ix.file_path(file).parent()) else { continue };
+                    let Some(file) = ix.file(pkg) else { continue };
+                    if row + 1 < rows.end && d.kind[row + 1] == DECL_PLUGIN_PREFIX && d.name[row + 1] != ix.file_module(file) {
+                        continue;
+                    }
+                    let Some(directory) = ix.file_path(file).parent() else { continue };
                     directory.to_path_buf()
                 } else {
                     let root = units.dir(modes.unit(f));
@@ -204,13 +220,15 @@ impl<'a> ModuleProp<'a> {
                 }
             }
         }
-        if direct.is_empty() && recursive.is_empty() {
+        if direct.is_empty() && recursive.is_empty() && siblings.is_empty() {
             return;
         }
         for f in 0..ix.file_count() {
             if !included[f as usize] { continue; }
             let Some(parent) = ix.file_path(f).parent() else { continue };
-            if direct.contains(parent) || (!recursive.is_empty() && parent.ancestors().any(|p| recursive.contains(p))) {
+            if direct.contains(parent) || (!recursive.is_empty() && parent.ancestors().any(|p| recursive.contains(p)))
+                || (siblings.contains(parent) && ix.file_path(f).extension().is_some_and(|e| e == "py") && !is_test_file(ix, f))
+            {
                 self.raise(ix.file_node(f), level::DYNAMIC, Why::Dynamic);
             }
         }

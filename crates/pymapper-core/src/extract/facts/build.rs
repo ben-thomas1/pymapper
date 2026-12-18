@@ -93,6 +93,7 @@ pub(super) struct Scratch {
     /// Loop targets take effect after the iterable, for the body only.
     for_names: Vec<(usize, Scope, u32, u32)>,
     scan_apis: Vec<plugins::Api>,
+    scan_inputs: Vec<plugins::Saved>,
     scans: Vec<namespace::Scan>,
     /// Comprehension start, target hash, visible in filters.
     comprehensions: Vec<(u32, u32, bool)>,
@@ -309,6 +310,7 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     sc.lambda_params.clear();
     sc.for_names.clear();
     sc.scan_apis.clear();
+    sc.scan_inputs.clear();
     sc.scans.clear();
     sc.comprehensions.clear();
     sc.export_strings.clear();
@@ -708,8 +710,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         if FULL || self.scope() == 0 {
             self.bind(identifier_hash(def.name.text(self.src)), Binding::Visible);
         }
-        if FULL && !self.sc.scan_apis.is_empty() {
-            self.scan_shadow(def.name);
+        if FULL && (!self.sc.scan_apis.is_empty() || plugins::builtin(self.text(def.name))) {
+            self.scan_binding(def.name, None, None);
         }
         self.branch_pair = None;
         let parent = self.scope();
@@ -1114,7 +1116,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         {
             self.caller_lookup(c.lpar);
         }
-        if !self.sc.for_names.is_empty() && !self.sc.scan_apis.is_empty() {
+        if !self.sc.for_names.is_empty() && (!self.sc.scan_apis.is_empty() || !self.sc.scan_inputs.is_empty()) {
             self.plugin_load(c);
         }
         if !self.sc.scans.is_empty() {
@@ -1319,6 +1321,12 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             let h = identifier_hash(name.text(self.src));
             let at = a.op.end();
             let mut rhs = Rhs { at, template: 0 };
+            if FULL && !self.sc.scan_apis.is_empty() && !a.unpacked && matches!(a.value, Value::Call { .. } | Value::Other)
+                && self.sc.scan_inputs.len() < CAPTURE_HINTS
+                && let Some(input) = self.saved_scan(at)
+            {
+                self.sc.scan_inputs.push(input);
+            }
             if FULL && !a.unpacked && self.last_percent > at && self.last_percent - at <= MAX_EVIDENCE_STR as u32 {
                 // A second % can be arithmetic inside the substitution.
                 let left = &self.src[at as usize..self.last_percent as usize];

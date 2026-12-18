@@ -232,9 +232,83 @@ fn plugin_scans_require_a_loader_using_the_loop_variable_and_stay_in_the_directo
     assert!(check().contains("one.py"));
     p.file("app.py", "import os\nfrom importlib import import_module as load\ndef load(x): pass\nfor name in os.listdir('jobs/plugins'): load(name)\n");
     assert!(check().contains("one.py"));
+    p.file("app.py", "import os\nfiles = os.listdir('jobs/plugins')\nimport other as os\nfor f in files: __import__('jobs.plugins.' + f[:-3])\n");
+    assert!(!check().contains("one.py"), "the listing was computed before the rebinding");
+    for (listing, stem) in [
+        ("os.listdir('jobs/plugins')", "f[:-3]"),
+        ("glob.glob('jobs/plugins/*.py')", "Path(f).stem"),
+        ("Path('jobs/plugins').glob('*.py')", "f.stem"),
+        ("pkgutil.iter_modules(p.__path__)", "f.name"),
+    ] {
+        let scan = format!("import glob, os, pkgutil, importlib, jobs.plugins as p\nfrom pathlib import Path\nfiles = {listing}\n");
+        let load = format!("for f in files: importlib.import_module('jobs.plugins.' + {stem})\n");
+        p.file("app.py", &format!("{scan}{load}"));
+        let out = check();
+        assert!(!out.contains("one.py") && out.contains("two.py") && out.contains("three.py"), "{listing}: {out}");
+        p.file("app.py", &format!("{scan}files = []\n{load}"));
+        assert!(check().contains("one.py"), "{listing}");
+        p.file("app.py", &format!("{scan}{}", load.replace("jobs.plugins.", "other.plugins.")));
+        assert!(check().contains("one.py"), "{listing}");
+    }
+    p.file("app.py", "import pkgutil, importlib, jobs.plugins as p\np = other\nfiles = pkgutil.iter_modules(p.__path__)\nfor f in files: importlib.import_module(f.name)\n");
+    assert!(check().contains("one.py"));
     p.file("pymapper.toml", "mode='application'\n[entrypoints]\nplugin-dirs=['jobs/plugins']\n");
     let out = check();
     assert!(!out.contains("one.py") && !out.contains("two.py") && out.contains("three.py"), "{out}");
+}
+
+#[test]
+fn relative_plugin_scan_supplies_only_sibling_module_evidence() {
+    let p = Project::new("relative-plugins");
+    let source = r#"import glob
+from os.path import basename, dirname, isfile, join
+
+def _collect():
+    names = glob.glob(join(dirname(__file__), '*.py'))
+    names = [
+        basename(f)[:-3] for f in names if isfile(f) and not f.endswith('__init__.py')
+    ]
+    for name in names:
+        mod = __import__(name, globals(), locals(), [], 1)
+"#;
+    let scanner = "pkg/_plugins/__init__.py";
+    p.file("pymapper.toml", "mode='application'\n")
+        .file("app.py", "import pkg._plugins\nif __name__=='__main__': pass\n")
+        .file("pkg/__init__.py", "")
+        .file("pkg/_plugins/loaded.py", "def old(): pass\ndef _unused(): pass\n")
+        .file("pkg/_plugins/nested/__init__.py", "")
+        .file("pkg/_plugins/nested/child.py", "")
+        .file("pkg/_other/__init__.py", "")
+        .file("pkg/_other/spare.py", "");
+    let run = || p.check(&["--select", "PM404"]);
+    p.file(scanner, source);
+    assert!(run().stdout.contains("loaded.py"), "the collector never runs");
+    let called = format!("{source}\n_collect()\n");
+    p.file(scanner, &called);
+    let out = run().stdout;
+    assert!(!out.contains("loaded.py") && out.contains("child.py") && out.contains("spare.py"), "{out}");
+    let defs = p.check(&["--select", "PM401"]).stdout;
+    assert!(defs.contains("loaded:old") && defs.contains("loaded:_unused"), "{defs}");
+    let multiline = called.replace("    names = [", "    glob = other\n    names = [")
+        .replace("    names = glob.", "    import glob\n    names = glob.")
+        .replace("__(name, globals(), locals(), [], 1)", "__(\n            name, globals(), locals(), [], 1,\n        )");
+    p.file(scanner, &multiline);
+    assert!(!run().stdout.contains("loaded.py"), "{multiline}");
+    for changed in [
+        called.replace("*.py", "*.txt"),
+        called.replace("[], 1", "[], 2"),
+        called.replace("basename(f)", "basename(other)"),
+        called.replace("for name in names", "for name in other"),
+        called.replace("mod = __import__", "name = fixed\n        mod = __import__"),
+        called.replace("    names = glob.", "    import fake as glob\n    names = glob.")
+            .replace("    names = [", "    import glob\n    names = ["),
+        called.replace("    names = glob.", "    glob = other\n    names = glob.")
+            .replace("    names = [", "    import glob\n    names = ["),
+        format!("def __import__(*args): pass\n{called}"),
+    ] {
+        p.file(scanner, &changed);
+        assert!(run().stdout.contains("loaded.py"), "{changed}");
+    }
 }
 
 #[test]
