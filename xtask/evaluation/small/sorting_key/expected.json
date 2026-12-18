@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":14, "symbol":"app:by_title", "expected":"reported", "why":"The alphabetical order option was removed."},
+  {"rule":"PM401", "file":"app.py", "line":10, "symbol":"app:by_priority", "expected":"clean", "why":"sorted calls the function supplied through key."},
+  {"rule":"PM402", "file":"app.py", "line":5, "symbol":"app:Task", "expected":"clean", "why":"Two task instances are constructed."}
+]

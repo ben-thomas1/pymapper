@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":8, "symbol":"app:scale.inverse", "expected":"reported", "why":"The factory never returns the inverse operation."},
+  {"rule":"PM401", "file":"app.py", "line":5, "symbol":"app:scale.apply", "expected":"clean", "why":"Returned closure invoked as double."},
+  {"rule":"PM401", "file":"app.py", "line":4, "symbol":"app:scale", "expected":"clean", "why":"The main guard constructs a multiplier."}
+]

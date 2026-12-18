@@ -1,0 +1,7 @@
+name = "pluggy"
+version = "1.7.0"
+upstream = "https://pypi.org/project/pluggy/1.7.0/"
+path = "pluggy"
+license = "MIT"
+notices = ["pluggy-1.7.0.dist-info/licenses/LICENSE"]
+sha256 = "419e64ba8eeb83a089a55dac187295aa5450106f0c03094c3192080c414b1cbe"

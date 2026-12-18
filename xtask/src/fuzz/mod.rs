@@ -91,7 +91,7 @@ pub struct Args {
     /// Executions allowed per minimisation (0: save raw inputs only).
     #[arg(long, default_value_t = 4000)]
     minimise_execs: u32,
-    /// Do not seed from tests/corpus.
+    /// Do not seed from tests.
     #[arg(long)]
     no_corpus: bool,
     /// Artifact directory (default: target/fuzz-artifacts in the repository).
@@ -171,7 +171,7 @@ impl Args {
     }
 }
 
-/// Loads the built-in seeds, tests/corpus (unless disabled) and the extra seed paths.
+/// Loads the built-in seeds, tests (unless disabled) and the extra seed paths.
 fn load_seeds(args: &Args) -> anyhow::Result<Seeds> {
     let max_len = args.max_len as usize;
     let mut seeds = Seeds::default();
@@ -180,7 +180,7 @@ fn load_seeds(args: &Args) -> anyhow::Result<Seeds> {
     }
     let mut paths = PathStore::default();
     if !args.no_corpus {
-        let corpus = repo_root().join("tests/corpus");
+        let corpus = repo_root().join("tests");
         walk_python(&corpus, &mut paths).with_context(|| format!("walking {}", corpus.display()))?;
     }
     let mut buf = Vec::new();

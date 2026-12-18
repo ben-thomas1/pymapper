@@ -1,0 +1,5 @@
+[
+  {"rule":"PM102", "file":"app.py", "line":1, "symbol":"app:quantities", "expected":"reported", "why":"Six nested decisions contribute 1 + 2 + 3 + 4 + 5 + 6 to cognitive complexity."},
+  {"rule":"PM103", "file":"app.py", "line":1, "symbol":"app:quantities", "expected":"reported", "why":"Six nested blocks exceed the default maximum of four."},
+  {"rule":"PM103", "file":"app.py", "line":13, "symbol":"app:net", "expected":"clean", "why":"The generator has no deeply nested statement blocks."}
+]

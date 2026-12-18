@@ -1,0 +1,4 @@
+[
+  {"rule":"PM105", "file":"app.py", "line":5, "symbol":"app:Receipt.total", "expected":"reported", "why":"The eighth user parameter is keyword-only."},
+  {"rule":"PM105", "file":"app.py", "line":2, "symbol":"app:Receipt.subtotal", "expected":"clean", "why":"Exactly seven parameters remain after removing self."}
+]

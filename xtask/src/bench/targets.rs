@@ -1450,7 +1450,7 @@ mod tests {
     use std::fs;
 
     fn corpus_dir() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests")
     }
 
     #[test]

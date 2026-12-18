@@ -1,0 +1,6 @@
+[
+  {"rule":"PM405", "file":"app.py", "line":3, "symbol":"app:math", "expected":"reported", "why":"A suppression for line length cannot suppress unused imports."},
+  {"rule":"PM405", "file":"app.py", "line":1, "symbol":"app:csv", "expected":"clean", "why":"Ruff F401 suppression applies to this import."},
+  {"rule":"PM405", "file":"app.py", "line":2, "symbol":"app:json", "expected":"clean", "why":"Inline PM405 suppression applies to this import."},
+  {"rule":"PM405", "file":"app.py", "line":4, "symbol":"app:decimal", "expected":"clean", "why":"The Decimal constructor uses the module."}
+]

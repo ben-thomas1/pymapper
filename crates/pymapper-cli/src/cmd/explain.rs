@@ -165,7 +165,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     // The path only locates the project: explain looks at every finding.
     setup.scope.clear();
     pipeline::configure_threads(setup.config().threads)?;
-    let mut project = pipeline::load(setup.config(), setup.root(), DupesParams::from_engine(&setup.engine));
+    let mut project = pipeline::load(&setup.loaded, DupesParams::from_engine(&setup.engine));
     let fps = project.fingerprints.take();
     let calls = resolve_calls(&project.index, &project.imports);
     let input = Input {

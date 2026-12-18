@@ -58,7 +58,7 @@ fn fx(files: &[(&str, &str)]) -> Fx {
 }
 
 fn corpus(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests").join(sub)
 }
 
 const PROJECT: &[(&str, &str)] = &[
@@ -240,7 +240,7 @@ fn lookup_fuzzy() {
 
 #[test]
 fn name_index_finds_every_node_by_name() {
-    let f = load_dir(&corpus("sample_python"));
+    let f = load_dir(&corpus("shop"));
     let q = f.q();
     let names = q.names();
     let mut total = 0;
@@ -601,7 +601,7 @@ fn import_sites_of_deps() {
 /// the dependency's rows (its module edge leaves the target's side and maps to the row).
 #[test]
 fn import_sites_on_the_corpus() {
-    let f = load_dir(&corpus("sample_python"));
+    let f = load_dir(&corpus("shop"));
     let q = f.q();
     let ix = &f.ix;
     let mut s = Scratch::default();

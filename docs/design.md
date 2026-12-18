@@ -17,7 +17,8 @@
 - crates/pymapper-cli   : "pymapper" binary.
 - crates/pymapper-gui   : "pymapper-gui" binary (created in P7). The CLI must not depend on GPU crates.
 - xtask                 : dev tooling only (bench, diff-ruff, fuzz). Never shipped.
-- tests/corpus          : Python inputs (old fixtures + sample_python).
+- tests/                : Shared Python inputs for Cargo tests (syntax, imports, shop).
+- xtask/evaluation/     : Optional accuracy cases and restoration recipes.
 
 ## Dependency policy (write our own by default)
 OWN: lexer, parser, interner, hasher (Fx-style), arena, walker, gitignore matcher, cache format (no serde), graph algorithms, HLL sketches, layout, file watching.
@@ -33,7 +34,7 @@ Pinned STABLE Rust only (rust-toolchain.toml). No nightly, no #![feature]. SIMD 
 - No quadratic passes in defaults. Every analysis declares a cost class (O(n), O(V+E), expensive) and expensive ones are gated.
 - Reachability via SCC condensation + HyperLogLog sketches in reverse topological order; exact mode behind a flag.
 - Avoid allocation in hot loops; no format! in hot paths; reuse buffers.
-- Every step that touches a hot path reports time + peak RSS via xtask bench (once it exists) on tests/corpus, stdlib (sample_python/cpython) and the venv (sample_python/site-packages).
+- Report time and peak RSS for hot-path changes with `cargo xtask bench` on the shared tests, stdlib and venv corpora (see [benchmarks](benchmarks.md)).
 
 ## Front end
 - Pull lexer over &[u8] (never requires UTF-8; non-UTF-8 bytes in identifiers allowed, no NFKC). Token = {kind: u8, start: u32, len: u32} (12 bytes). INDENT/DEDENT stack, implicit bracket joining, backslash continuation, BOM, all string prefixes incl. t-strings (3.14), triple quotes, PEP 701 f/t-string nesting via inline mode stack, all numeric forms, longest-match operators. Records "# pymapper: ignore[CODE,...]" comments and ruff-style "# noqa[: CODES]" (only F401 is honoured, as PM405). Cheap checkpoint/restore (pos, bracket depth, fstring mode stack; indent stack is invariant within a logical line).

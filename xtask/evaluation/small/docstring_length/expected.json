@@ -1,0 +1,4 @@
+[
+  {"rule":"PM104", "file":"app.py", "line":11, "symbol":"app:aggregate", "expected":"reported", "why":"Seven implementation lines exceed the local six-line threshold."},
+  {"rule":"PM104", "file":"app.py", "line":1, "symbol":"app:decode", "expected":"clean", "why":"Only three lines count after excluding the five-line docstring."}
+]

@@ -22,7 +22,7 @@ pub struct Corpus {
 pub fn builtin(repo_root: &Path, env: impl Fn(&str) -> Option<String>) -> Vec<Corpus> {
     let from_env = |key: &str, default: &str| PathBuf::from(env(key).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned()));
     vec![
-        Corpus { name: "tests".to_owned(), root: repo_root.join("tests/corpus"), hint: None },
+        Corpus { name: "tests".to_owned(), root: repo_root.join("tests"), hint: None },
         Corpus { name: "stdlib".to_owned(), root: from_env(STDLIB_ENV, DEFAULT_STDLIB), hint: Some(STDLIB_ENV) },
         Corpus { name: "venv".to_owned(), root: from_env(VENV_ENV, DEFAULT_VENV), hint: Some(VENV_ENV) },
     ]
@@ -72,7 +72,7 @@ mod tests {
         let b = builtin(Path::new("/repo"), no_env);
         let names: Vec<&str> = b.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["tests", "stdlib", "venv"]);
-        assert_eq!(b[0].root, Path::new("/repo/tests/corpus"));
+        assert_eq!(b[0].root, Path::new("/repo/tests"));
         assert_eq!(b[1].root, Path::new(DEFAULT_STDLIB));
         assert_eq!(b[2].root, Path::new(DEFAULT_VENV));
     }

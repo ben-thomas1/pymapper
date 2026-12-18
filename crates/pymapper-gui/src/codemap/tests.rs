@@ -666,7 +666,7 @@ fn cut_edges_match_the_reference_in_every_band() {
 
 #[test]
 fn cut_edges_match_the_reference_on_the_corpus() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/sample_python");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shop");
     let a = Arc::new(load(&params(&fs::canonicalize(corpus).expect("corpus")), &|_| {}).expect("load"));
     let m = CodeMap::build(a, MapParams { edges: EdgeParams { per_source: 0, workers: 3 }, ..MapParams::default() });
     check_edges_against_reference(&m, &m.reveal, &m.edges);

@@ -45,12 +45,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::config::Config;
 
 /// Walk configuration. `Default` is the setting for first-party code.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalkOptions {
     /// Honour `.gitignore` files and `.git/info/exclude`. Default `true`. Turn off for
     /// third-party and stdlib roots (packages ship their own `.gitignore` files, and a venv
     /// usually sits in a directory whose `.gitignore` is `*`).
     pub gitignore: bool,
+    /// Normalised positional paths. A named entry bypasses ignore files, but its
+    /// children still follow the ordinary rules. Configured exclusions take priority.
+    pub explicit: Arc<[PathBuf]>,
     /// Also apply ignore files from the directories between the enclosing repository top and
     /// each root (as git does when run in a subdirectory). Default `true`. Costs a
     /// `canonicalize` plus one `lstat` per ancestor directory per root.
@@ -82,6 +85,7 @@ impl Default for WalkOptions {
     fn default() -> WalkOptions {
         WalkOptions {
             gitignore: true,
+            explicit: Arc::default(),
             parents: true,
             hidden: false,
             excludes: Vec::new(),
@@ -463,6 +467,8 @@ struct DirTask {
     path: Box<[u8]>,
     root: u32,
     ignore: Option<Arc<IgnoreNode>>,
+    /// Inside an ignored ancestor, only visit paths leading to an explicit target.
+    restricted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -559,7 +565,7 @@ pub fn walk<P: AsRef<Path>>(roots: &[P], opts: &WalkOptions) -> Walk {
             Some(b) => rel_prefix(root, b),
             None => Box::default(),
         };
-        seeds.push(DirTask { path: out.clone(), root: ctxs.len() as u32, ignore });
+        seeds.push(DirTask { path: out.clone(), root: ctxs.len() as u32, ignore, restricted: false });
         ctxs.push(RootCtx { out, key_prefix, ex_prefix });
     }
     // File roots are stored whole, under an extra root index with an empty prefix.
@@ -796,6 +802,13 @@ fn is_gitignored(key: &mut Vec<u8>, dir_len: usize, name: &[u8], is_dir: bool, c
     false
 }
 
+#[derive(PartialEq, Eq)]
+enum Visit {
+    Skip,
+    Ancestor,
+    Include,
+}
+
 /// Lists one directory, records its Python files and spawns a task per subdirectory.
 fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
     let slot = rayon::current_thread_index().unwrap_or(0) % sh.workers.len();
@@ -892,9 +905,28 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
         w.ex_key.extend_from_slice(&ctx.ex_prefix);
         w.ex_key.extend_from_slice(rel);
     }
-    let ignored = |w_key: &mut Vec<u8>, ex_key: &mut Vec<u8>, name: &[u8], is_dir: bool| {
-        excludes.is_some_and(|ex| is_excluded(ex, ex_key, ex_dir_len, name, is_dir))
-            || chain.as_ref().is_some_and(|c| is_gitignored(w_key, dir_key_len, name, is_dir, c))
+    let visit = |w_key: &mut Vec<u8>, ex_key: &mut Vec<u8>, name: &[u8], is_dir: bool| {
+        if excludes.is_some_and(|ex| is_excluded(ex, ex_key, ex_dir_len, name, is_dir)) {
+            return Visit::Skip;
+        }
+        if !task.restricted && !chain.as_ref().is_some_and(|c| is_gitignored(w_key, dir_key_len, name, is_dir, c)) {
+            return Visit::Include;
+        }
+        // Only ignored entries need to consult the command line. Compare components
+        // without building a full path for every sibling of a requested file.
+        let mut result = Visit::Skip;
+        for target in opts.explicit.iter() {
+            let Some(rest) = target.as_os_str().as_bytes().strip_prefix(&*task.path).and_then(|p| p.strip_prefix(name)) else {
+                continue;
+            };
+            if rest.is_empty() {
+                return Visit::Include;
+            }
+            if is_dir && rest[0] == b'/' {
+                result = Visit::Ancestor;
+            }
+        }
+        result
     };
 
     // Pass 2: classify.
@@ -903,19 +935,19 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
         match kind {
             Kind::File => {
                 if !is_python(name) {
-                    if opts.projects && name == PYPROJECT && !ignored(&mut w.key, &mut w.ex_key, name, false) {
+                    if opts.projects && name == PYPROJECT && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include {
                         w.projects.push([&task.path[..], name].concat().into_boxed_slice());
                     }
                     if !opts.configs.is_empty()
                         && !is_lockfile(name)
                         && opts.configs.iter().any(|g| wildmatch::wildmatch(g.as_bytes(), name))
-                        && !ignored(&mut w.key, &mut w.ex_key, name, false)
+                        && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include
                     {
                         w.configs.push([&task.path[..], name].concat().into_boxed_slice());
                     }
                     continue;
                 }
-                if ignored(&mut w.key, &mut w.ex_key, name, false) {
+                if visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Skip {
                     w.stats.ignored += 1;
                     continue;
                 }
@@ -936,7 +968,8 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
                     w.stats.hidden += 1;
                     continue;
                 }
-                if ignored(&mut w.key, &mut w.ex_key, name, true) {
+                let how = visit(&mut w.key, &mut w.ex_key, name, true);
+                if how == Visit::Skip {
                     w.stats.ignored += 1;
                     continue;
                 }
@@ -944,7 +977,7 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
                 path.extend_from_slice(&task.path);
                 path.extend_from_slice(name);
                 path.push(b'/');
-                let sub = DirTask { path: path.into_boxed_slice(), root: task.root, ignore: chain.clone() };
+                let sub = DirTask { path: path.into_boxed_slice(), root: task.root, ignore: chain.clone(), restricted: how == Visit::Ancestor };
                 s.spawn(move |s| run_dir(s, sh, sub));
             }
             Kind::Symlink => w.stats.symlinks += 1,

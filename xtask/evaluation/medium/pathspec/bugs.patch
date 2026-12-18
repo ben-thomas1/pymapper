@@ -1,0 +1,33 @@
+--- a/pathspec/_backends/_utils.py
++++ b/pathspec/_backends/_utils.py
+@@ -16,0 +17,4 @@
++
++
++def _active_indices(patterns: Iterable[TPattern]) -> list[int]:
++	return [i for i, pattern in enumerate(patterns) if pattern.include is not None]
+--- a/pathspec/_backends/agg.py
++++ b/pathspec/_backends/agg.py
+@@ -10,0 +11 @@
++from functools import lru_cache as _backend_cache
+--- a/pathspec/_backends/simple/pathspec.py
++++ b/pathspec/_backends/simple/pathspec.py
+@@ -64,0 +65,3 @@
++	def _pattern_count(self) -> int:
++		return len(self._patterns)
++
+--- a/pathspec/backend.py
++++ b/pathspec/backend.py
+@@ -28,0 +29,4 @@
++class _UnknownBackend(ValueError):
++	"""An unsupported backend was selected."""
++
++
+--- a/pathspec/util.py
++++ b/pathspec/util.py
+@@ -224,0 +225,6 @@
++	*,
++	include_hidden: bool = False,
++	include_files: bool = True,
++	include_dirs: bool = True,
++	max_depth: Optional[int] = None,
++	sort_names: bool = False,

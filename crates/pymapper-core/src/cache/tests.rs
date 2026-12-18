@@ -393,7 +393,7 @@ fn segment_roundtrip_through_the_loader() {
 
 #[test]
 fn segment_of_corpus_roundtrips() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let ix = plain_load(inputs(&corpus));
     assert!(ix.file_count() > 10);
     let seg = open_bytes(&encode_index(&ix)).expect("segment");

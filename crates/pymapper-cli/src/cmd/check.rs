@@ -12,9 +12,8 @@
 //!            ──> report (sorted) ──> baseline ──> output ──> exit 0 clean / 1 findings / 2 error
 //! ```
 //!
-//! Positional paths never change what is analysed (the project root and module names come
-//! from the whole project, see `config::load`): findings outside them are dropped before
-//! filtering, so subset runs give exactly the whole-project findings under those paths.
+//! Positional paths filter the report after whole-project analysis. An explicitly named
+//! path can also bring an ignored or otherwise uncovered input into the project.
 //!
 //! Analyses run only when one of their rules is enabled (`RuleEngine::should_run`), and call
 //! resolution only when an enabled rule needs it (dead code, god classes).
@@ -128,7 +127,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         pipeline::configure_threads(loaded.config.threads)?;
         let root = &loaded.project.root;
         let roots = pipeline::discover(&loaded.config, root);
-        let (files, _, _, _) = pipeline::collect_files(&roots, &loaded.config, root);
+        let (files, _, _, _) = pipeline::collect_files(&roots, &loaded);
         write_output(args.output.output_file.as_deref(), |out| {
             let mut buf = io::BufWriter::new(out);
             for path in files.iter() {
@@ -142,7 +141,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     let saving = args.update_baseline || args.save_baseline.is_some();
     let setup = Setup::new(loaded, &cwd, explicit, args.baseline.as_deref(), saving)?;
     pipeline::configure_threads(setup.config().threads)?;
-    let mut project = pipeline::load(setup.config(), setup.root(), DupesParams::from_engine(&setup.engine));
+    let mut project = pipeline::load(&setup.loaded, DupesParams::from_engine(&setup.engine));
     // Matching consumes the fingerprints.
     let fps = project.fingerprints.take();
     let input = Input {

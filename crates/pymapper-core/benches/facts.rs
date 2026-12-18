@@ -9,7 +9,7 @@
 //! `--spans` uses the pre-interning span sink instead of per-thread interners (then the
 //! source would have to be kept; here it is still dropped, so this only measures speed).
 //! `--parse-only` runs the parser with a no-op visitor instead (the baseline for the extractor's
-//! own cost). Without DIRs it uses tests/corpus.
+//! own cost). Without DIRs it uses tests.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -98,7 +98,7 @@ fn main() {
         }
     }
     if dirs.is_empty() {
-        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus"));
+        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests"));
     }
     let w = walk(&dirs, &WalkOptions::everything());
     println!("files: {}, threads: {}, sink: {}", w.files.len(), rayon::current_num_threads(), if spans { "spans" } else { "interner" });

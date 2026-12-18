@@ -1,5 +1,5 @@
 //! Golden `--llm` output of the query subcommands, `deps` and `config` on the demo project
-//! (`tests/corpus/demo`), and their cwd-relative paths (ISSUES O4, O6). Regenerate after an
+//! (`tests/shop`), and their cwd-relative paths (ISSUES O4, O6). Regenerate after an
 //! intended change with `PYMAPPER_BLESS=1 cargo test -p pymapper-cli --test llm_queries` and
 //! review the diff.
 
@@ -11,7 +11,7 @@ fn repo() -> PathBuf {
 }
 
 fn demo() -> PathBuf {
-    repo().join("tests/corpus/demo")
+    repo().join("tests/shop")
 }
 
 /// Runs `pymapper <args> --no-cache` in `cwd`; returns (exit code, stdout, stderr).

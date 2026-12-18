@@ -8,7 +8,7 @@
 //! - **display paths** ([`Context::write_path`], `Arg::File` in messages): relative to the
 //!   display base. For the human, llm, concise and github formats the CLI sets the base to the
 //!   working directory ([`IndexContext::relative_to`]), so paths are clickable from the terminal
-//!   (`sample_python/app.py`, `../lib/x.py`); json and sarif keep the project root.
+//!   (`tests/shop/app.py`, `../lib/x.py`); json and sarif keep the project root.
 //! - **root paths** ([`Context::write_root_path`]): always relative to the project root. Used
 //!   for identity (baseline keys, finding ids), so they do not depend on the working directory.
 

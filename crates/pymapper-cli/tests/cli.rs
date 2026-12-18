@@ -60,7 +60,7 @@ fn usage_errors_exit_2() {
 }
 
 fn demo(args: &[&str]) -> Output {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/demo");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shop");
     Command::new(env!("CARGO_BIN_EXE_pymapper")).current_dir(root).env_remove("VIRTUAL_ENV")
         .args(args).output().unwrap()
 }
@@ -96,7 +96,7 @@ fn global_options_preserve_order_and_queries_only_accept_relevant_flags() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("mode = \"library\"") && text.contains("preview = true"), "{text}");
     assert_eq!(demo(&["analyze", "-n", "--llm"]).stdout, demo(&["analyze", "summary", "-n", "--llm"]).stdout);
-    let from_parent = demo(&["-C", "..", "analyze", "-C", "demo", "callers", "create_user", "-n"]);
+    let from_parent = demo(&["-C", "..", "analyze", "-C", "shop", "callers", "create_user", "-n"]);
     assert_eq!(from_parent.status.code(), Some(0));
     assert!(String::from_utf8(from_parent.stdout).unwrap().contains("3 callers"));
     for args in [

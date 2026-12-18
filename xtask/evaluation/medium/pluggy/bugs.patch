@@ -1,0 +1,28 @@
+--- a/pluggy/_impl.py
++++ b/pluggy/_impl.py
+@@ -9,0 +10 @@
++from inspect import signature as _hook_signature
+--- a/pluggy/_result.py
++++ b/pluggy/_result.py
+@@ -17,0 +18,4 @@
++
++
++class _HookTimeout(TimeoutError):
++    """The hook exceeded its time budget."""
+--- a/pluggy/_tracing.py
++++ b/pluggy/_tracing.py
+@@ -12,0 +13,2 @@
++from ._manager import PluginManager
++
+@@ -15,0 +18,4 @@
++
++
++def _flatten_tags(tags: Sequence[str]) -> str:
++    return ".".join(tags)
+@@ -87,0 +94,2 @@
++    owner: PluginManager | None = None
++
+@@ -126,0 +135,3 @@
++    def _detach_writer(self) -> None:
++        self._writer = None
++

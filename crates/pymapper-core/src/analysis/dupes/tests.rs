@@ -298,7 +298,7 @@ fn walk_py(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn parser_and_lexer_streams_agree_on_the_corpus() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let params = DupesParams::new(10, 1);
     let (mut files, mut nonempty) = (0, 0);
     for p in walk_py(&root) {

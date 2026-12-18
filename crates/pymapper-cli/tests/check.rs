@@ -942,3 +942,41 @@ fn unit_warnings_follow_the_positional_paths() {
     let r = p.check(&[&args[..], &["libs/lib/libkg/api.py"]].concat());
     assert!(r.stderr.contains("no entry points found"), "{}", r.stderr);
 }
+
+#[test]
+fn explicit_targets_cross_ignored_ancestors_without_loading_siblings() {
+    let p = Project::new("explicit-ignore");
+    p.file("pymapper.toml", "extend-exclude = ['excluded.py']\n")
+        .file(".gitignore", "generated/\n*.tmp.py\n")
+        .file("regular.py", "pass\n")
+        .file("generated/other.py", "import os\n")
+        .file("generated/pkg/.gitignore", "local.py\n")
+        .file("generated/pkg/live.py", "import os\n")
+        .file("generated/pkg/local.py", "import os\n")
+        .file("generated/pkg/other.tmp.py", "import os\n")
+        .file("generated/pkg/excluded.py", "import os\n")
+        .file("root.tmp.py", "import os\n");
+
+    // Asking for the project itself does not opt in to ignored descendants.
+    for args in [&[][..], &["."]] {
+        let result = p.check(args);
+        result.expect_code(0);
+        assert!(result.stdout.contains("1 file checked"), "{}", result.stdout);
+    }
+    let dir = p.check(&["generated/pkg"]);
+    dir.expect_code(1);
+    assert_eq!(dir.codes(), ["PM405"]);
+    assert!(dir.stdout.contains("generated/pkg/live.py:1:8"), "{}", dir.stdout);
+    assert!(dir.stdout.contains("1 of 2 first-party files"), "{}", dir.stdout);
+
+    let file = p.check(&["generated/pkg/local.py"]);
+    file.expect_code(1);
+    assert!(file.stdout.contains("generated/pkg/local.py:1:8"), "{}", file.stdout);
+    assert!(file.stdout.contains("1 of 2 first-party files"), "{}", file.stdout);
+
+    let shown = p.check(&["--show-files", ".", "generated/pkg", "generated/pkg/local.py",
+        "generated/pkg/excluded.py", "root.tmp.py", "generated/pkg/./live.py"]);
+    shown.expect_code(0);
+    let files: Vec<_> = shown.stdout.lines().map(|s| std::path::Path::new(s).strip_prefix(&p.dir).unwrap().to_str().unwrap()).collect();
+    assert_eq!(files, ["generated/pkg/live.py", "generated/pkg/local.py", "regular.py", "root.tmp.py"]);
+}

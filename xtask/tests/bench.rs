@@ -1,4 +1,4 @@
-//! Black-box tests of `xtask bench` against the small tests/corpus.
+//! Black-box tests of `xtask bench` against the small tests.
 //!
 //! These run the debug binary with `--use-current-exe` so no release build is triggered.
 
@@ -32,7 +32,7 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Python files under tests/corpus, counted independently of the walker under test.
+/// Python files under tests, counted independently of the walker under test.
 fn corpus_py_files(dir: &Path) -> u64 {
     let mut n = 0;
     for entry in fs::read_dir(dir).expect("read_dir") {
@@ -79,7 +79,7 @@ fn bench_writes_table_and_results_then_compares() {
     assert_eq!(entry["corpus"], "tests");
     assert_eq!(entry["target"], "parse-only");
     assert_eq!(entry["runs"], 2);
-    assert_eq!(entry["files"].as_u64().unwrap(), corpus_py_files(&repo_root().join("tests/corpus")));
+    assert_eq!(entry["files"].as_u64().unwrap(), corpus_py_files(&repo_root().join("tests")));
     assert!(entry["bytes"].as_u64().unwrap() > 0);
     assert!(entry["peak_rss_bytes"].as_u64().unwrap() > 0);
     let phases: Vec<&str> = entry["phases"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
@@ -189,7 +189,7 @@ fn usage_errors_exit_2() {
 
 #[test]
 fn bench_run_child_prints_one_json_record() {
-    let root = repo_root().join("tests/corpus");
+    let root = repo_root().join("tests");
     let o = xtask(&["bench-run", "--target", "read", "--root", root.to_str().unwrap()], &[]);
     assert_eq!(o.status.code(), Some(0), "stderr: {}", text(&o.stderr));
     let stdout = text(&o.stdout);

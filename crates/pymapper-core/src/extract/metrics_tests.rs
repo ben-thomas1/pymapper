@@ -652,7 +652,7 @@ fn check_invariants(src: &[u8], what: &str) {
 }
 
 fn corpus_files() -> Vec<(std::path::PathBuf, Vec<u8>)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let mut stack = vec![root];
     let mut out = Vec::new();
     while let Some(dir) = stack.pop() {
@@ -675,7 +675,7 @@ fn corpus_files() -> Vec<(std::path::PathBuf, Vec<u8>)> {
 #[test]
 fn corpus_invariants() {
     let files = corpus_files();
-    assert!(!files.is_empty(), "tests/corpus not found");
+    assert!(!files.is_empty(), "tests not found");
     for (p, src) in &files {
         check_invariants(src, &p.display().to_string());
     }

@@ -242,7 +242,7 @@ fn deterministic_across_thread_counts() {
 
 #[test]
 fn corpus_invariants_and_determinism() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let ix = load_dir_threads(&root, 4);
     assert!(ix.file_count() > 10);
     assert!(ix.read_errors().is_empty());

@@ -1,0 +1,10 @@
+[
+  {"rule":"PM401", "file":"pathspec/_backends/_utils.py", "line":19, "symbol":"pathspec._backends._utils:_active_indices", "expected":"reported", "why":"Filtering remains inside enumerate_patterns. No backend calls the new helper."},
+  {"rule":"PM405", "file":"pathspec/_backends/agg.py", "line":11, "symbol":"pathspec._backends.agg:_backend_cache", "expected":"reported", "why":"The backend factories have no cache decorator."},
+  {"rule":"PM403", "file":"pathspec/_backends/simple/pathspec.py", "line":65, "symbol":"pathspec._backends.simple.pathspec:SimplePsBackend._pattern_count", "expected":"reported", "why":"No callers inspect the number of compiled patterns."},
+  {"rule":"PM105", "file":"pathspec/util.py", "line":221, "symbol":"pathspec.util:iter_tree_entries", "expected":"reported", "why":"Five new keyword-only options raise the parameter count from three to eight."},
+  {"rule":"PM402", "file":"pathspec/backend.py", "line":29, "symbol":"pathspec.backend:_UnknownBackend", "expected":"reported", "why":"The factories continue to raise ValueError directly."},
+  {"rule":"PM401", "file":"pathspec/_backends/_utils.py", "line":23, "symbol":"pathspec._backends._utils:enumerate_patterns", "expected":"clean", "why":"Simple, Hyperscan and RE2 backends import and call this function."},
+  {"rule":"PM405", "file":"pathspec/_backends/simple/pathspec.py", "line":20, "symbol":"pathspec._backends.simple.pathspec:check_match_file", "expected":"clean", "why":"SimplePsBackend.match_file calls the imported utility."},
+  {"rule":"PM105", "file":"pathspec/util.py", "line":500, "symbol":"pathspec.util:normalize_file", "expected":"clean", "why":"This neighbouring operation still takes two parameters."}
+]

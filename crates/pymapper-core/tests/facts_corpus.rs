@@ -1,5 +1,5 @@
-//! Exact FileFacts of every file in tests/corpus, compared with reviewed golden renderings in
-//! `tests/facts_corpus/<path>.facts` (tests/corpus itself holds only Python files).
+//! Exact FileFacts of every file in tests, compared with reviewed golden renderings in
+//! `tests/facts_corpus/<path>.facts` (only Python inputs are compared).
 //!
 //! After an intended change, regenerate with `PYMAPPER_BLESS=1 cargo test --test facts_corpus`
 //! and review the diff of the golden files.
@@ -15,7 +15,7 @@ fn manifest() -> PathBuf {
 
 #[test]
 fn corpus_facts_match_golden_files() {
-    let corpus = manifest().join("../../tests/corpus");
+    let corpus = manifest().join("../../tests");
     let golden = manifest().join("tests/facts_corpus");
     let bless = std::env::var_os("PYMAPPER_BLESS").is_some();
     let files = walk(&[&corpus], &WalkOptions::everything()).files;

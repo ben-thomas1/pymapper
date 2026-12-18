@@ -138,7 +138,7 @@ pub struct RunNotes<'a> {
     /// the dependency blind spots).
     pub command: &'a str,
     /// The project root as the user reaches it: relative to the working directory (`.`,
-    /// `tests/corpus/demo`, `..`). The absolute root comes from [`Context::write_root_dir`].
+    /// `tests/shop`, `..`). The absolute root comes from [`Context::write_root_dir`].
     pub root: &'a str,
     /// Dead-code mode and why, one line per project unit with files (`application
     /// ([project.scripts] in pyproject.toml)`, prefixed by `<unit dir>: ` when there are

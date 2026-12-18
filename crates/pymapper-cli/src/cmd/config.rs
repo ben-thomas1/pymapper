@@ -15,7 +15,7 @@ pub struct ProjectArgs {
     /// Add an exclusion without replacing the configured list.
     #[arg(long, value_name = "GLOB", help_heading = "File selection")]
     extend_exclude: Vec<String>,
-    /// Respect ignore files (default).
+    /// Respect ignore files except for explicitly named paths (default).
     #[arg(long, overrides_with = "no_respect_gitignore", hide_short_help = true, help_heading = "File selection")]
     respect_gitignore: bool,
     /// Include paths ignored by Git.

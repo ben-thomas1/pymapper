@@ -141,8 +141,8 @@ fn scope_bits(ix: &Index, files: &[bool]) -> Vec<u64> {
 }
 
 impl Session {
-    /// Loads the configuration and the whole program exactly as `check` does (`paths` filter
-    /// the output only), then resolves calls. Configuration errors, paths that do not exist
+    /// Loads the same project and explicit targets as `check`, then resolves calls.
+    /// Positional paths also filter the query results. Configuration errors, paths that do not exist
     /// and the `sarif` / `github` formats are usage errors.
     pub fn open(name: &str, flags: QueryFlags, paths: Vec<PathBuf>, explicit_limit: Option<u32>) -> anyhow::Result<Session> {
         let t0 = Instant::now();
@@ -151,7 +151,7 @@ impl Session {
             timing::enable(true);
         }
         let explicit = !paths.is_empty();
-        let loaded = timing::time("config", || flags.config.load(paths))?;
+        let mut loaded = timing::time("config", || flags.config.load(paths))?;
         let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
         pipeline::require_paths(&loaded.scope, true, None)?;
         pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
@@ -168,6 +168,10 @@ impl Session {
             None => DEFAULT_ROWS,
         };
         let row_limit = if rows == 0 { usize::MAX } else { rows };
+        loaded.config.analysis.config_evidence = false;
+        pipeline::configure_threads(loaded.config.threads)?;
+        let project = pipeline::load(&loaded, None);
+        let config = loaded.config;
         let root = loaded.project.root;
         let mut scope = loaded.scope;
         for p in scope.iter().filter(|p| !p.starts_with(&root)) {
@@ -181,10 +185,6 @@ impl Session {
         if scope.iter().any(|s| root.starts_with(s)) {
             scope.clear();
         }
-        let mut config = loaded.config;
-        config.analysis.config_evidence = false;
-        pipeline::configure_threads(config.threads)?;
-        let project = pipeline::load(&config, &root, None);
         let calls = resolve_calls(&project.index, &project.imports);
         let in_scope: Option<Vec<bool>> = (!scope.is_empty()).then(|| {
             let ix = &project.index;

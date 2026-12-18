@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn lex_and_extract_on_corpus() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests");
         let w = pymapper_core::walk::walk(&[&dir], &pymapper_core::walk::WalkOptions::everything());
         assert!(w.files.len() >= 20);
         for i in 0..w.files.len() {

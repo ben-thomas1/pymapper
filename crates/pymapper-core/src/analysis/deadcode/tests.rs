@@ -105,7 +105,7 @@ fn unreached_defs_are_reported_with_full_confidence() {
 }
 
 fn corpus() -> Fx {
-    load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/sample_python"))
+    load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shop"))
 }
 
 #[test]
@@ -588,7 +588,7 @@ fn declarative_entrypoints_presets_and_scripts() {
 
 #[test]
 fn flask_routes_are_never_reported_with_high_confidence() {
-    let f = corpus();
+    let f = fx(&[("app.py", "@app.route('/users')\ndef list_users(): pass\n@app.route('/health')\ndef health_check(): pass\n")]);
     let handlers = ["app:list_users", "app:health_check"];
     // Without the preset the route decorators may register the handlers.
     let (dc, _) = f.app();
@@ -598,10 +598,16 @@ fn flask_routes_are_never_reported_with_high_confidence() {
     let mut cfg = Config::new(Path::new("/"));
     cfg.presets.push(Preset::Flask);
     let m = cfg.entrypoint_matcher();
-    let (dc, lines) = f.run_with(&DeadCodeOptions { mode: Mode::Application, entrypoints: Some(&m), ..DeadCodeOptions::default() });
+    let (dc, _) = f.run_with(&DeadCodeOptions { mode: Mode::Application, entrypoints: Some(&m), ..DeadCodeOptions::default() });
     for h in handlers {
         assert_eq!(dc.level(f.node(h)), level::LIVE, "{h}");
     }
+}
+
+#[test]
+fn shop_dead_code_at_the_default_gate() {
+    let f = corpus();
+    let (dc, lines) = f.app();
     // At the default gate only genuinely dead code is reported (checked by hand: each is
     // never called, or only from dead code).
     let high: Vec<&String> = lines.iter().filter(|l| l.rsplit(' ').next().is_some_and(|c| c == "100")).collect();
@@ -609,6 +615,7 @@ fn flask_routes_are_never_reported_with_high_confidence() {
         "PM401 app:dead_endpoint 100",
         "PM401 middleware.pipeline:format_receipt 100",
         "PM403 models.base:BaseModel.save 100",
+        "PM403 models.order:Order.archive 100",
         "PM403 models.product:Product.display_price 100",
         "PM403 models.user:User.display_name 100",
         "PM404 repo.product_repo 100",
@@ -616,21 +623,35 @@ fn flask_routes_are_never_reported_with_high_confidence() {
         "PM401 services.auth:make_validator 100",
         "PM401 services.auth:classify_token 100",
         "PM401 services.auth:create_authenticator 100",
+        "PM401 services.pricing:legacy_discount 100",
+        "PM402 services.pricing:PromoEngine 100",
         "PM401 services.user_service:get_user_display 100",
         "PM401 utils.formatting:format_currency 100",
         "PM401 utils.formatting:format_percentage 100",
+        "PM404 utils.legacy_helpers 100",
         "PM401 utils.validation:validate_range 100",
         "PM405 middleware.pipeline:User@6 100",
+        "PM405 services.pricing:json@1 100",
     ]);
     assert!(!lines.iter().any(|l| l.rsplit(' ').next().is_some_and(|c| c.parse::<u8>().is_ok_and(|c| (80..100).contains(&c)))));
     // Methods reached through the unique-method fallback (`user.validate()` on a parameter).
     assert_eq!(dc.confidence(f.node("models.base:BaseModel.validate")), 50);
-    // `cycles.ping` is called from `main`, which carries an unknown first-party decorator (40),
-    // and `ping` / `pong` call each other: that recursion does not explain the names in
-    // `cycles.py`, so they count as references there (10).
+}
+
+#[test]
+fn recursive_calls_keep_name_evidence_under_a_decorated_entry() {
+    let f = fx(&[
+        ("app.py", "from cycles import ping\nfrom decorators import log_calls\n@log_calls\ndef main():\n    ping()\n"),
+        ("decorators.py", "def log_calls(fn): return fn\n"),
+        ("cycles.py", "def ping():\n    pong()\n\ndef pong():\n    ping()\n"),
+    ]);
+    let (dc, _) = f.app();
     assert_eq!(dc.confidence(f.node("app:main")), 40);
     assert_eq!(dc.confidence(f.node("cycles:ping")), 10);
+}
 
+#[test]
+fn resolved_method_does_not_explain_another_class() {
     // Explanations are per def: `threading`-like code where `self._restore()` resolves to the
     // class's own method must not hide the attribute reference to another class's method.
     let f = fx(&[(
@@ -638,13 +659,22 @@ fn flask_routes_are_never_reported_with_high_confidence() {
         "class Lock:\n    def _restore(self):\n        pass\n\n\
          class Cond:\n    def __init__(self, lock):\n        self._restore = lock._restore\n\
          \x20   def _restore(self):\n        pass\n    def wait(self):\n        self._restore()\n\n\
-         def make():\n    def walk(n):\n        return walk(n - 1) if n else 0\n    return walk\n\n\
-         def fact(n):\n    return n * fact(n - 1)\n\n\
-         def run():\n    Lock()\n    Cond(None).wait()\n    make()\n\n\
+         def run():\n    Lock()\n    Cond(None).wait()\n\n\
          if __name__ == '__main__':\n    run()\n",
     )]);
     let (dc, _) = f.app();
     assert_eq!(dc.level(f.node("app:Lock._restore")), level::LINKED);
+}
+
+#[test]
+fn recursion_keeps_returned_closures_referenced() {
+    let f = fx(&[(
+        "app.py",
+        "def make():\n    def walk(n):\n        return walk(n - 1) if n else 0\n    return walk\n\n\
+         def fact(n):\n    return n * fact(n - 1)\n\n\
+         if __name__ == '__main__':\n    make()\n",
+    )]);
+    let (dc, _) = f.app();
     // A closure that calls itself and is returned: the recursion does not explain `return walk`.
     assert_eq!(dc.level(f.node("app:make.walk")), level::LINKED);
     // The price: a dead recursive function also looks referenced.
@@ -810,9 +840,11 @@ fn imports_used_anywhere_in_expressions() {
 
 #[test]
 fn one_unit_resolves_like_the_whole_index() {
-    let units = crate::roots::ProjectUnits::single(Path::new("/nowhere"), None);
+    let library = fx(&[("api.py", "from lib import helper\ndef public(): return helper()\n"), ("lib.py", "def helper(): return 1\n")]);
     let app = fx(&[("main.py", "def dead():\n    pass\n\nif __name__ == '__main__':\n    pass\n"), ("lib.py", "def api():\n    pass\n")]);
-    for f in [corpus(), app] {
+    for f in [library, app] {
+        let root = f.ix.file_path(0).parent().expect("top-level module");
+        let units = crate::roots::ProjectUnits::single(root, None);
         for mode in [Mode::Auto, Mode::Application, Mode::Library] {
             let (a, la) = f.run_with(&DeadCodeOptions { mode, ..DeadCodeOptions::default() });
             let (b, lb) = f.run_with(&DeadCodeOptions { mode, units: Some(&units), ..DeadCodeOptions::default() });

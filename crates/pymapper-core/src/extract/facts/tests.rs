@@ -909,7 +909,7 @@ fn arbitrary_bytes_never_panic_and_keep_invariants() {
 
 #[test]
 fn corpus_files_extract_without_diagnostics() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let walk = crate::walk::walk(&[root], &crate::walk::WalkOptions::everything());
     assert!(walk.files.len() >= 28);
     let mut st = FactStore::new();

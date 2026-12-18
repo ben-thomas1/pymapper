@@ -48,7 +48,7 @@ fn fx(files: &[(&str, &str)]) -> Fx {
 }
 
 fn corpus(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests").join(sub)
 }
 
 fn config() -> Config {
@@ -389,7 +389,7 @@ fn scope_excludes_stub_sources_and_other_origins_from_findings() {
 fn corpus_coupling_matches_import_graph() {
     let mut found = 0;
     let mut total_edges = 0;
-    for sub in ["fixtures", "sample_python"] {
+    for sub in ["syntax", "imports", "shop"] {
         let fx = load_dir(&corpus(sub), Origin::FirstParty);
         let ix = &fx.ix;
         let mg = import_graph(ix, &fx.imp, res_flags::TYPE_ONLY);

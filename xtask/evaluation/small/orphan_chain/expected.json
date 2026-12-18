@@ -1,0 +1,6 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":5, "symbol":"app:xml_field", "expected":"reported", "why":"Only the discarded exporter calls this helper."},
+  {"rule":"PM401", "file":"app.py", "line":9, "symbol":"app:old_export", "expected":"reported", "why":"The program no longer exports XML."},
+  {"rule":"PM401", "file":"app.py", "line":1, "symbol":"app:cents", "expected":"clean", "why":"A live and an obsolete path share this conversion."},
+  {"rule":"PM401", "file":"app.py", "line":13, "symbol":"app:total", "expected":"clean", "why":"The main guard calls total."}
+]

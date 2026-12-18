@@ -55,14 +55,14 @@ baselines, filters, watch mode and CI options.
 
 ### Try the demo
 
-From this checkout, run the following commands against the [demo shop](tests/corpus/demo).
+From this checkout, run the following commands against the [demo shop](tests/shop).
 
 ```bash
-pymapper -C tests/corpus/demo check
-pymapper -C tests/corpus/demo explain PM303-e6ff
-pymapper -C tests/corpus/demo analyze
-pymapper -C tests/corpus/demo analyze callers create_user
-pymapper -C tests/corpus/demo analyze path app:main services.pricing:calculate_price
+pymapper -C tests/shop check
+pymapper -C tests/shop explain PM303-e6ff
+pymapper -C tests/shop analyze
+pymapper -C tests/shop analyze callers create_user
+pymapper -C tests/shop analyze path app:main services.pricing:calculate_price
 ```
 
 The first command reports five findings on two lines. The shop's models import the
@@ -98,6 +98,8 @@ Pymapper searches for a uv workspace, Git root or Python project. Nested
 projects supply import roots and choose their dead-code modes independently.
 Use `-C DIR` to change working directory before discovery. Check
 `--show-files` when combining a custom config with positional paths.
+Explicit paths such as `pymapper check sample_python` override Git ignore
+rules for the named targets. Ignore rules still apply inside those directories.
 See [project discovery](docs/cli.md#project-root) for details.
 
 ```toml
@@ -231,8 +233,9 @@ crates/pymapper-core   library (all analysis)
 crates/pymapper-cli    the `pymapper` binary
 crates/pymapper-gui    the `pymapper-gui` binary (native GUI; see docs/gui.md)
 xtask                  dev tooling: cargo xtask bench | evaluate | diff-ruff | fuzz
-tests/evaluation       manually labelled projects and third-party patches
-tests/corpus           Python inputs used by tests and benchmarks
+xtask/evaluation       optional accuracy cases, labels and restoration recipes
+sample_python          local third-party snapshots, ignored by Git
+tests                  small shared Python inputs for Cargo tests
 docs/design.md         design document (source of truth)
 docs/cli.md            `pymapper check`, `explain` and query subcommand reference
 docs/usage.md          guided tour with real output
@@ -248,9 +251,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo build --profile profiling   # release + line tables, for sampling profilers
 ```
 
-[Evaluate known findings](tests/evaluation/README.md) with `cargo xtask evaluate`.
-Try `cargo xtask evaluate small` to run only the focused examples. The full evaluation
-compares modified copies of public packages with their pristine versions.
+[Evaluate known findings](xtask/evaluation/README.md) with `cargo xtask evaluate`.
+These cases run separately from `cargo test`. The small examples work in a fresh checkout. [Restore public packages](xtask/evaluation/README.md#restoring-third-party-inputs)
+under `sample_python/<name>/`. Each project has one edited copy scored against the labelled locations.
 
 Benchmarks (time per phase and peak RSS): `cargo xtask bench`, see
 [`docs/benchmarks.md`](docs/benchmarks.md). Fuzzing (stable-Rust mutation fuzzer for the

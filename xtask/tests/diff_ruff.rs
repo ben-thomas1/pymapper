@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn corpus() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests")
 }
 
 fn xtask(args: &[&str]) -> Output {
@@ -23,7 +23,7 @@ fn default_run_diffs_our_extractor_with_zero_mismatches() {
 
 #[test]
 fn dump_ours_prints_our_facts() {
-    let file = corpus().join("fixtures/inheritance.py");
+    let file = corpus().join("syntax/inheritance.py");
     let out = xtask(&[file.to_str().unwrap(), "--dump", "--ours"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
@@ -53,7 +53,7 @@ fn self_check_has_zero_mismatches() {
 
 #[test]
 fn dump_prints_facts_for_a_single_file() {
-    let file = corpus().join("fixtures/inheritance.py");
+    let file = corpus().join("syntax/inheritance.py");
     let out = xtask(&[file.to_str().unwrap(), "--dump"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");

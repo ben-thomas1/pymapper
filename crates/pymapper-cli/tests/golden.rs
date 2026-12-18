@@ -1,4 +1,4 @@
-//! Golden output of `pymapper check` on the demo project (`tests/corpus/demo`: one deliberate
+//! Golden output of `pymapper check` on the demo project (`tests/shop`: one deliberate
 //! problem per rule family), compared byte for byte with reviewed files in `tests/golden/demo/`.
 //!
 //! The concise, json, sarif and github goldens were produced by pymapper 0.3.0: those formats
@@ -18,7 +18,7 @@ fn repo() -> PathBuf {
 }
 
 fn demo() -> PathBuf {
-    repo().join("tests/corpus/demo")
+    repo().join("tests/shop")
 }
 
 /// Runs `pymapper check --no-cache <args>` in `cwd`; returns (exit code, stdout).
@@ -79,8 +79,8 @@ fn machine_formats_match_the_reference() {
 #[test]
 fn text_paths_are_relative_to_the_working_directory() {
     // From the repository root: paths carry the demo's directory.
-    let (_, out) = check(&repo(), &["tests/corpus/demo", "--output-format", "concise"]);
-    assert!(out.contains("\ntests/corpus/demo/services/pricing.py:1:8: PM405 `json` is imported but never used\n"), "{out}");
+    let (_, out) = check(&repo(), &["tests/shop", "--output-format", "concise"]);
+    assert!(out.contains("\ntests/shop/services/pricing.py:1:8: PM405 `json` is imported but never used\n"), "{out}");
     // From a subdirectory: `../` for files outside it.
     let (_, out) = check(&demo().join("services"), &["--output-format", "concise"]);
     assert!(out.starts_with("../app.py:35:5: PM401"), "{out}");

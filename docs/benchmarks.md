@@ -75,7 +75,7 @@ time pymapper -C "$PROJECT" check --stats >/dev/null
 
 | name     | root                                                       | override          |
 |----------|------------------------------------------------------------|-------------------|
-| `tests`  | `tests/corpus` in this repository                          | -                 |
+| `tests`  | `tests/` in this repository                                | -                 |
 | `stdlib` | `sample_python/cpython` | `PYMAPPER_STDLIB` |
 | `venv`   | `sample_python/site-packages` | `PYMAPPER_VENV`   |
 

@@ -14,7 +14,7 @@
 //! calls with dependency tracking, 4 bytes per (file, file read) pair) and keeps the config
 //! and import roots for walks, so [`Analysis::update`] can apply file changes in place.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use pymapper_core::cache::{self, Cache};
@@ -60,6 +60,7 @@ enum Resolved {
 /// What a rewalk needs (watch mode) besides [`Analysis::config`]: the import roots of the load.
 struct WalkCtx {
     roots: Roots,
+    first_party: WalkOptions,
 }
 
 /// A loaded, resolved project with the tables the map draws from.
@@ -129,9 +130,9 @@ impl Analysis {
     pub fn update(&mut self, changes: &Changes<'_>, warnings: &mut Vec<String>) -> (IndexDiff, UpdateStats, Duration) {
         let Resolved::Tracked(program) = &mut self.resolved else { panic!("Analysis::update needs a watch-mode load") };
         let ctx = self.walk.as_ref().expect("watch mode keeps the walk context");
-        let (root, config) = (&self.root, &self.config);
+        let config = &self.config;
         let (diff, st) = watch::update(program, changes, || {
-            let (files, _, _) = collect_files(&ctx.roots, config, root, warnings);
+            let (files, _, _) = collect_files(&ctx.roots, config, &ctx.first_party, warnings);
             Inputs::from_roots(&ctx.roots, &files)
         });
         let t = Instant::now();
@@ -172,7 +173,9 @@ pub fn load(p: &LoadParams, progress: &dyn Fn(&'static str)) -> anyhow::Result<A
     progress("walk");
     let mut roots = roots::discover(&root, &RootOptions::from_config(&config));
     warnings.extend(roots.diagnostics.iter().map(ToString::to_string));
-    let (files, pyprojects, configs) = collect_files(&roots, &config, &root, &mut warnings);
+    let mut first_party = WalkOptions::first_party(&config, &root);
+    first_party.explicit = loaded.scope.into();
+    let (files, pyprojects, configs) = collect_files(&roots, &config, &first_party, &mut warnings);
     let (units, diags) = ProjectUnits::discover(&roots.project_root, roots.pyproject.as_ref(), &pyprojects);
     drop(pyprojects);
     warnings.extend(diags.iter().map(ToString::to_string));
@@ -241,27 +244,14 @@ pub fn load(p: &LoadParams, progress: &dyn Fn(&'static str)) -> anyhow::Result<A
     lap("rollup + aggregates", &mut phases);
     a.phases = phases;
     if p.watch {
-        a.walk = Some(WalkCtx { roots });
+        a.walk = Some(WalkCtx { roots, first_party });
     }
     Ok(a)
 }
 
-/// Walk options equal for grouping purposes (as the CLI pipeline).
-fn same_opts(a: &WalkOptions, b: &WalkOptions) -> bool {
-    a.gitignore == b.gitignore
-        && a.parents == b.parents
-        && a.hidden == b.hidden
-        && a.sort == b.sort
-        && a.excludes == b.excludes
-        && a.exclude_base == b.exclude_base
-        && a.projects == b.projects
-        && a.configs == b.configs
-}
-
 /// Every file to load, the first-party `pyproject.toml` files and the config files read for
 /// dead-code evidence, as the CLI pipeline's `collect_files`.
-fn collect_files(roots: &Roots, config: &Config, project_root: &Path, warnings: &mut Vec<String>) -> (PathList, PathList, PathList) {
-    let first_party = WalkOptions::first_party(config, project_root);
+fn collect_files(roots: &Roots, config: &Config, first_party: &WalkOptions, warnings: &mut Vec<String>) -> (PathList, PathList, PathList) {
     let mut files = PathList::default();
     let mut projects = PathList::default();
     let mut configs = PathList::default();
@@ -269,10 +259,10 @@ fn collect_files(roots: &Roots, config: &Config, project_root: &Path, warnings: 
     let mut pending: Vec<PathBuf> = Vec::new();
     let mut pending_opts: Option<WalkOptions> = None;
     let mut buf = Vec::new();
-    for src in roots.sources(&config.paths, &first_party) {
+    for src in roots.sources(&config.paths, first_party) {
         match src {
             Source::Walk { path, opts, .. } => {
-                if !pending_opts.as_ref().is_some_and(|p| same_opts(p, &opts)) {
+                if pending_opts.as_ref() != Some(&opts) {
                     flush(&mut pending, pending_opts.as_ref(), &mut files, &mut projects, &mut configs, warnings, &mut full);
                     pending_opts = Some(opts);
                 }

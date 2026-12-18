@@ -1,5 +1,5 @@
 //! Golden output of the default `human` format (ISSUES O1) on the demo project
-//! (`tests/corpus/demo`), compared byte for byte with reviewed files in `tests/golden/demo/`.
+//! (`tests/shop`), compared byte for byte with reviewed files in `tests/golden/demo/`.
 //! Regenerate after an intended change with
 //! `PYMAPPER_BLESS=1 cargo test -p pymapper-cli --test human` and review the diff.
 
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn demo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/demo").canonicalize().expect("demo")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shop").canonicalize().expect("demo")
 }
 
 /// Runs `pymapper check --no-cache <args>` in the demo with a clean environment for the

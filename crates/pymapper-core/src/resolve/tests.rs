@@ -722,17 +722,22 @@ fn fixture_threads(root: &Path, threads: usize) -> Fx {
 }
 
 fn corpus_root(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests").join(sub)
 }
 
 #[test]
-fn corpus_sample_python_resolves_fully() {
-    let root = corpus_root("sample_python");
+fn shop_imports_resolve() {
+    let root = corpus_root("shop");
     let fx = fixture_threads(&root, 4);
     for row in 0..fx.imp.len() {
         let st = fx.imp.status(row);
-        assert!(matches!(st, ImportStatus::Symbol | ImportStatus::Module), "row {row}: {}", fx.row(row));
+        if st == ImportStatus::Stdlib {
+            assert_eq!(fx.row(row), "1 stdlib json");
+        } else {
+            assert!(matches!(st, ImportStatus::Symbol | ImportStatus::Module), "row {row}: {}", fx.row(row));
+        }
     }
+    assert_eq!(fx.ext_edges("services.pricing"), s(&["Stdlib json x1"]));
     assert_eq!(
         fx.rows("app"),
         s(&[
@@ -741,6 +746,11 @@ fn corpus_sample_python_resolves_fully() {
             "3 symbol middleware.pipeline:run_pipeline",
             "4 symbol utils.decorators:log_calls",
             "5 symbol cycles:ping",
+            "6 symbol models.order:Order",
+            "7 symbol repo.order_repo:save_order",
+            "8 symbol services.pricing:calculate_price",
+            "8 symbol services.pricing:receipt_lines",
+            "9 symbol services.invoice:invoice_lines",
         ])
     );
     assert_eq!(
@@ -756,8 +766,8 @@ fn corpus_sample_python_resolves_fully() {
 }
 
 #[test]
-fn corpus_fixtures_cross_module() {
-    let fx = fixture(&corpus_root("fixtures/cross_module"));
+fn cross_module_imports() {
+    let fx = fixture(&corpus_root("imports"));
     assert_eq!(
         fx.rows("a"),
         s(&["1 symbol b:foo", "2 symbol b:bar", "3 module utils", "4 stdlib os"])

@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":8, "symbol":"app:drain", "expected":"reported", "why":"Batch consumption has no remaining caller."},
+  {"rule":"PM401", "file":"app.py", "line":4, "symbol":"app:fetch", "expected":"clean", "why":"main awaits the single-item consumer."},
+  {"rule":"PM401", "file":"app.py", "line":12, "symbol":"app:main", "expected":"clean", "why":"The asyncio entry point creates this coroutine."}
+]

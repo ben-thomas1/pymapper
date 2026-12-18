@@ -48,7 +48,7 @@ Run `cargo xtask diff-ruff DIR` on each interpreter's `lib/python3.N` directory.
 
 | Input | Files | Compared | Definitions | Imports | Calls | Mismatches |
 |---|---:|---:|---:|---:|---:|---:|
-| tests/corpus | 52 | 52 | 129 | 63 | 190 | 0 |
+| tests | 34 | 34 | 87 | 39 | 124 | 0 |
 | CPython 3.12.13 | 1,081 | 1,081 | 24,424 | 10,060 | 82,288 | 0 |
 | CPython 3.13.5 | 1,043 | 1,043 | 24,394 | 10,040 | 83,013 | 0 |
 | CPython 3.14.11 | 1,877 | 1,872 | 84,376 | 17,279 | 399,869 | 2 |

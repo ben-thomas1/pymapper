@@ -1009,7 +1009,7 @@ fn every_prefix_of_a_real_file() {
 
 #[test]
 fn corpus_files_lex_without_errors() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let mut stack = vec![root];
     let mut files = 0;
     while let Some(dir) = stack.pop() {

@@ -1,0 +1,4 @@
+[
+  {"rule":"PM403", "file":"app.py", "line":9, "symbol":"app:Parcel.as_pounds", "expected":"reported", "why":"The old imperial conversion has no caller."},
+  {"rule":"PM403", "file":"app.py", "line":6, "symbol":"app:Parcel.kilograms", "expected":"clean", "why":"Reading the property executes the getter."}
+]

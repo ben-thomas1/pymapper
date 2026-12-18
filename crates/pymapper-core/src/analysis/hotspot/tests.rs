@@ -36,7 +36,7 @@ fn fx(files: &[(&str, &str)]) -> Index {
 }
 
 fn corpus(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests").join(sub)
 }
 
 fn config() -> Config {
@@ -332,7 +332,7 @@ def d(): pass
 /// the def rows, on every file of the corpus.
 #[test]
 fn corpus_aggregates_match_node_reference() {
-    for sub in ["fixtures", "sample_python"] {
+    for sub in ["syntax", "imports", "shop"] {
         let ix = load_dir(&corpus(sub), Origin::FirstParty);
         let mut cfg = config();
         cfg.thresholds.max_mccabe = 3;
@@ -383,7 +383,8 @@ fn corpus_aggregates_match_node_reference() {
             total_flagged += u64::from(flagged);
         }
         assert_eq!(report.stats.flagged, total_flagged);
-        assert!(!got.is_empty(), "{sub}: low thresholds find something");
+        // The import examples have only straight-line functions.
+        assert_eq!(got.is_empty(), sub == "imports", "{sub}: {got:?}");
     }
 }
 

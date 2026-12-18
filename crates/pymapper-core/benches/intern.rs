@@ -4,7 +4,7 @@
 //! cargo bench -p pymapper-core --bench intern -- <local|single> [--reps N] [DIR...]
 //! ```
 //!
-//! Without DIRs it uses tests/corpus. Each file's identifiers are found with a simple scanner
+//! Without DIRs it uses tests. Each file's identifiers are found with a simple scanner
 //! (skips comments, string literals, numbers and keywords). Two phases are timed, each on a fresh
 //! interner per repetition:
 //!
@@ -265,7 +265,7 @@ fn main() {
         }
     }
     if dirs.is_empty() {
-        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus"));
+        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests"));
     }
     let run: fn(&[File], bool) -> Rep = match mode.as_str() {
         "local" => run_local,

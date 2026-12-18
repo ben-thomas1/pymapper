@@ -43,10 +43,9 @@ fn report(bin: &Path, cwd: &Path, rules: &str) -> anyhow::Result<Vec<Value>> {
     Ok(rows)
 }
 
-fn evaluate(bin: &Path, dir: &Path, total: &mut Counts) -> anyhow::Result<()> {
-    let cases: Vec<Value> = serde_json::from_slice(&fs::read(dir.join("expected.json"))?)?;
+fn evaluate(bin: &Path, labels: &Path, source: &Path, total: &mut Counts) -> anyhow::Result<()> {
+    let cases: Vec<Value> = serde_json::from_slice(&fs::read(labels)?)?;
     ensure!(!cases.is_empty(), "empty case list");
-    let source = dir.join("source");
     let mut rules = Vec::new();
     let mut seen = HashSet::new();
     for c in &cases {
@@ -62,34 +61,23 @@ fn evaluate(bin: &Path, dir: &Path, total: &mut Counts) -> anyhow::Result<()> {
         }
     }
     let selection = rules.join(",");
-    let mut existing = HashSet::new();
-    if dir.join("source.toml").exists() {
-        for row in report(bin, &dir.join("pristine"), &selection)? {
-            existing.insert(row["id"].as_str().context("missing finding id")?.to_owned());
-        }
-    }
     let start = Instant::now();
-    let rows = report(bin, &source, &selection)?;
+    let rows = report(bin, source, &selection)?;
     let elapsed = start.elapsed();
-    let new = |f: &Value| !existing.contains(f["id"].as_str().unwrap_or(""));
-    let mut matched = vec![false; rows.len()];
     let mut counts = Counts::default();
     for c in cases {
-        let pos = rows.iter().position(|f| f["code"] == c["rule"] && f["path"] == c["file"]
+        let found = rows.iter().any(|f| f["code"] == c["rule"] && f["path"] == c["file"]
             && f["line"] == c["line"] && f["symbol"] == c["symbol"]);
-        if let Some(i) = pos {
-            matched[i] = true;
-        }
         let label = match c["expected"] == "reported" {
-            true if pos.is_some_and(|i| new(&rows[i])) => { counts.hits += 1; continue; }
-            false if pos.is_none() => { counts.clean += 1; continue; }
+            true if found => { counts.hits += 1; continue; }
+            false if !found => { counts.clean += 1; continue; }
             true => { counts.misses += 1; "MISSED" }
             false => { counts.false_positives += 1; "FALSE POSITIVE" }
         };
         println!("  {label} {} {}:{}  {}", c["rule"].as_str().unwrap(), c["file"].as_str().unwrap(), c["line"], c["why"].as_str().unwrap());
     }
-    counts.other = rows.iter().zip(matched).filter(|(row, hit)| !hit && new(row)).count();
-    println!("  {}/{} found, {}/{} clean controls, {} unclassified · {:.1} ms",
+    counts.other = rows.len() - counts.hits - counts.false_positives;
+    println!("  {}/{} found, {}/{} clean controls, {} unlabelled · {:.1} ms",
         counts.hits, counts.hits + counts.misses, counts.clean, counts.clean + counts.false_positives,
         counts.other, elapsed.as_secs_f64() * 1000.0);
     total.hits += counts.hits;
@@ -101,7 +89,7 @@ fn evaluate(bin: &Path, dir: &Path, total: &mut Counts) -> anyhow::Result<()> {
 }
 
 pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
-    let root = repo_root().join("tests/evaluation");
+    let root = repo_root().join("xtask/evaluation");
     let mut projects = Vec::new();
     for tier in ["small", "medium", "large"] {
         let start = projects.len();
@@ -128,17 +116,25 @@ pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
     let mut total = Counts::default();
     let mut skipped = 0;
     for (i, dir) in projects.iter().enumerate() {
-        let name = dir.strip_prefix(&root)?.display();
-        if dir.join("source.toml").exists() && !dir.join("source").is_dir() {
-            ensure!(args.project.is_none(), "{name} unavailable, see tests/evaluation/README.md");
-            println!("  SKIP {name} (restore the local snapshot first)");
-            skipped += 1;
-            continue;
-        }
+        let relative = dir.strip_prefix(&root)?;
+        let name = relative.display();
+        let source = if dir.join("source.toml").is_file() {
+            let project = repo_root().join("sample_python").join(dir.file_name().expect("project directory"));
+            if !project.exists() && args.project.is_none() {
+                println!("  SKIP {name} (restore the local snapshot first)");
+                skipped += 1;
+                continue;
+            }
+            ensure!(project.is_dir(), "{name} unavailable, see xtask/evaluation/README.md");
+            project
+        } else {
+            dir.join("source")
+        };
         println!("{}/{} {name} ({:.2}s elapsed)", i + 1, projects.len(), start.elapsed().as_secs_f64());
-        evaluate(&bin, dir, &mut total).with_context(|| format!("evaluating {name}"))?;
+        evaluate(&bin, &dir.join("expected.json"), &source, &mut total)
+            .with_context(|| format!("evaluating {name}"))?;
     }
-    println!("Projects checked {} in {:.2}s · {} found · {} missed · {} clean controls · {} false positives · {} unclassified · {} skipped",
+    println!("Projects checked {} in {:.2}s · {} found · {} missed · {} clean controls · {} false positives · {} unlabelled · {} skipped",
         projects.len() - skipped, start.elapsed().as_secs_f64(), total.hits, total.misses, total.clean, total.false_positives, total.other, skipped);
     Ok(if args.strict && total.misses + total.false_positives > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }

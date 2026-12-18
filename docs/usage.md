@@ -1,6 +1,6 @@
 # Using Pymapper
 
-This tour uses the [demo shop](../tests/corpus/demo). It contains deliberate
+This tour uses the [demo shop](../tests/shop). It contains deliberate
 problems so you can see how a check leads to an investigation. Commands
 assume a shell at the root of this repository, with `pymapper` on the PATH.
 To install the current checkout with Cargo, run the following once.
@@ -15,7 +15,7 @@ Pymapper reads source files without importing or executing the Python project.
 ## Start with the default checks
 
 ```bash
-pymapper -C tests/corpus/demo check
+pymapper -C tests/shop check
 ```
 
 ```text
@@ -33,12 +33,12 @@ Complexity  1 function
 The check exits 1 because it found problems. Four measurements refer to the
 same function, so they share one line. The other finding reports an import
 from the persistence layer in a domain model. The shop declares this
-boundary in its [pyproject.toml](../tests/corpus/demo/pyproject.toml).
+boundary in its [pyproject.toml](../tests/shop/pyproject.toml).
 
 ```bash
 pymapper rule PM303
-pymapper -C tests/corpus/demo explain PM303-e6ff
-pymapper -C tests/corpus/demo analyze imports models.order --direction out
+pymapper -C tests/shop explain PM303-e6ff
+pymapper -C tests/shop analyze imports models.order --direction out
 ```
 
 `rule` describes the general policy. `explain` shows the actual contract,
@@ -55,7 +55,7 @@ The model calls `next_order_id` in its constructor. Before moving ID allocation
 into a service, inspect the reverse dependency too.
 
 ```bash
-pymapper -C tests/corpus/demo analyze cycles
+pymapper -C tests/shop analyze cycles
 ```
 
 ```text
@@ -64,14 +64,14 @@ repo/order_repo.py:1:26: import cycle (2 modules): repo.order_repo -> models.ord
 ```
 
 This query exits 0 because the query succeeded. To make the cycle a diagnostic
-with exit code 1, run `pymapper -C tests/corpus/demo check --select cycles`.
+with exit code 1, run `pymapper -C tests/shop check --select cycles`.
 
 ## Choose how much to check
 
 ```bash
-pymapper -C tests/corpus/demo check --statistics
-pymapper -C tests/corpus/demo check --preview --statistics
-pymapper -C tests/corpus/demo check --all --preview --statistics
+pymapper -C tests/shop check --statistics
+pymapper -C tests/shop check --preview --statistics
+pymapper -C tests/shop check --all --preview --statistics
 ```
 
 The three runs produce 5, 26 and 28 reportable findings on this demo.
@@ -80,10 +80,10 @@ skip the call graph and duplicate detection. A targeted run is useful when
 you already know which kind of problem you want to investigate.
 
 ```bash
-pymapper -C tests/corpus/demo check --select cycles --select deadcode
-pymapper -C tests/corpus/demo check --select cycles,deadcode
-pymapper -C tests/corpus/demo check --select duplicates
-pymapper -C tests/corpus/demo explain PM501-f258
+pymapper -C tests/shop check --select cycles --select deadcode
+pymapper -C tests/shop check --select cycles,deadcode
+pymapper -C tests/shop check --select duplicates
+pymapper -C tests/shop explain PM501-f258
 ```
 
 The first two commands are equivalent. Selecting a group explicitly opts
@@ -96,7 +96,7 @@ docstrings before extracting a shared implementation.
 ## Review a dead-code candidate
 
 ```bash
-pymapper -C tests/corpus/demo check --preview --select deadcode app.py
+pymapper -C tests/shop check --preview --select deadcode app.py
 ```
 
 ```text
@@ -114,9 +114,9 @@ Pymapper loaded all 23 files to look for references. Two other functions in
 fall below the default confidence threshold. Try these three commands.
 
 ```bash
-pymapper -C tests/corpus/demo explain PM401-e3b2
-pymapper -C tests/corpus/demo check app.py --select deadcode --confidence 0
-pymapper -C tests/corpus/demo check app.py --select deadcode --confidence 0 --preset flask
+pymapper -C tests/shop explain PM401-e3b2
+pymapper -C tests/shop check app.py --select deadcode --confidence 0
+pymapper -C tests/shop check app.py --select deadcode --confidence 0 --preset flask
 ```
 
 The second command also reports `list_users` and `health_check` at confidence
@@ -127,8 +127,8 @@ framework configuration, callbacks, dynamic references and runtime tests.
 ## Trace a change across files
 
 ```bash
-pymapper -C tests/corpus/demo analyze --top 1
-pymapper -C tests/corpus/demo analyze callers create_user
+pymapper -C tests/shop analyze --top 1
+pymapper -C tests/shop analyze callers create_user
 ```
 
 The summary shows project size, resolution rates, cycles and hotspots. The
@@ -145,9 +145,9 @@ Follow those calls in either direction, estimate which tests and modules a
 change might affect, or search for a specific path.
 
 ```bash
-pymapper -C tests/corpus/demo analyze callees services.user_service:create_user
-pymapper -C tests/corpus/demo analyze impact create_user
-pymapper -C tests/corpus/demo analyze path app:main repo.user_repo:save_user
+pymapper -C tests/shop analyze callees services.user_service:create_user
+pymapper -C tests/shop analyze impact create_user
+pymapper -C tests/shop analyze path app:main repo.user_repo:save_user
 ```
 
 ```text

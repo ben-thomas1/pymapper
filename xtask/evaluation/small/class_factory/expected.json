@@ -1,0 +1,5 @@
+[
+  {"rule":"PM402", "file":"app.py", "line":11, "symbol":"app:XmlWriter", "expected":"reported", "why":"The factory no longer exposes an XML writer."},
+  {"rule":"PM402", "file":"app.py", "line":6, "symbol":"app:CsvWriter", "expected":"clean", "why":"The CSV class is returned and instantiated indirectly."},
+  {"rule":"PM402", "file":"app.py", "line":1, "symbol":"app:JsonWriter", "expected":"clean", "why":"The JSON class is returned and instantiated indirectly."}
+]

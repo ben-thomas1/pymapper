@@ -1,0 +1,10 @@
+[
+  {"rule":"PM301", "file":"pluggy/_tracing.py", "line":13, "symbol":"pluggy._tracing", "expected":"reported", "why":"An eager annotation import creates a cycle with the manager importing tracing at _manager.py:16."},
+  {"rule":"PM401", "file":"pluggy/_tracing.py", "line":20, "symbol":"pluggy._tracing:_flatten_tags", "expected":"reported", "why":"The tracer still formats tags inline instead of using this helper."},
+  {"rule":"PM403", "file":"pluggy/_tracing.py", "line":135, "symbol":"pluggy._tracing:TagTracer._detach_writer", "expected":"reported", "why":"All callers replace writers through setwriter."},
+  {"rule":"PM405", "file":"pluggy/_impl.py", "line":10, "symbol":"pluggy._impl:_hook_signature", "expected":"reported", "why":"HookImpl still obtains parameter names from varnames."},
+  {"rule":"PM402", "file":"pluggy/_result.py", "line":20, "symbol":"pluggy._result:_HookTimeout", "expected":"reported", "why":"The hook runner does not implement timeout handling."},
+  {"rule":"PM401", "file":"pluggy/_tracing.py", "line":33, "symbol":"pluggy._tracing:_escape_surrogates", "expected":"clean", "why":"Called from both _safe_str and _safe_repr."},
+  {"rule":"PM403", "file":"pluggy/_tracing.py", "line":104, "symbol":"pluggy._tracing:TagTracer._format_message", "expected":"clean", "why":"_processmessage sends its formatted result to the writer."},
+  {"rule":"PM405", "file":"pluggy/_impl.py", "line":16, "symbol":"pluggy._impl:varnames", "expected":"clean", "why":"HookImpl.__init__ calls varnames directly."}
+]

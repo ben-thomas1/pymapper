@@ -1,0 +1,4 @@
+mode = "application"
+
+[thresholds]
+max-function-loc = 6

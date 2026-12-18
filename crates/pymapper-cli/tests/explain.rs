@@ -1,4 +1,4 @@
-//! End-to-end tests of `pymapper explain` on the demo project (`tests/corpus/demo`: one
+//! End-to-end tests of `pymapper explain` on the demo project (`tests/shop`: one
 //! deliberate problem per rule family): every family's sections, ids computed through the
 //! core API, symbol input, ambiguous and unknown targets (ISSUES O3). Goldens in
 //! `tests/golden/demo/explain-*.txt`; regenerate with
@@ -10,7 +10,7 @@ use std::process::Command;
 use pymapper_core::output::ids::stable_hash;
 
 fn demo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/demo").canonicalize().expect("demo")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shop").canonicalize().expect("demo")
 }
 
 /// Runs `pymapper explain <args> --no-cache` in `cwd`; returns (exit code, stdout, stderr).

@@ -44,7 +44,7 @@ fn fx(files: &[(&str, &str)]) -> Fx {
 }
 
 fn corpus(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests").join(sub)
 }
 
 impl Fx {
@@ -357,7 +357,7 @@ fn fixture_matches_reference() {
 
 #[test]
 fn corpus_matches_reference() {
-    for sub in ["", "sample_python"] {
+    for sub in ["", "shop"] {
         let f = load_dir(&corpus(sub), Origin::FirstParty);
         assert!(f.calls.edges().len() > 20, "{sub}: corpus too small ({} edges)", f.calls.edges().len());
         eprintln!("{sub}: {} edges, {} module edges", f.calls.edges().len(), f.imp.stats().module_edges);
@@ -440,7 +440,7 @@ fn stdlib_rollup_matches_reference() {
 
 #[test]
 fn level_maps_are_monotone_and_match_apply() {
-    let f = load_dir(&corpus("sample_python"), Origin::FirstParty);
+    let f = load_dir(&corpus("shop"), Origin::FirstParty);
     let ix = &f.ix;
     let mut map = Vec::new();
     for level in levels(ix) {
@@ -465,7 +465,7 @@ fn level_maps_are_monotone_and_match_apply() {
 fn mixed_cut_maps_match_reference() {
     // A cut that differs per subtree (the GUI's semantic zoom): the subtree of the largest
     // package or module is fully expanded, everything else rolls up to its module.
-    for f in [fx(PROJ), load_dir(&corpus("sample_python"), Origin::FirstParty)] {
+    for f in [fx(PROJ), load_dir(&corpus("shop"), Origin::FirstParty)] {
         let ix = &f.ix;
         let n = ix.node_count();
         let open = (0..n).filter(|&v| !ix.kind(v).is_def()).max_by_key(|&v| ix.subtree(v).len()).expect("a module");

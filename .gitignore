@@ -10,11 +10,7 @@
 /ISSUES.md
 /.pymapper.toml
 /reports/
-/sample_python/
 /.claude/
-
-# Proprietary local fixture; never commit
-/tests/fixtures/
 
 # Python
 __pycache__/
@@ -26,8 +22,9 @@ __pycache__/
 .env.*
 *.log
 
-# Reproducible third-party evaluation copies. Track manifests and edits only.
-/tests/evaluation/medium/requests/source/
-/tests/evaluation/medium/requests/pristine/
-/tests/evaluation/large/*/source/
-/tests/evaluation/large/*/pristine/
+# Local sample trees, including the private input and third-party snapshots.
+/sample_python/
+
+# Protect local inputs in checkouts that still use the old layout.
+/tests/fixtures/
+/tests/evaluation/

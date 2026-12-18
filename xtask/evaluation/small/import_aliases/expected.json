@@ -1,0 +1,5 @@
+[
+  {"rule":"PM405", "file":"app.py", "line":1, "symbol":"app:midpoint", "expected":"reported", "why":"Only the median alias on this import statement is unused."},
+  {"rule":"PM405", "file":"app.py", "line":1, "symbol":"app:average", "expected":"clean", "why":"summarise calls the alias bound on the same line."},
+  {"rule":"PM405", "file":"app.py", "line":2, "symbol":"app:codec", "expected":"clean", "why":"The module alias is the receiver of dumps."}
+]

@@ -1,0 +1,5 @@
+[
+  {"rule":"PM403", "file":"app.py", "line":11, "symbol":"app:Batch.discard", "expected":"reported", "why":"No failure path calls discard."},
+  {"rule":"PM403", "file":"app.py", "line":5, "symbol":"app:Batch.__exit__", "expected":"clean", "why":"The with statement invokes the exit method implicitly."},
+  {"rule":"PM403", "file":"app.py", "line":8, "symbol":"app:Batch.flush", "expected":"clean", "why":"The implicit exit path calls flush."}
+]

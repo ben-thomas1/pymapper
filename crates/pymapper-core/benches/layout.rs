@@ -8,7 +8,7 @@
 //!
 //! `--third DIR` (a `site-packages`): every top-level entry is one third-party distribution.
 //! `--stdlib DIR`: one stdlib group. `--first DIR`: one first-party group. Without any DIR or
-//! `--synthetic`, uses tests/corpus as first party.
+//! `--synthetic`, uses tests as first party.
 //!
 //! Loading (walk + extract + aggregates) is reported but not part of the layout numbers.
 //! Layout numbers are best of R: tree build, each level, the full layout, cache save and load.
@@ -173,7 +173,7 @@ fn main() {
         best(reps, || LayoutTree::from_preorder(&d, &m, &r, 1))
     } else {
         if third.is_empty() && stdlib.is_none() && first.is_none() {
-            first = Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus")));
+            first = Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests")));
         }
         let t0 = Instant::now();
         let mut inp = Inputs::new();

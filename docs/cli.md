@@ -83,6 +83,14 @@ more than `check` with `paths = ["src"]`. A path outside the project produces
 a warning and may leave an empty report. Use `--show-files` to verify the
 actual load before relying on a clean result.
 
+A file or directory explicitly named on the command line overrides
+`.gitignore`, `.ignore` and `.git/info/exclude` for that entry. For example,
+if Git ignores `generated/`, `pymapper check generated/a.py` includes that
+file without loading its ignored siblings. `pymapper check generated` enters
+the directory and applies normal ignore rules to the contents. `check .`
+continues to skip `generated/`. Explicit Pymapper exclusions still apply.
+The same rule applies to analysis queries, file listing and watch updates.
+
 | Option | Effect |
 |---|---|
 | `--exclude GLOB` | Replace the default or configured exclusion list. Repeat for multiple patterns. |

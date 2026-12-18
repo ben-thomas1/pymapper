@@ -1,0 +1,7 @@
+name = "pathspec"
+version = "1.1.1"
+upstream = "https://pypi.org/project/pathspec/1.1.1/"
+path = "pathspec"
+license = "MPL-2.0"
+notices = ["pathspec-1.1.1.dist-info/licenses/LICENSE"]
+sha256 = "8d58c5c1709133610e501877add1925af881cea81b560e57016d5388e9fcd7c2"

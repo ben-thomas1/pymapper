@@ -715,7 +715,7 @@ fn check_diff(d: &IndexDiff, p: &Program) {
 }
 
 fn corpus() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests")
 }
 
 #[test]

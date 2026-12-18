@@ -7,19 +7,6 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask has a parent dir").to_path_buf()
 }
 
-/// Recursively collects regular files under `dir` (no symlink following).
-fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())) {
-        let entry = entry.expect("dir entry");
-        let ty = entry.file_type().expect("file type");
-        if ty.is_dir() {
-            files_under(&entry.path(), out);
-        } else if ty.is_file() {
-            out.push(entry.path());
-        }
-    }
-}
-
 #[test]
 fn toolchain_is_pinned_to_an_exact_stable_version() {
     let text = fs::read_to_string(repo_root().join("rust-toolchain.toml")).expect("rust-toolchain.toml");
@@ -46,14 +33,18 @@ fn design_doc_is_present() {
 }
 
 #[test]
-fn corpus_contains_only_python_files() {
-    let root = repo_root().join("tests/corpus");
-    for (sub, min) in [("fixtures", 10), ("sample_python", 18)] {
-        let mut files = Vec::new();
-        files_under(&root.join(sub), &mut files);
-        assert!(files.len() >= min, "{sub}: expected >= {min} files, found {}", files.len());
-        for f in &files {
-            assert_eq!(f.extension().and_then(|e| e.to_str()), Some("py"), "non-Python file {}", f.display());
+fn shared_inputs_keep_evaluations_separate() {
+    let root = repo_root().join("tests");
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(&root).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() && !entry.file_name().as_encoded_bytes().starts_with(b".") {
+            dirs.push(entry.file_name());
         }
+    }
+    dirs.sort();
+    assert_eq!(dirs, ["imports", "shop", "syntax"]);
+    for file in ["imports/a.py", "syntax/inheritance.py", "shop/pyproject.toml", "shop/app.py"] {
+        assert!(root.join(file).is_file(), "missing test input {file}");
     }
 }

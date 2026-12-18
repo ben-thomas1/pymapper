@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use pymapper_core::analysis::dupes::{DupesParams, Fingerprints};
 use pymapper_core::cache::{self, Cache, CacheStats};
-use pymapper_core::config::Config;
+use pymapper_core::config::{Config, Loaded};
 use pymapper_core::extract::config::ConfigEvidence;
 use pymapper_core::extract::facts::sup_kind;
 use pymapper_core::index::{self, Index, Inputs, LoadOptions};
@@ -104,12 +104,12 @@ pub struct Unresolved {
     pub configs: PathList,
 }
 
-/// Loads the project described by `config` (rooted at `project_root`).
+/// Load the full project, including explicitly requested paths ignored by Git.
 ///
 /// `dupes`: take duplication fingerprints during extraction (see
 /// [`DupesParams::from_engine`]).
-pub fn load(config: &Config, project_root: &Path, dupes: Option<DupesParams>) -> Project {
-    let u = load_unresolved(config, project_root, dupes);
+pub fn load(loaded: &Loaded, dupes: Option<DupesParams>) -> Project {
+    let u = load_unresolved(loaded, dupes);
     let imports = resolve_imports(&u.index, &Attribution::from_roots(&u.roots));
     let Unresolved { units, index, fingerprints, cache, walk_errors, config_evidence, roots, configs: _ } = u;
     Project { units, index, imports, fingerprints, cache, walk_errors, config_evidence, roots }
@@ -125,9 +125,10 @@ pub fn discover(config: &Config, project_root: &Path) -> Roots {
 }
 
 /// [`load`] without the import resolution.
-pub fn load_unresolved(config: &Config, project_root: &Path, dupes: Option<DupesParams>) -> Unresolved {
-    let mut roots = discover(config, project_root);
-    let (files, pyprojects, mut configs, walk_errors) = timing::time("walk", || collect_files(&roots, config, project_root));
+pub fn load_unresolved(loaded: &Loaded, dupes: Option<DupesParams>) -> Unresolved {
+    let config = &loaded.config;
+    let mut roots = discover(config, &loaded.project.root);
+    let (files, pyprojects, mut configs, walk_errors) = timing::time("walk", || collect_files(&roots, loaded));
     if let Some(report) = &config.analysis.coverage {
         exclude_file(&mut configs, report);
     }
@@ -176,9 +177,9 @@ pub fn load_config_evidence(config: &Config, configs: &PathList) -> Option<Confi
 /// Walks again with the roots and project units of a load: the inputs of an incremental
 /// update after files were added or removed, the config files of the first-party walks, and
 /// the number of walk diagnostics (each printed).
-pub fn rewalk(roots: &Roots, config: &Config, project_root: &Path) -> (Inputs, PathList, usize) {
-    let (files, _, mut configs, errors) = timing::time("walk", || collect_files(roots, config, project_root));
-    if let Some(report) = &config.analysis.coverage {
+pub fn rewalk(roots: &Roots, loaded: &Loaded) -> (Inputs, PathList, usize) {
+    let (files, _, mut configs, errors) = timing::time("walk", || collect_files(roots, loaded));
+    if let Some(report) = &loaded.config.analysis.coverage {
         exclude_file(&mut configs, report);
     }
     (Inputs::from_roots(roots, &files), configs, errors)
@@ -201,24 +202,14 @@ fn exclude_file(paths: &mut PathList, file: &Path) {
     });
 }
 
-/// Walk options equal for grouping purposes (walks with equal options share one walk).
-fn same_opts(a: &WalkOptions, b: &WalkOptions) -> bool {
-    a.gitignore == b.gitignore
-        && a.parents == b.parents
-        && a.hidden == b.hidden
-        && a.sort == b.sort
-        && a.excludes == b.excludes
-        && a.exclude_base == b.exclude_base
-        && a.projects == b.projects
-        && a.configs == b.configs
-}
-
 /// Every file to load, in a deterministic order: walks of the sources (consecutive walks with
 /// the same options merged into one walk), and the `RECORD` files of third-party
 /// distributions. Returns the files, the `pyproject.toml` files and config files of the
 /// first-party walks and the number of walk diagnostics (each printed).
-pub fn collect_files(roots: &Roots, config: &Config, project_root: &Path) -> (PathList, PathList, PathList, usize) {
-    let first_party = WalkOptions::first_party(config, project_root);
+pub fn collect_files(roots: &Roots, loaded: &Loaded) -> (PathList, PathList, PathList, usize) {
+    let config = &loaded.config;
+    let mut first_party = WalkOptions::first_party(config, &loaded.project.root);
+    first_party.explicit = loaded.scope.as_slice().into();
     let mut files = PathList::default();
     let mut projects = PathList::default();
     let mut configs = PathList::default();
@@ -231,7 +222,7 @@ pub fn collect_files(roots: &Roots, config: &Config, project_root: &Path) -> (Pa
     for src in roots.sources(&config.paths, &first_party) {
         match src {
             Source::Walk { path, opts, .. } => {
-                if !pending_opts.as_ref().is_some_and(|p| same_opts(p, &opts)) {
+                if pending_opts.as_ref() != Some(&opts) {
                     flush_walk(&mut pending, pending_opts.as_ref(), &mut files, &mut projects, &mut configs, &mut errors, &mut full);
                     pending_opts = Some(opts);
                 }

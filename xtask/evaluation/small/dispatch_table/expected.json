@@ -1,0 +1,5 @@
+[
+  {"rule":"PM401", "file":"app.py", "line":12, "symbol":"app:uppercase", "expected":"reported", "why":"The uppercase operation was removed from the table."},
+  {"rule":"PM401", "file":"app.py", "line":4, "symbol":"app:compress", "expected":"clean", "why":"The compact entry is called by key."},
+  {"rule":"PM401", "file":"app.py", "line":8, "symbol":"app:lowercase", "expected":"clean", "why":"The lower entry is called by key."}
+]

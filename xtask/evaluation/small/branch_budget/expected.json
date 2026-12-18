@@ -1,0 +1,4 @@
+[
+  {"rule":"PM101", "file":"app.py", "line":1, "symbol":"app:shipping_days", "expected":"reported", "why":"Ten decisions plus the initial path give McCabe 11, one above the default limit."},
+  {"rule":"PM101", "file":"app.py", "line":25, "symbol":"app:collection_day", "expected":"clean", "why":"No branches in the wrapper."}
+]

@@ -74,7 +74,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         let root = setup.root().to_path_buf();
         // Watch before loading: edits made during the load are picked up by the first update.
         let watcher = Watcher::new(&[&root], WatchOptions::default())?;
-        let mut session = Session::load(&setup, &root);
+        let mut session = Session::load(&setup);
         if tty {
             clear_screen();
         }
@@ -106,7 +106,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             if changes.is_empty() && !extra {
                 continue;
             }
-            let (st, n) = session.update(&setup, &root, &changes);
+            let (st, n) = session.update(&setup, &changes);
             if st.reextracted == 0 && st.added == 0 && st.removed == 0 && !extra {
                 continue;
             }
@@ -166,8 +166,8 @@ struct Meta {
 }
 
 impl Session {
-    fn load(setup: &Setup, root: &Path) -> Session {
-        let u = pipeline::load_unresolved(setup.config(), root, None);
+    fn load(setup: &Setup) -> Session {
+        let u = pipeline::load_unresolved(&setup.loaded, None);
         let attr = Attribution::from_roots(&u.roots);
         let program = timing::time("incremental.load", || Program::from_parts(u.index, attr, setup.needs_calls()));
         let meta = Meta { units: u.units, roots: u.roots, cache: u.cache, walk_errors: u.walk_errors, config_evidence: u.config_evidence, configs: u.configs };
@@ -218,12 +218,12 @@ impl Session {
     }
 
     /// Applies `changes`; returns the update counters and the number of changed paths.
-    fn update(&mut self, setup: &Setup, root: &Path, changes: &watch::Changes<'_>) -> (UpdateStats, usize) {
+    fn update(&mut self, setup: &Setup, changes: &watch::Changes<'_>) -> (UpdateStats, usize) {
         let config = setup.config();
         let m = &mut self.meta;
         let mut walked = None;
         let (_, st) = watch::update(&mut self.program, changes, || {
-            let (inputs, configs, errors) = pipeline::rewalk(&m.roots, config, root);
+            let (inputs, configs, errors) = pipeline::rewalk(&m.roots, &setup.loaded);
             walked = Some((configs, errors));
             inputs
         });

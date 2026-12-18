@@ -5,7 +5,7 @@ cargo-fuzz and no extra crates. A target is a plain `fn(&[u8])` that must never 
 kill the process, whatever bytes it gets.
 
 ```
-cargo xtask fuzz                        # default target (extract), 60 s, all cores, seeds from tests/corpus
+cargo xtask fuzz                        # default target (extract), 60 s, all cores, seeds from tests/
 cargo xtask fuzz -t demo -T 600         # one target for 10 minutes
 cargo xtask fuzz -n 1000000 --seed 42   # exactly inputs 0..1000000 of seed 42
 cargo xtask fuzz ~/src/some-project     # extra seeds: directories (*.py, *.pyi) or files
@@ -37,7 +37,7 @@ cargo xtask fuzz  (supervisor, debug build)
   and `-n N` runs exactly inputs `start..start+N` whatever the thread count. Workers claim
   iterations from a shared counter in batches of 16. Nothing is copied per input: each worker
   reuses one buffer.
-- **Seeds**: 8 tiny built-in snippets, `tests/corpus` (unless `--no-corpus`), and the paths given
+- **Seeds**: 8 tiny built-in snippets, `tests/` (unless `--no-corpus`), and the paths given
   on the command line. They are kept in one byte buffer (each truncated to `--max-len`), and
   directory files are sorted by path so seed numbering does not depend on the filesystem.
 - **Mutations** (1 to 8 per input, weighted): bit flips, set an interesting byte, insert an
@@ -99,7 +99,7 @@ same run are dropped.
 | `--minimise-execs N`   | 4000           | runs per minimisation (0 = save raw inputs only)         |
 | `--stack-mb MB`        | 8              | worker thread stack size                                 |
 | `--max-restarts N`     | 3              | restarts after the fuzzing process dies                  |
-| `--no-corpus`          | off            | do not seed from tests/corpus                            |
+| `--no-corpus`          | off            | do not seed from tests/                                  |
 | `--out DIR`            | target/fuzz-artifacts | artifact directory                                |
 | `--profile NAME`       | fuzz           | cargo profile for the fuzzing process (must unwind)      |
 | `--use-current-exe`    | off            | fuzz with the running binary (tests; debug is slow)      |

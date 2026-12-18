@@ -54,7 +54,8 @@
 #   extend-exclude = ["migrations", "**/generated/*.py"]
 # cost: as `exclude`.
 
-# Honour .gitignore, .ignore and .git/info/exclude files.
+# Honour .gitignore, .ignore and .git/info/exclude files. Explicit CLI paths override
+# ignore files for those entries. Discovered children still follow the ignore rules.
 # respect-gitignore = true
 # cost: one small file read per directory that has an ignore file.
 
