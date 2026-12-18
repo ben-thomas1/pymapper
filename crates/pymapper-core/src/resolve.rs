@@ -387,6 +387,13 @@ impl Imports {
         })
     }
 
+    /// Import row bound to `name` in the module imported as `receiver`, if any.
+    pub(crate) fn member_import(&self, ix: &Index, f: FileId, receiver: Sym, name: Sym) -> Option<u32> {
+        let Global::Module(m) = self.global(ix, f, receiver)? else { return None };
+        let member = self.ns.get(ix.file(m)?, name)?;
+        (member.base() == kind::IMPORT).then_some(member.r)
+    }
+
     /// The module-level binding of `name` in file `f`, including names bound through star
     /// imports. Imports and `X = Y` aliases are followed to what they bind. `None` if the
     /// module binds no such name.

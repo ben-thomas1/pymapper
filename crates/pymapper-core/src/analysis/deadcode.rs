@@ -61,9 +61,9 @@
 //! | def -> same-name siblings (property setters, conditional redefinitions, overloads) | level of the def |
 //! | scope -> child with an unknown decorator (may register it) | min(scope, [`level::DECORATED`]) |
 //! | class with an unloaded base -> its methods (may override a framework method) | min(class, [`level::EXTERNAL_BASE`]) |
-//! | module -> its defs when the module uses dynamic access (`getattr` with a variable name, `globals()`, `vars()`, `locals()`, `__getattr__`, `__dict__`) | min(module, [`level::DYNAMIC`]) |
-//! | class -> its methods when a loaded ancestor's module uses dynamic access (name-based dispatch in a base printer / visitor) | min(class, [`level::DYNAMIC`]) |
-//! | scope -> defs whose name starts with the constant prefix of a `getattr(x, f"pre_{y}")` / `getattr(x, "pre_" + y)` anywhere (prefixes under 3 bytes: in the same file only) | min(scope, [`level::DYNAMIC`]) |
+//! | module -> top-level definitions when its namespace is inspected | min(module, [`level::DYNAMIC`]) |
+//! | class -> methods matching a dynamic dispatch in the class hierarchy | min(class, [`level::DYNAMIC`]) |
+//! | module or class -> names matching a computed attribute's prefix and suffix | min(scope, [`level::DYNAMIC`]) |
 //! | class -> a method overriding a method of a third-party / stdlib class in some first-party class's MRO (framework hook; mixins included) | level of the class |
 //! | class -> a method matching an entrypoint `members` rule (pydantic validators) | level of the class |
 //! | application mode: module -> defs listed in `__all__` or re-exported | min(module, [`level::EXPORTED`]) |
@@ -87,9 +87,10 @@
 //! ([`Why::TestLinked`], [`Why::TestEvidence`]). Stubs contribute only dotted-path strings.
 //!
 //! A `getattr(x, "name")` / `hasattr(x, "name")` with a constant name is not dynamic access:
-//! the string is name evidence like any other. The extractor classifies the name argument
-//! ([`crate::extract::facts::file_flags::DYNAMIC_GETATTR`],
-//! [`crate::extract::facts::DECL_GETATTR_PREFIX`]).
+//! the string is name evidence like any other. The extractor records the receiver
+//! and any known prefix and suffix. A variable attribute read can reach properties,
+//! and an invocation can reach methods. Unconstrained lookups in tests do not
+//! count as use of every production member.
 //!
 //! Each node also records the *origin* of its level ([`DeadCode::origin`]): the seed, evidence
 //! or capped step its best path is due to. Findings carry it as machine-readable reasons
@@ -347,7 +348,7 @@ pub enum Why {
     ExternalOverride = 26,
     /// Its name starts with the constant prefix of a dynamic `getattr`.
     DynamicPrefix = 27,
-    /// Method of a class whose loaded ancestor's module uses dynamic access.
+    /// Method reached through computed dispatch on a base class.
     DynamicBase = 28,
     /// Name evidence only from test code, in a test file importing it or its module.
     TestLinked = 29,
@@ -357,10 +358,12 @@ pub enum Why {
     Executed = 31,
     /// The name is both called and read as a value by a reachable scope.
     Value = 32,
+    /// Its name ends with the constant suffix of a computed attribute lookup.
+    DynamicSuffix = 33,
 }
 
 impl Why {
-    const ALL: [Why; 33] = [
+    const ALL: [Why; 34] = [
         Why::Dead,
         Why::Root,
         Why::Call,
@@ -394,6 +397,7 @@ impl Why {
         Why::TestEvidence,
         Why::Executed,
         Why::Value,
+        Why::DynamicSuffix,
     ];
 
     #[inline]
@@ -410,7 +414,8 @@ impl Why {
             Why::Exported => level::EXPORTED,
             Why::Decorated => level::DECORATED,
             Why::ExternalBase => level::EXTERNAL_BASE,
-            Why::Dynamic | Why::DynamicPrefix | Why::DynamicBase => level::DYNAMIC,
+            Why::Dynamic | Why::DynamicPrefix | Why::DynamicSuffix | Why::DynamicBase => level::DYNAMIC,
+            Why::TestEvidence => level::EVIDENCE,
             Why::LibraryPublic => level::LIBRARY_PUBLIC,
             _ => 0,
         }
@@ -451,6 +456,7 @@ impl Why {
             Why::TestEvidence => "test-evidence",
             Why::Executed => "executed",
             Why::Value => "value-reference",
+            Why::DynamicSuffix => "dynamic-suffix",
         }
     }
 }
@@ -1005,6 +1011,7 @@ fn origin_reason(o: Why) -> (u32, u32) {
         Why::Dynamic => (r::MODULE_DYNAMIC_ACCESS, USE_DYNAMIC),
         Why::DynamicBase => (r::DYNAMIC_BASE, USE_DYNAMIC),
         Why::DynamicPrefix => (r::GETATTR_PREFIX, USE_DYNAMIC_PREFIX),
+        Why::DynamicSuffix => (r::GETATTR_SUFFIX, USE_DYNAMIC_PREFIX),
         Why::Exported => (r::EXPORTED, USE_EXPORTED),
         Why::LibraryPublic => (r::LIBRARY_PUBLIC_NOT_IN_ALL, USE_LIBRARY_PUBLIC),
         Why::ApiMethod => (r::LIBRARY_API_METHOD, USE_API_METHOD),

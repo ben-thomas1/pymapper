@@ -191,6 +191,10 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_ATTRIBUTE => "attribute",
             _ if d.kind[i] == super::DECL_RECEIVER => "receiver",
             _ if d.kind[i] == super::DECL_RESULT_RECEIVER => "result_receiver",
+            _ if d.kind[i] == super::DECL_LOOKUP => "lookup",
+            _ if d.kind[i] == super::DECL_LOOKUP_CALL => "lookup_call",
+            _ if d.kind[i] == super::DECL_GETATTR_SUFFIX => "getattr_suffix",
+            _ if d.kind[i] == super::DECL_LOOKUP_CHAIN => "lookup_chain",
             DeclKind::Global => "global",
             DeclKind::Nonlocal => "nonlocal",
         };

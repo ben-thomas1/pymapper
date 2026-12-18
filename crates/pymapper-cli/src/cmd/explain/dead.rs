@@ -93,7 +93,7 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
     }
     let name = bare_name(cx, v);
     appearances(cx, doc, v, &name);
-    if f.reasons & (reason::MODULE_DYNAMIC_ACCESS | reason::GETATTR_PREFIX | reason::DYNAMIC_BASE) != 0
+    if f.reasons & (reason::MODULE_DYNAMIC_ACCESS | reason::GETATTR_PREFIX | reason::GETATTR_SUFFIX | reason::DYNAMIC_BASE) != 0
         && let Some(path) = &path
     {
         dynamic_access(doc, sources, path);

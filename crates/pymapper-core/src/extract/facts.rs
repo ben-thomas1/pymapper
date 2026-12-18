@@ -198,6 +198,8 @@ pub mod def_flags {
     pub const RETURN_ANNOTATION: u16 = 1 << 12;
     /// Has decorators other than the recognised ones above.
     pub const OTHER_DECORATOR: u16 = 1 << 13;
+    /// Class created inside a recognised exception assertion.
+    pub const EXPECTED_EXCEPTION: u16 = 1 << 14;
 }
 
 /// Decorator flags.
@@ -440,13 +442,13 @@ pub mod file_flags {
     pub const ALL_DYNAMIC: u8 = 1 << 2;
     /// The source exceeded `lex::MAX_SOURCE_LEN` and was truncated.
     pub const TRUNCATED: u8 = 1 << 3;
-    /// Has a `getattr(x, name)` call whose attribute name is not a constant string or a string
-    /// with a constant prefix (fully variable dynamic access). `getattr(x, "lit")` sets
-    /// nothing; `getattr(x, f"pre_{y}")` / `getattr(x, "pre_" + y)` record a
-    /// [`super::DECL_GETATTR_PREFIX`] row instead.
+    /// Has a `getattr(x, name)` call with neither a known name, prefix nor suffix.
+    /// Receiver and known affixes are recorded in the declarations table.
     pub const DYNAMIC_GETATTR: u8 = 1 << 4;
     /// A comprehension explicitly exports public names in the current module.
     pub const ALL_PUBLIC: u8 = 1 << 5;
+    /// A call exposes this module's namespace.
+    pub const OPEN_NAMESPACE: u8 = 1 << 6;
 }
 
 /// Raw value of the decl `kind` column for a `getattr` with a constant attribute-name prefix
@@ -463,6 +465,15 @@ pub const DECL_ATTRIBUTE: u8 = 4;
 pub const DECL_RECEIVER: u8 = 5;
 /// Dotted callee of the receiver of the next attribute read (`C().member`).
 pub const DECL_RESULT_RECEIVER: u8 = 6;
+/// Dynamic attribute lookup on the named receiver. Optional prefix and
+/// suffix rows immediately follow, in that order.
+pub const DECL_LOOKUP: u8 = 7;
+/// A dynamic lookup immediately invoked as a function.
+pub const DECL_LOOKUP_CALL: u8 = 8;
+/// Literal suffix of a computed attribute name.
+pub const DECL_GETATTR_SUFFIX: u8 = 9;
+/// Lookup through an attribute chain or call result. The receiver is uncertain.
+pub const DECL_LOOKUP_CHAIN: u8 = 10;
 
 // ---------------------------------------------------------------------------------------------
 // Tables
