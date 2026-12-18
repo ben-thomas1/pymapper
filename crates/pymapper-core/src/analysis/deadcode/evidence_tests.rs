@@ -151,6 +151,9 @@ fn computed_attributes_apply_only_to_the_receiver() {
         ("op + '_signature'", "add_signature"),
         ("((op + '_signature'))", "add_signature"),
         ("f'{op}_signature'", "add_signature"),
+        ("'%s_signature' % op", "add_signature"),
+        ("'from_%s' % (op,)", "from_item"),
+        ("'from_%s' % op.strip().lower()", "from_item"),
         ("'from_' + op", "from_item"),
         ("prefix + op", "from_item"),
         ("saved", "from_item"),
@@ -169,6 +172,43 @@ fn computed_attributes_apply_only_to_the_receiver() {
             }
         }
     }
+}
+
+#[test]
+fn percent_dispatch_keeps_both_affixes_through_a_saved_lookup() {
+    let f = fx(&[("app.py", r#"
+class Handler:
+    def choose(self, args):
+        owner = self
+        key = 'unused_%s' % args[0]
+        fmt = '_auth_%s_impl'
+        key = fmt % args[0].lower().replace('-', '_')
+        fmt = 'unused_%s'
+        return getattr(owner, key)
+    def _auth_login_impl(self): self.complete()
+    def complete(self): pass
+    def _auth_other(self): pass
+    def other_impl(self): pass
+    def unused_method(self): pass
+class Other:
+    def _auth_login_impl(self): pass
+Handler().choose(['LOGIN'])
+Other()
+"#)]);
+    let (dc, _) = f.app();
+    for name in ["Handler._auth_login_impl", "Handler.complete"] {
+        assert_eq!(dc.level(f.node(&format!("app:{name}"))), level::DYNAMIC, "{name}");
+    }
+    for name in ["Handler._auth_other", "Handler.other_impl", "Handler.unused_method", "Other._auth_login_impl"] {
+        assert_eq!(dc.level(f.node(&format!("app:{name}"))), 0, "{name}");
+    }
+    let f = fx(&[
+        ("app.py", "import api as h\ngetattr(h, 'load_%%s' % (), None)\nprint('load_%s' % kind)\n"),
+        ("api.py", "def load_one(): pass\ndef stale(): pass\n"),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("api:load_one")), 0);
+    assert_eq!(dc.level(f.node("api:stale")), 0);
 }
 
 #[test]
@@ -324,6 +364,11 @@ fn saved_attribute_keys_inside_a_guard_keep_their_receiver() {
         "suffix = '_signature'; getattr(h, op + suffix)()",
         "name = op + '_signature'; getattr(h, name)()",
         "name = f'{op}_signature'; getattr(h, name)()",
+        "name = '%s_signature' % op; getattr(h, name)()",
+        "name = 'add_%s' % op; getattr(h, name)()",
+        "fmt = 'add_%s'; key = fmt % op; fmt = 'unused_%s'; getattr(h, key)()",
+        "fmt = ('add_%s'); key = ((fmt) % (x % 2)); fmt = 'unused_%s'; getattr(h, key)()",
+        "owner = other; owner = h; key = 'add_%s' % op; getattr(owner, key)()",
         "name = 'add_' + op; getattr(h, name)()",
         "getattr(h, 'add_signature')()",
     ] {
