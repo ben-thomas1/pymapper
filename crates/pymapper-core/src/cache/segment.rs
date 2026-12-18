@@ -8,7 +8,7 @@
 //!   PATH_BYTES       u8     -
 //!   FILE_HDR         u32    files * 31    FileFacts (13 segment-absolute runs, lines, flags),
 //!                                         first metrics row, docstring lines, main guard line
-//!   FILE_STAMP       u64    files * 3     size, mtime (ns), content hash
+//!   FILE_STAMP       u64    files * 3     size, revision, content hash
 //!   FP_KEY           u32    3             optional: duplication fingerprints were taken
 //!                                         with (version, k, w); absent = none stored
 //!   FP_OFFS          u32    files + 1     fingerprint rows of each file
@@ -45,13 +45,12 @@ pub(crate) const FP_ROWS: u32 = 8;
 const HDR: usize = 31;
 
 /// What the loader knows about a source file when it was cached: enough to tell, without
-/// reading it, that it is unchanged (size + mtime), and failing that, by content.
+/// reading it, that it is unchanged (size + filesystem revision), and failing that, by content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stamp {
     pub size: u64,
-    /// Modification time in nanoseconds since the epoch; 0 = unknown (forces a content
-    /// check).
-    pub mtime_ns: u64,
+    /// File identity and timestamps. Zero forces a content check.
+    pub revision: u64,
     /// [`hash_bytes`] of the content.
     pub hash: u64,
 }
@@ -482,7 +481,7 @@ pub(crate) fn encode<W: Write + Seek>(
     }
     w.put(FILE_HDR, &hdr);
     drop(hdr);
-    let stamps: Vec<u64> = files.iter().flat_map(|f| [f.stamp.size, f.stamp.mtime_ns, f.stamp.hash]).collect();
+    let stamps: Vec<u64> = files.iter().flat_map(|f| [f.stamp.size, f.stamp.revision, f.stamp.hash]).collect();
     w.put(FILE_STAMP, &stamps);
     drop(stamps);
 
@@ -629,7 +628,7 @@ impl Segment {
     #[inline]
     pub fn stamp(&self, i: u32) -> Stamp {
         let s = &self.col::<u64>(FILE_STAMP)[i as usize * 3..i as usize * 3 + 3];
-        Stamp { size: s[0], mtime_ns: s[1], hash: s[2] }
+        Stamp { size: s[0], revision: s[1], hash: s[2] }
     }
 
     /// Header (segment-absolute runs) and first metrics row of file `i`.

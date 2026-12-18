@@ -64,7 +64,12 @@ ASCII keys are borrowed and bypass the normalizer. Runtime strings retain their 
 - Own parallel walker + gitignore matcher; no symlink following; diagnostics instead of aborts.
 - Import roots: pyproject, src layout, namespace packages, venv (pyvenv.cfg, site-packages, .pth incl. editable installs), stdlib per interpreter version, dist-info -> distribution (RECORD, top_level.txt). Origin tag: first-party / third-party / stdlib. Toggles for deps and stdlib.
 - Index: stable qualified IDs (pkg.mod:Class.method) - NOT byte offsets. Pre-order hierarchy distribution -> package -> module -> class -> function with subtree ranges (O(1) ancestor-at-depth and is-descendant).
-- Cache: own flat mmap zero-copy format, versioned header, atomic writes. First-party per-file (path/size/mtime then content hash). Third-party per distribution (name+version+RECORD hash; no walk needed). Stdlib per version.
+- Cache segments use a versioned, checksummed format with atomic writes.
+  First-party sources use the path, size, file identity and timestamps, with a
+  content hash fallback. Import-only checks have separate segments so they
+  cannot feed incomplete facts to a query. A validated site snapshot caches
+  distribution metadata. Installed sources are trusted per distribution
+  (name, version and RECORD hash) or per standard library install.
 
 ## Semantics
 - Import resolution: absolute/relative, re-exports via __init__, __all__, star imports, TYPE_CHECKING (type-only edges), unresolved third-party attributed to distribution.

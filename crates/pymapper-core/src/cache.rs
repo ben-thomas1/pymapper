@@ -14,9 +14,8 @@
 //! of its rows (no parse). What makes an entry valid depends on the group:
 //!
 //! - First-party (and third-party files without a `RECORD`, editable installs): per file, the
-//!   stored path, size and mtime must match a `stat` of the file; failing that (same size,
-//!   other mtime: a checkout, a `touch`) the file is read and its content hash compared. Only
-//!   files that really changed are extracted again.
+//!   stored path, size, device, inode and both timestamps must agree. When
+//!   only the revision changed, verify the content hash before extracting.
 //! - A third-party distribution: the file name holds the normalized name, version and the
 //!   hash of its `RECORD`; with those equal the files are trusted without any `stat` or read.
 //!   The file list itself comes from `RECORD` ([`crate::roots::Source::Record`]), so a cached
@@ -82,7 +81,7 @@ use crate::intern::{FxHashSet, FxHasher, Interner, hash_bytes};
 use crate::roots::{Origin, Roots};
 
 /// Bump whenever the extractor changes the facts or metrics it produces for some input.
-pub const FACTS_VERSION: u32 = 43;
+pub const FACTS_VERSION: u32 = 44;
 
 /// Kind of a facts segment in the container header.
 const KIND_FACTS: u32 = 1;
@@ -90,9 +89,8 @@ const KIND_FACTS: u32 = 1;
 /// Name of the file written inside the cache directory so that it is never committed.
 const GITIGNORE: &str = ".gitignore";
 
-/// Files whose mtime is this close to the time they were cached are stored with an unknown
-/// mtime, so the next load compares their content: a write within the same mtime tick after
-/// caching would otherwise go unnoticed ("racy" stat, as in git).
+/// Verify recently modified files by content in case a second write landed
+/// in the same timestamp tick ("racy" stat, as in Git).
 const RACY_NS: u64 = 2_000_000_000;
 
 /// Hash of everything that must match for a segment to be readable by this build: container
@@ -178,7 +176,7 @@ impl Cache {
 /// How the entries of a segment are validated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Per file: size + mtime, else content hash.
+    /// Per file: size and filesystem revision, else content hash.
     Stat,
     /// The segment key covers the content (distribution `RECORD`, stdlib install).
     Trusted,
@@ -225,6 +223,26 @@ fn stat_key(p: &Path) -> [u8; 16] {
 #[inline]
 pub(crate) fn mtime_ns(m: &std::fs::Metadata) -> u64 {
     u64::try_from(m.mtime()).map_or(0, |s| s.saturating_mul(1_000_000_000).saturating_add(m.mtime_nsec() as u64))
+}
+
+/// File identity and both timestamps. A caller may preserve mtime across
+/// a same-length rewrite or an atomic replacement. Coarse timestamps cannot
+/// distinguish those changes reliably, so request a content check instead.
+#[inline]
+pub(crate) fn revision(m: &std::fs::Metadata) -> u64 {
+    use std::hash::Hasher;
+    if m.ctime_nsec() == 0 && m.mtime_nsec() == 0 {
+        return 0;
+    }
+    let mut h = FxHasher::default();
+    h.write_u64(m.dev());
+    h.write_u64(m.ino());
+    h.write_u64(m.len());
+    h.write_i64(m.mtime());
+    h.write_i64(m.mtime_nsec());
+    h.write_i64(m.ctime());
+    h.write_i64(m.ctime_nsec());
+    h.finish()
 }
 
 impl Plan {
@@ -294,7 +312,7 @@ pub(crate) enum Probe {
     Miss,
     /// Cached and unchanged: copy entry `.0` of the group's segment (stored stamp `.1`).
     Hit(u32, Stamp),
-    /// Cached, same size but another mtime: read, and copy entry `.0` if the content hash
+    /// Cached, same size but a different revision: read, and copy entry `.0` if the content hash
     /// matches the stored stamp `.1`.
     Verify(u32, Stamp),
 }
@@ -323,6 +341,7 @@ struct Open {
 
 /// The segments of one load, per group, as seen by the loader's workers.
 pub(crate) struct Lookup {
+    started: u64,
     dir: PathBuf,
     schema: u64,
     plans: Vec<Plan>,
@@ -361,6 +380,7 @@ impl Lookup {
             })
             .collect();
         Lookup {
+            started: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64),
             dir,
             schema,
             plans,
@@ -426,6 +446,10 @@ impl Lookup {
         read(&o.state)
     }
 
+    pub(crate) fn revision_for_write(&self, m: &std::fs::Metadata) -> u64 {
+        if mtime_ns(m).saturating_add(RACY_NS) > self.started { 0 } else { revision(m) }
+    }
+
     /// Decides what to do with file `path` of group `g` (a `stat` for [`Mode::Stat`] groups).
     pub fn probe(&self, g: u32, path: &Path) -> Probe {
         let guard = self.segment(g as usize);
@@ -447,7 +471,7 @@ impl Lookup {
         let Ok(m) = std::fs::metadata(path) else { return Probe::Miss };
         if m.size() != s.size {
             Probe::Miss
-        } else if s.mtime_ns != 0 && mtime_ns(&m) == s.mtime_ns {
+        } else if s.revision != 0 && revision(&m) == s.revision {
             Probe::Hit(i, s)
         } else {
             Probe::Verify(i, s)
@@ -530,7 +554,7 @@ pub struct CacheStats {
     pub opened_bytes: u64,
     /// Files copied from the cache without reading them.
     pub hits: u64,
-    /// Files copied from the cache after a content-hash check (mtime changed, content not).
+    /// Files copied from the cache after a content-hash check (changed revision, same content).
     pub verified: u64,
     /// Files read and extracted.
     pub misses: u64,
@@ -660,7 +684,6 @@ fn write_back(
         stats.write_error = Some(format!("{}: {e}", cache.dir.display()));
         return;
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     let fp_starts = fps.map(|f| fingerprint_starts(f, index.file_count()));
     let maps = PerThread::new(segment::SymMap::default);
     let results: Vec<Result<u64, String>> = stale
@@ -673,10 +696,7 @@ fn write_back(
                 .iter()
                 .map(|&f| {
                     let ff = *index.file_facts(f);
-                    let mut stamp = stamps[f as usize];
-                    if stamp.mtime_ns.saturating_add(RACY_NS) > now {
-                        stamp.mtime_ns = 0;
-                    }
+                    let stamp = stamps[f as usize];
                     // One metrics row per def row except `<module>`, files in FileId order.
                     let metrics = ff.defs.start - f;
                     let path = stored_path(index.file_path(f).as_os_str().as_bytes(), base);

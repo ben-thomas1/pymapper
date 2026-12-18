@@ -4,14 +4,13 @@
 //! No raw metadata, direct URLs, package contents or executable code are cached.
 
 use std::hash::Hasher;
-use std::os::unix::fs::MetadataExt;
 
 use super::*;
 use crate::cache::{Cache, Reader, Writer, write_atomic_with};
 use crate::intern::{FxHashMap, FxHasher};
 
 const KIND: u32 = 0x44495354;
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const MAX_BYTES: usize = 64 << 20;
 
 /// Bind the cached row to a specific directory and file identity. ctime
@@ -32,16 +31,11 @@ fn stamp(site: &Path, info: &[u8]) -> Option<u64> {
             Err(e) if e.kind() == io::ErrorKind::NotFound && matches!(name, "top_level.txt" | "direct_url.json") => continue,
             Err(_) => return None,
         };
-        if name == "direct_url.json" || !m.is_file() || (m.mtime_nsec() == 0 && m.ctime_nsec() == 0) {
+        let revision = crate::cache::revision(&m);
+        if name == "direct_url.json" || !m.is_file() || revision == 0 {
             return None;
         }
-        h.write_u64(m.dev());
-        h.write_u64(m.ino());
-        h.write_u64(m.len());
-        h.write_i64(m.mtime());
-        h.write_i64(m.mtime_nsec());
-        h.write_i64(m.ctime());
-        h.write_i64(m.ctime_nsec());
+        h.write_u64(revision);
     }
     Some(h.finish())
 }

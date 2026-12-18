@@ -238,12 +238,12 @@ impl Worker {
             }
             buf.clear();
             let ipynb = notebook::is_notebook(path);
-            let mut mtime = 0;
+            let mut revision = 0;
             let mut large = None;
             let res = File::open(path).and_then(|mut h| {
                 if cache.is_some() || ipynb {
                     let meta = h.metadata()?;
-                    mtime = crate::cache::mtime_ns(&meta);
+                    revision = cache.map_or(0, |c| c.revision_for_write(&meta));
                     if ipynb && meta.len() > notebook::MAX_BYTES as u64 {
                         large = Some(meta.len());
                         return Ok(0);
@@ -260,10 +260,11 @@ impl Worker {
                 errors.push(ReadError { file: f as FileId, kind: e.kind() });
                 buf.clear();
             }
-            bytes += buf.len() as u64;
+            let size = large.unwrap_or(buf.len() as u64);
+            bytes += size;
             let src = &buf[..];
             if let Some(c) = cache {
-                let st = Stamp { size: large.unwrap_or(src.len() as u64), mtime_ns: mtime, hash: hash_bytes(src) };
+                let st = Stamp { size, revision, hash: hash_bytes(src) };
                 stamps.push(st);
                 if let Probe::Verify(i, old) = probe
                     && read_ok

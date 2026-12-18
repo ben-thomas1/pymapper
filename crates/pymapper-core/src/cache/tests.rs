@@ -261,7 +261,7 @@ fn encode_index(ix: &Index) -> Vec<u8> {
         .map(|f| {
             let ff = *ix.file_facts(f);
             let path = ix.file_path(f).as_os_str().as_bytes();
-            let stamp = Stamp { size: u64::from(f) * 10, mtime_ns: 7, hash: u64::from(f) };
+            let stamp = Stamp { size: u64::from(f) * 10, revision: 7, hash: u64::from(f) };
             segment::EncFile { path, ff, metrics: ff.defs.start - f, stamp, fps: &[] }
         })
         .collect();
@@ -374,7 +374,7 @@ fn segment_roundtrip_through_the_loader() {
         let p = ix.file_path(f).as_os_str().as_bytes();
         assert_eq!(seg.find(p), Some(f));
         assert_eq!(seg.path(f), p);
-        assert_eq!(seg.stamp(f), Stamp { size: u64::from(f) * 10, mtime_ns: 7, hash: u64::from(f) });
+        assert_eq!(seg.stamp(f), Stamp { size: u64::from(f) * 10, revision: 7, hash: u64::from(f) });
     }
     assert_eq!(seg.find(b"/nope.py"), None);
     // Only the strings the files use, each once.
@@ -598,6 +598,21 @@ fn checks_and_queries_cache_their_own_facts() {
         assert_eq!((s.hits, s.misses), expected);
         assert_eq!(dump(&ix), dump(&full));
     }
+}
+
+#[test]
+fn equal_size_and_restored_mtime_do_not_hide_a_source_edit() {
+    let t = TempDir::new("preserved");
+    t.file("app.py", "import math\n");
+    let cache = Cache::new(t.path().join("cache"));
+    let path = t.path().join("app.py");
+    let old = fs::metadata(&path).unwrap().modified().unwrap();
+    let _ = cached(t.path(), &cache);
+    fs::write(&path, "import json\n").unwrap();
+    fs::File::open(&path).unwrap().set_modified(old).unwrap();
+    let (ix, stats) = cached(t.path(), &cache);
+    assert_eq!(stats.misses, 1);
+    assert_eq!(dump(&ix), dump(&plain_load(inputs(t.path()))));
 }
 
 #[test]
@@ -900,7 +915,7 @@ fn superseded_segments_are_removed_but_used_ones_kept() {
 }
 
 #[test]
-fn config_evidence_is_cached_by_size_and_mtime() {
+fn config_evidence_is_cached_by_file_revision() {
     use crate::extract::facts::evidence_hash;
     let t = TempDir::new("cfgev");
     t.file("proj/a.yaml", "module_name: pkg.tools\n").file("proj/b.toml", "x = \"first_name\"\n");
@@ -921,10 +936,17 @@ fn config_evidence_is_cached_by_size_and_mtime() {
     let again = config_evidence(&paths, Some(&cache));
     assert_eq!((again.stats.files, again.stats.cached), (2, 1));
     assert!(again.contains(evidence_hash(b"second_name_longer")) && !again.contains(evidence_hash(b"first_name")));
+    let cfg = t.path().join("proj/a.yaml");
+    let old = fs::metadata(&cfg).unwrap().modified().unwrap();
+    fs::write(&cfg, "module_name: pkg.other\n").unwrap();
+    fs::File::open(&cfg).unwrap().set_modified(old).unwrap();
+    let edited = config_evidence(&paths, Some(&cache));
+    assert_eq!(edited.stats.cached, 1);
+    assert!(edited.contains(evidence_hash(b"pkg.other")) && !edited.contains(evidence_hash(b"pkg.tools")));
     // A corrupt cache file is ignored.
     fs::write(t.path().join("cache").join(CONFIG_EVIDENCE_FILE), b"garbage").expect("write");
     let fresh = config_evidence(&paths, Some(&cache));
     assert_eq!((fresh.stats.files, fresh.stats.cached), (2, 0));
     // Without a cache: the same evidence.
-    assert_eq!(config_evidence(&paths, None).file(0), cold.file(0));
+    assert_eq!(config_evidence(&paths, None).file(0), edited.file(0));
 }
