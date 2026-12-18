@@ -34,6 +34,7 @@
 
 mod declared;
 mod hygiene;
+mod markers;
 mod names;
 mod report;
 mod requires;
