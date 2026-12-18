@@ -71,7 +71,7 @@ pub(super) const THRESHOLD_KEYS: &[&str] = &[
 ];
 pub(super) const ENTRYPOINT_KEYS: &[&str] = &["decorators", "bases", "names", "members", "project-scripts"];
 pub(super) const ANALYSIS_KEYS: &[&str] =
-    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "coverage"];
+    &["dupes", "exact-reachability", "name-fallback", "config-evidence", "config-evidence-globs", "unique-method-fallback", "type-checking-cycles", "include-tests-in-metrics", "production-only", "coverage"];
 pub(super) const CONTRACT_COMMON_KEYS: &[&str] = &["name", "kind", "allow-type-checking", "transitive", "ignore-imports"];
 pub(super) const LAYERS_KEYS: &[&str] = &["layers", "containers", "independent-siblings"];
 pub(super) const FORBIDDEN_KEYS: &[&str] = &["source", "forbidden"];
@@ -619,6 +619,7 @@ fn apply_analysis(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "unique-method-fallback" => set(&mut an.unique_method_fallback, cx.bool(&path, v)),
             "type-checking-cycles" => set(&mut an.type_checking_cycles, cx.bool(&path, v)),
             "include-tests-in-metrics" => set(&mut an.include_tests_in_metrics, cx.bool(&path, v)),
+            "production-only" => set(&mut an.production_only, cx.bool(&path, v)),
             "coverage" => set(&mut an.coverage, cx.path(&path, v).map(Some)),
             _ => cx.unknown_key("analysis", k, ANALYSIS_KEYS),
         }

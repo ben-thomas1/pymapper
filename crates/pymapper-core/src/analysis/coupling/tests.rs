@@ -447,6 +447,7 @@ fn test_code_is_skipped_unless_included() {
         ("pkg/b.py", ""),
         ("pkg/c.py", ""),
         ("tests/test_a.py", "from pkg import b, c\n"),
+        ("integration_tests/testcase.py", "from pkg import b, c\n"),
         ("pkg/tests/helpers.py", "from pkg import b, c\n"),
     ]);
     let mut cfg = config();
@@ -455,7 +456,10 @@ fn test_code_is_skipped_unless_included() {
     assert_eq!(got, ["PM201 1:1 pkg.a 2 1"]);
     cfg.analysis.include_tests_in_metrics = true;
     let (_, got) = fx.run(&cfg, false);
-    assert_eq!(got, ["PM201 1:1 pkg.a 2 1", "PM201 1:1 pkg.tests.helpers 2 1", "PM201 1:1 tests.test_a 2 1"]);
+    assert_eq!(got, [
+        "PM201 1:1 integration_tests.testcase 2 1", "PM201 1:1 pkg.a 2 1",
+        "PM201 1:1 pkg.tests.helpers 2 1", "PM201 1:1 tests.test_a 2 1",
+    ]);
     // Module findings span the whole file.
     let engine = RuleEngine::new(&cfg);
     let mut out = Findings::new();

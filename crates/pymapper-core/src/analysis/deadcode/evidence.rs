@@ -50,10 +50,10 @@ pub(super) mod source {
 }
 
 /// Per file of `ix`: its [`source`] kind. One pass over the file table.
-pub(super) fn sources(ix: &Index) -> Vec<u8> {
+pub(super) fn sources(ix: &Index, excluded: &[bool]) -> Vec<u8> {
     (0..ix.file_count())
         .map(|f| {
-            if ix.file_origin(f) != Origin::FirstParty {
+            if ix.file_origin(f) != Origin::FirstParty || crate::analysis::testfiles::is_excluded(excluded, f) {
                 source::NONE
             } else if ix.file_path(f).as_os_str().as_bytes().ends_with(b".pyi") {
                 source::PATHS

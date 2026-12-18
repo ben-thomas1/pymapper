@@ -533,6 +533,7 @@ fn test_code_is_skipped_unless_included() {
         ("app/latest.py", LONG_PARAMS),
         ("tests/test_core.py", LONG_PARAMS),
         ("tests/helpers.py", LONG_PARAMS),
+        ("integration_tests/testcase.py", LONG_PARAMS),
         ("app/sub/tests/deep/util.py", LONG_PARAMS),
         ("app/testing/fixtures.py", LONG_PARAMS),
         ("app/core_test.py", LONG_PARAMS),

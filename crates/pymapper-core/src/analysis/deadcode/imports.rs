@@ -1,5 +1,9 @@
 //! Unused imports across modules (PM405; see the module docs of `deadcode`).
 
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
 use super::evidence::import_hit;
 use super::seeds::FileInfo;
 use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, file_flags, import_flags};
@@ -37,9 +41,36 @@ pub(super) mod penalty {
     pub const TYPE_ONLY: u8 = 50;
 }
 
+/// Snippets stored as text fixtures often contain intentionally unused imports.
+/// Inspect only this exact directory, and leave runners and explicit requests alone.
+fn text_fixture(ix: &Index, f: FileId, explicit: &[PathBuf]) -> bool {
+    let ff = ix.file_facts(f);
+    if ff.imports.len == 0 || ff.has(file_flags::MAIN_GUARD)
+        || !ix.project_path(f).is_some_and(|rel| rel.split(|&b| b == b'/').any(|part| part == b"test-examples"))
+        || ff.calls.range().any(|r| ix.facts().calls.scope[r] == 0)
+    {
+        return false;
+    }
+    let path = ix.file_path(f);
+    if explicit.iter().any(|p| path.starts_with(p) && p.iter().any(|part| part == "test-examples")) {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut head = [0; 2];
+    file.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 == 0)
+        && file.read_exact(&mut head).is_ok() && head != *b"#!"
+}
+
 /// The import rows of included files that their file does not use and no other import
 /// resolves through. O(import rows + evidence lookups).
-pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &FileModes) -> Vec<ImportCand> {
+pub(super) fn candidates(
+    ix: &Index,
+    imp: &Imports,
+    info: &FileInfo,
+    modes: &FileModes,
+    excluded: &[bool],
+    explicit: &[PathBuf],
+) -> Vec<ImportCand> {
     let st = &ix.facts().imports;
     let rows = st.len();
     let files = ix.file_count();
@@ -48,6 +79,9 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
     let mut starred = BitSet::new(files);
     let decls = &ix.facts().decls;
     for f in 0..files {
+        if crate::analysis::testfiles::is_excluded(excluded, f) {
+            continue;
+        }
         for r in ix.file_facts(f).decls.range().skip(1) {
             if decls.kind[r] == DECL_ATTRIBUTE && decls.kind[r - 1] == DECL_RECEIVER
                 && let Some(row) = imp.member_import(ix, f, decls.name[r - 1], decls.name[r])
@@ -55,24 +89,24 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
                 reexported.insert(row);
             }
         }
-    }
-    for r in 0..rows as usize {
-        if let Some(v) = imp.via(r) {
-            reexported.insert(v);
-        }
-        if st.flags[r] & import_flags::STAR != 0 {
-            let m = imp.module_node(r);
-            if m != NONE
-                && let Some(f) = ix.file(m)
-            {
-                starred.insert(f);
+        for r in ix.file_facts(f).imports.range() {
+            if let Some(v) = imp.via(r) {
+                reexported.insert(v);
+            }
+            if st.flags[r] & import_flags::STAR != 0 {
+                let m = imp.module_node(r);
+                if m != NONE
+                    && let Some(f) = ix.file(m)
+                {
+                    starred.insert(f);
+                }
             }
         }
     }
     let future = ix.strings().get(b"__future__");
     let mut out = Vec::new();
     for f in 0..files {
-        if !info.included[f as usize] {
+        if !info.included[f as usize] || text_fixture(ix, f, explicit) {
             continue;
         }
         let view = ix.file_view(f);

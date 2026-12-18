@@ -203,14 +203,21 @@ Metric rules read a limit from `[thresholds]` and report values strictly above a
 
 ## Test code
 
-By default the complexity (PM1xx), coupling (PM2xx) and duplication (PM5xx) rules skip test code:
-files whose dotted module name has a `tests`, `test` or `testing` component (a directory so named
-below the import root, at any depth) or a private `_tests` / `_testing` one (test-support packages
-shipped inside a library, such as `pandas/_testing`), or whose name is `test_*.py`, `*_test.py` or
-`conftest.py`.
-Long test functions, large test classes and repeated test setup are normal and would drown the
-findings about the code under test. Set `analysis.include-tests-in-metrics = true` to report them
-too. Dead code (PM4xx) and import cycles / contracts (PM3xx) always cover tests.
+Test code includes files in `tests`, `test`, `testing`, `_tests`, `_testing`, `integration_tests`
+and `integration-tests` anywhere under the project root. The same dotted module components
+count, as do file stems matching `test_*`, `*_test`, `conftest`, `integrate_test_*` or
+`integration_test_*`. In these files test roots include functions and methods starting with
+`test`, `integrate_test_` or `integration_test_`.
+
+Complexity (PM1xx), coupling (PM2xx) and duplication (PM5xx) skip test findings by default.
+Set `analysis.include-tests-in-metrics = true` to include them. Imports still count for
+cycles and contracts (PM3xx). Dead code and unused imports (PM4xx) include tests by default.
+Use `--production-only` or `analysis.production-only = true` to omit test findings and test
+evidence from PM4xx. Review the reported test callers and importers before removing code.
+
+PM405 skips text snippets in `test-examples/`. It still checks files with a main guard,
+module-level call, shebang or executable permissions. Name the file or fixture directory
+explicitly on the command line to check its imports.
 
 ## Symbols
 

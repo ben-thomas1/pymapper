@@ -328,7 +328,7 @@ impl Setup {
             None => None,
         };
         let show_modes = matches!(config.output_format, OutputFormat::Llm | OutputFormat::Human);
-        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), scope, fps, describe_modes || show_modes)?;
+        let (mut findings, dead, modes) = analyse(config, engine, input, coverage.as_ref(), &self.loaded.scope, fps, describe_modes || show_modes)?;
         let hygiene = input.roots.filter(|_| engine.should_run(Pass::Deps))
             .map(|roots| Hygiene::analyse(self, input, roots, &mut findings));
         let decls = hygiene.as_ref().map(|h| &h.decls);
@@ -891,12 +891,13 @@ fn analyse(
             }
         }
         let matcher = config.entrypoint_matcher();
-        let scripts: Vec<&[u8]> = p.units.all_scripts().iter().map(|s| s.as_bytes()).collect();
-        let opts = DeadCodeOptions::from_config(config, &matcher, Some(p.units), &scripts)
+        let scripts = DeadCodeOptions::project_scripts(config, p.units);
+        let mut opts = DeadCodeOptions::from_config(config, &matcher, Some(p.units), &scripts)
             .with_config_evidence(p.config_evidence)
             .with_coverage(coverage);
+        opts.explicit = scope;
         let dc = timing::time("deadcode", || deadcode::analyse(ix, imp, calls, &opts, engine, &mut out));
-        warn_no_entry_points(&dc, p.units, scope);
+        warn_no_entry_points(&dc, p.units, scope, config.analysis.production_only);
         for (key, pattern) in matcher.unmatched() {
             warn(format_args!(
                 "entrypoint pattern `{pattern}` (`entrypoints.{key}`) matches nothing in the project{}",
@@ -909,6 +910,9 @@ fn analyse(
                 let dir = p.units.dir(u).strip_prefix(p.units.dir(0)).unwrap_or(p.units.dir(u));
                 let mut line = if dir.as_os_str().is_empty() { String::from(".: ") } else { format!("{}: ", dir.display()) };
                 m.describe(ix, p.units, p.units.dir(0), u, &mut line);
+                if config.analysis.production_only {
+                    line.push_str(" (production only)");
+                }
                 modes.push(line);
             }
         }
@@ -924,13 +928,14 @@ fn analyse(
 /// Warns once per application-mode unit without any entry point (every definition in it looks
 /// unused), or once for the project when the mode is forced and no unit has one. With
 /// positional paths, only units overlapping them are mentioned.
-fn warn_no_entry_points(dc: &DeadCode, units: &ProjectUnits, scope: &[PathBuf]) {
+fn warn_no_entry_points(dc: &DeadCode, units: &ProjectUnits, scope: &[PathBuf], production_only: bool) {
     let modes = dc.modes();
     let affected = dc.units_without_entry_points().count();
     let with_files = (0..modes.units()).filter(|&u| dc.unit_flags(u) & unit_flags::FILES != 0).count();
     let warn_unit = |dir: &Path| {
+        let entries = if production_only { "or entrypoint rules, tests excluded" } else { "entrypoint rules or tests" };
         warn(format_args!(
-            "no entry points found in {} (no __main__ guard, [project.scripts], entrypoint rules or tests); \
+            "no entry points found in {} (no __main__ guard, [project.scripts], {entries}); \
              every definition will look unused. Consider --mode library or [entrypoints]",
             dir.display()
         ))

@@ -96,6 +96,8 @@ const POSSIBLE: u8 = 2;
 /// The def-level graph: calls, overrides, members, siblings and child seeds.
 pub(super) struct DefGraph<'a> {
     pub ix: &'a Index,
+    /// Test files have no outgoing edges in production-only review.
+    pub excluded: &'a [bool],
     pub resolved: &'a ResolvedCalls,
     /// Calls, decorators and mixed value references. The strongest edge wins.
     pub calls: Graph,
@@ -109,7 +111,7 @@ pub(super) struct DefGraph<'a> {
 
 impl<'a> DefGraph<'a> {
     /// The call and override graphs of `calls` (seeds and siblings are filled by `seeds`).
-    pub fn new(ix: &'a Index, calls: &'a ResolvedCalls, imp: &Imports, fallback: bool) -> DefGraph<'a> {
+    pub fn new(ix: &'a Index, calls: &'a ResolvedCalls, imp: &Imports, fallback: bool, excluded: &'a [bool]) -> DefGraph<'a> {
         let n = ix.node_count();
         let reads = if fallback { calls.value_reads(ix, imp) } else { Vec::new() };
         let edges = calls.edges();
@@ -122,12 +124,18 @@ impl<'a> DefGraph<'a> {
         let over = Graph::build(n, || edges.iter().filter(|e| e.reason == Reason::Override).map(|e| (e.src, e.dst)));
         DefGraph {
             ix,
+            excluded,
             resolved: calls,
             calls: cg,
             over,
             seed: vec![0; n as usize],
             siblings: FxHashMap::default(),
         }
+    }
+
+    #[inline]
+    pub fn excluded(&self, v: NodeId) -> bool {
+        !self.excluded.is_empty() && self.ix.file(v).is_some_and(|f| self.excluded[f as usize])
     }
 
     /// Heap bytes (capacity) of the graphs and seeds.
@@ -138,6 +146,9 @@ impl<'a> DefGraph<'a> {
 
 impl Expand for DefGraph<'_> {
     fn expand(&self, lv: &mut Levels, v: u32, l: u8) {
+        if self.excluded(v) {
+            return;
+        }
         let ix = self.ix;
         let o = lv.origin[v as usize];
         let fwd = self.calls.forward();

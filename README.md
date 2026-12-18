@@ -128,6 +128,7 @@ max-mccabe = 12
 
 [tool.pymapper.analysis]
 include-tests-in-metrics = false     # PM1xx / PM2xx / PM5xx skip test code by default
+production-only = false              # PM4xx counts calls and other uses from tests by default
 
 [[tool.pymapper.contracts]]
 name = "architecture"
@@ -193,10 +194,13 @@ also suppresses PM405 (unused import); other `noqa` codes are ignored. Malformed
 Each rule's explanation, thresholds, cost class and confidence model:
 [`docs/rules.md`](docs/rules.md).
 
-Metric rules (PM1xx, PM2xx) and duplication (PM5xx) skip test code by default (`tests/`, `test/`,
-`testing/`, `_tests/`, `_testing/` directories, `test_*.py`, `*_test.py`, `conftest.py`); set
-`analysis.include-tests-in-metrics = true` to include it. Dead code and cycles always cover
-tests. Function and module lengths (PM104, PM107) do not count docstrings. JSON output carries
+Metric rules (PM1xx, PM2xx) and duplication (PM5xx) skip [test code](docs/rules.md#test-code)
+by default, including `integration_tests/`. Set `analysis.include-tests-in-metrics = true`
+to include it. A resolved call from a reachable test keeps its target live.
+Run `pymapper check --select PM4 --production-only` to review production uses separately.
+Tests still participate in cycle checks and project queries.
+
+Function and module lengths (PM104, PM107) do not count docstrings. JSON output carries
 structured fields (`id`, `fix`, `end_line`, `value` / `threshold`, the cycle's members, the other
 copy of a duplicate): see [`docs/cli.md`](docs/cli.md#output-formats).
 

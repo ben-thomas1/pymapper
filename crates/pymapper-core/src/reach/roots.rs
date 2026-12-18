@@ -3,7 +3,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use crate::analysis::testfiles::is_test_file;
+use crate::analysis::testfiles::{integration_test, is_excluded, is_test_file};
 use crate::config::{EntrypointMatcher, Mode};
 use crate::extract::facts::{DefKind, FileView, def_flags, file_flags, import_flags};
 use crate::index::{FileId, Index, NodeId, NodeKind};
@@ -45,11 +45,14 @@ pub struct RootOptions<'a> {
     pub modules: bool,
     /// `__main__` guards and `__main__` modules.
     pub main: bool,
-    /// Test files ([`is_test_file`]) and in them functions and methods named `test*`, classes named
+    /// Test files ([`is_test_file`]) and in them functions and methods named `test*`,
+    /// `integrate_test_*` or `integration_test_*`, classes named
     /// `Test*`, unittest / pytest hooks, and every module-level function of `conftest.py`
     /// (fixtures and hooks are found by name). Deliberately lenient: `test*` methods of any
     /// class of a test file are roots, not only of `Test*` / `unittest.TestCase` classes.
     pub tests: bool,
+    /// Omit entire files as root sources, including module bodies and public re-exports.
+    pub excluded: &'a [bool],
     /// Library mode: the public API is live (see [`roots`]); with `modes`, only in the files
     /// of library-mode units.
     pub public_api: bool,
@@ -71,6 +74,7 @@ impl RootOptions<'_> {
             modules: true,
             main: true,
             tests: true,
+            excluded: &[],
             public_api: false,
             modes: None,
             entrypoints: None,
@@ -84,8 +88,8 @@ impl RootOptions<'_> {
     }
 
     #[inline]
-    fn includes(&self, o: Origin) -> bool {
-        self.origins & (1 << o as u8) != 0
+    fn includes(&self, ix: &Index, f: FileId) -> bool {
+        self.origins & (1 << ix.file_origin(f) as u8) != 0 && !is_excluded(self.excluded, f)
     }
 }
 
@@ -562,7 +566,7 @@ pub fn roots(ix: &Index, imp: Option<&Imports>, calls: Option<&ResolvedCalls>, o
     let mut sc = Scratch::default();
     let matcher = opts.entrypoints.filter(|m| !m.is_empty());
     for f in 0..ix.file_count() {
-        if opts.includes(ix.file_origin(f)) {
+        if opts.includes(ix, f) {
             file_roots(ix, imp, f, opts, matcher, &mut set, &mut sc);
         }
     }
@@ -577,6 +581,9 @@ pub fn roots(ix: &Index, imp: Option<&Imports>, calls: Option<&ResolvedCalls>, o
         sc.buf.extend(target.iter().copied().filter(|c| !c.is_ascii_whitespace()));
         match script_target(ix, imp, &sc.buf) {
             Some((m, v)) => {
+                if [m, v].iter().any(|&n| ix.file(n).is_some_and(|f| is_excluded(opts.excluded, f))) {
+                    continue;
+                }
                 set.add(m, root_kind::SCRIPT);
                 set.add(v, root_kind::SCRIPT);
                 if let Some(f) = ix.file(v) {
@@ -713,6 +720,7 @@ fn file_roots(
                 DefKind::Function => {
                     (at_module || in_class)
                         && (name.starts_with(b"test")
+                            || integration_test(name)
                             || TEST_HOOKS.contains(&name)
                             || (at_module && (conftest || name.starts_with(b"pytest_")))
                             || is_fixture(ix, &view, d as u32, defs.decorators_len[row]))
@@ -767,6 +775,7 @@ fn file_roots(
             if imp.flags(row) & res_flags::EXPORTED != 0
                 && let Some(t) = imp.target(row)
                 && ix.kind(t) != NodeKind::Distribution
+                && !ix.file(t).is_some_and(|f| is_excluded(opts.excluded, f))
             {
                 set.add(t, root_kind::PUBLIC);
             }
@@ -866,7 +875,7 @@ fn base_roots(
     }
     for c in 0..cl.len() {
         let v = cl.node(c);
-        if !ix.file(v).is_some_and(|f| opts.includes(ix.file_origin(f))) {
+        if !ix.file(v).is_some_and(|f| opts.includes(ix, f)) {
             continue;
         }
         let live = hit[c as usize] & WRITTEN_BASE != 0 || cl.mro(c).iter().skip(1).any(|&a| hit[a as usize] != 0);

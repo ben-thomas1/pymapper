@@ -35,9 +35,10 @@ With `analysis.name-fallback`, 10 when the name occurs in its own file or in a f
 it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name \
 is both called and passed as a value, the value reference carries the confidence of the scope \
 that reads it, with a minimum score of 10. Recursion alone does not establish use. Every \
-first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test \
-code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is \
-not dead). Callees inherit the confidence of such callers. With a coverage report \
+first-party `.py` file counts by default. A resolved certain or likely call from a reachable test \
+keeps the definition live. A name mentioned only in tests scores 10 or 50 with the reason \
+`used-only-in-tests`. Use `--production-only` to disregard test evidence. Callees inherit the \
+confidence of their callers. With a coverage report \
 (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the \
 doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason \
 `never-executed`). `check` reports findings at or above `min-confidence` (default 80).";
@@ -49,7 +50,7 @@ reached only through `possible` calls or when its name occurs in another file (f
 40 for a module outside any regular package (it \
 may be run as a script) and for modules imported only from such modules. With a coverage report, a \
 module that was imported is never reported and the doubt of one that never was is divided by 3 \
-(40 becomes 80; reason `never-executed`).";
+(40 becomes 80; reason `never-executed`). Use `--production-only` to disregard test importers.";
 
 /// Wordings of PM401-PM403, indexed by the `USE_*` phrase constants. Name the strongest
 /// evidence we have, with the full set exposed through the finding’s reason flags.
@@ -73,6 +74,7 @@ const USE: &[&str] = &[
     "has no resolved callers (name appears only in tests)",
     "is referenced as a value in reachable code",
     "inherits evidence of use from another symbol",
+    "may be unused in production (resolved test caller excluded)",
 ];
 /// Wordings of PM404, indexed by the `IMP_*` phrase constants.
 const IMPORTED: &[&str] = &[
@@ -84,6 +86,7 @@ const IMPORTED: &[&str] = &[
     "is not imported (may be run as a script)",
     "is not imported (name appears in a config file)",
     "is not imported (name appears only in tests)",
+    "may be unused in production (test importer excluded)",
 ];
 
 /// Phrase argument: nothing refers to the definition (no call, decorator, import or subclass;
@@ -110,6 +113,7 @@ pub const USE_CONFIG_LINKED: u32 = 15;
 pub const USE_TESTS: u32 = 16;
 pub const USE_VALUE: u32 = 17;
 pub const USE_INHERITED: u32 = 18;
+pub const USE_TEST_CALLER: u32 = 19;
 
 /// PM404 phrases (see [`IMPORTED`]).
 pub const IMP_NEVER: u32 = 0;
@@ -120,6 +124,7 @@ pub const IMP_POSSIBLE: u32 = 4;
 pub const IMP_SCRIPT_LIKE: u32 = 5;
 pub const IMP_CONFIG_NAME: u32 = 6;
 pub const IMP_TESTS: u32 = 7;
+pub const IMP_TEST_IMPORTER: u32 = 8;
 
 /// Confidence reasons of PM401-PM405 findings ([`super::Finding::reasons`] bits).
 pub mod reason {
@@ -181,6 +186,10 @@ pub mod reason {
     pub const DYNAMIC_EXPORTS: u32 = 1 << 27;
     /// Its name ends with the literal suffix of a computed attribute lookup.
     pub const GETATTR_SUFFIX: u32 = 1 << 28;
+    /// Production-only review set aside a resolved call from a test.
+    pub const TEST_CALLER: u32 = 1 << 29;
+    /// Production-only review set aside an import from a test.
+    pub const TEST_IMPORTER: u32 = 1 << 30;
 
     /// What a confidence reason means (the names `check` prints).
     pub fn description(name: &str) -> &'static str {
@@ -210,10 +219,12 @@ pub mod reason {
             "type-checking-import" => "under `if TYPE_CHECKING:`",
             "conditional-import" => "a conditional import",
             "external-override" => "overrides a method of a third-party or stdlib base class",
-            "used-only-in-tests" => "its name occurs only in test code (test-only API)",
+            "used-only-in-tests" => "only test code provides weak name evidence",
             "never-executed" => "the coverage report lists its code as unexecuted",
             "value-reference" => "reachable code also reads the name as a value (for example a callback)",
             "dynamic-exports" => "the module computes __all__ and may export this import",
+            "test-caller" => "a test calls it through a certain or likely edge excluded from production review",
+            "test-importer" => "a test imports this module, excluded from production review",
             _ => "",
         }
     }
@@ -249,6 +260,8 @@ pub mod reason {
         "value-reference",
         "dynamic-exports",
         "getattr-suffix",
+        "test-caller",
+        "test-importer",
     ];
 }
 
@@ -345,7 +358,10 @@ when another module imports the name from here or accesses it as `module.name`. 
 parameter or simple reassignment, an unrelated attribute, a docstring or printed string does \
 not count as a read. Quoted annotations and literal lookups can still supply evidence. Imports listed \
 in `__all__` (including public names selected from `dir()`), the `import x as x` idiom, `__init__.py` re-exports in library mode, star \
-imports, `__future__` imports and `try`/`except ImportError` fallbacks are kept.\n\n\
+imports, `__future__` imports and `try`/`except ImportError` fallbacks are kept. \
+`--production-only` excludes test files as consumers. PM405 skips text snippets in `test-examples/` \
+unless you request them directly. Scripts with a main guard, module-level call, shebang or executable \
+permissions are still checked.\n\n\
 Fix: delete the import, or add the name to `__all__` if it is part of the module's API.",
         fix: "delete the import of `{0}`, or add `{0}` to `__all__` if it is part of the module's API",
         severity: Severity::Warning,

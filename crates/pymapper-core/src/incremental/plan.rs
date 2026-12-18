@@ -75,7 +75,7 @@ pub(super) fn plan<P: AsRef<Path>>(old: &Index, new: &Inputs, changed: &[P]) -> 
             .expect("a subset of the paths of a valid `Inputs` fits a path list");
         src.push(Src::Fresh(j));
     }
-    let same_meta = same_meta && old.groups() == new.groups();
+    let same_meta = same_meta && old.groups() == new.groups() && old.project_root() == new.project_root;
     let noop = same_meta && fresh.is_empty();
     Plan { src, fresh, old_of, new_of, same_meta, noop }
 }
