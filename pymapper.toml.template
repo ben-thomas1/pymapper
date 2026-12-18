@@ -412,9 +412,9 @@
 #   kind                - "layers", "forbidden" or "independence" (required).
 #   allow-type-checking - exempt `if TYPE_CHECKING:` imports (default true).
 #   transitive          - also forbid indirect imports through other modules (default false).
-#                         cost: O(V + E) per contract instead of O(E); a `layers`
-#                         contract with `containers` costs O(V + E) and 4 bytes per module
-#                         for each container.
+#                         Each search is linear in modules and imports. Layers use a search
+#                         per container and an additional one per independent sibling layer.
+#                         Witnesses display up to 32 intermediate modules.
 #   ignore-imports      - exempt edges, "importer -> imported", including intermediate hops
 #                         in transitive contracts. `*` matches exactly one segment, `**` zero
 #                         or more, so "a.**" also matches "a" itself (default []).
@@ -455,6 +455,6 @@
 #   kind = "independence"
 #   modules = ["myapp.plugins.a", "myapp.plugins.b", "myapp.plugins.c"]
 
-# cost: O(import edges) per contract (O(V + E) with `transitive`, per container for `layers`
-#       with `containers`). Measured on a 17M-LOC venv: 4 contracts (one covering every
-#       module) in 5 ms, 24 ms with `transitive` (most of it building the import graph).
+# A required source, independence entry or uncontained layer with no matching module
+# makes an enabled check exit 2. Container-specific layers may be absent. Forbidden
+# targets can refer to external packages even when their source is not loaded.
