@@ -717,6 +717,8 @@ pub struct Config {
     pub baseline: Option<PathBuf>,
     /// Framework presets, deduplicated, in the order given.
     pub presets: Vec<Preset>,
+    /// Infer framework conventions from each unit's declared dependencies.
+    pub auto_presets: bool,
     /// Rule selection.
     pub rules: RuleConfig,
     /// Per-rule thresholds.
@@ -755,6 +757,7 @@ impl Config {
             preview: false,
             baseline: None,
             presets: Vec::new(),
+            auto_presets: true,
             rules: RuleConfig::default(),
             thresholds: Thresholds::default(),
             entrypoints: EntrypointConfig::default(),

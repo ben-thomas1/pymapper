@@ -49,6 +49,7 @@ mod hygiene_tests;
 mod tests;
 
 pub use declared::{DeclStatus, DeclaredDep, Declarations, DepKind, UnitDecl, parse_requirement, toml_suppressions};
+pub(crate) use declared::framework_presets;
 pub use hygiene::{HygieneContext, HygieneCtx, HygieneRules, HygieneStats, analyse as hygiene, is_private};
 pub use names::Mapping;
 pub use report::{DepRow, DepsReport, ReportOptions};

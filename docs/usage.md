@@ -121,7 +121,9 @@ pymapper -C tests/shop check app.py --select deadcode --confidence 0 --preset fl
 
 The second command also reports `list_users` and `health_check` at confidence
 40. The Flask preset recognises `@app.route`, leaving only `dead_endpoint`.
-Choose presets that reflect the actual project. Verify candidates against
+This fixture has no Flask dependency. In a unit declaring Flask, an imported
+Flask app or blueprint also enables route detection automatically. Confirm
+the inferred presets with `--stats`. Verify candidates against
 framework configuration, callbacks, dynamic references and runtime tests.
 
 ## Trace a change across files

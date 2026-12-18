@@ -911,6 +911,16 @@ fn analyse(
                 let dir = p.units.dir(u).strip_prefix(p.units.dir(0)).unwrap_or(p.units.dir(u));
                 let mut line = if dir.as_os_str().is_empty() { String::from(".: ") } else { format!("{}: ", dir.display()) };
                 m.describe(ix, p.units, p.units.dir(0), u, &mut line);
+                if config.auto_presets {
+                    let presets: Vec<_> = p.units.presets(u).iter()
+                        .filter(|&&p| !config.analysis.production_only || p != pymapper_core::config::Preset::Pytest)
+                        .map(|p| p.as_str()).collect();
+                    if !presets.is_empty() {
+                        line.push_str(" (auto presets ");
+                        line.push_str(&presets.join(", "));
+                        line.push(')');
+                    }
+                }
                 if config.analysis.production_only {
                     line.push_str(" (production only)");
                 }

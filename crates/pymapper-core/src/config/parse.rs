@@ -44,6 +44,7 @@ pub(super) const ROOT_KEYS: &[&str] = &[
     "preview",
     "baseline",
     "presets",
+    "auto-presets",
     "rules",
     "thresholds",
     "entrypoints",
@@ -476,6 +477,7 @@ fn apply_root(cx: &mut Ctx<'_, '_>, t: &DeTable<'_>, cfg: &mut Config) {
             "limit" => set(&mut cfg.limit, cx.u32(key, v, 0, u32::MAX)),
             "min-confidence" => set(&mut cfg.min_confidence, cx.u32(key, v, 0, 100).map(|n| n as u8)),
             "baseline" => set(&mut cfg.baseline, cx.path(key, v).map(Some)),
+            "auto-presets" => set(&mut cfg.auto_presets, cx.bool(key, v)),
             "presets" => {
                 if let Some(list) = cx.list(key, v, "an array of preset names", |cx, p, item| cx.name::<Preset>(p, item)) {
                     let mut presets = Vec::with_capacity(list.len());
