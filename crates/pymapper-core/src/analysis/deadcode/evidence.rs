@@ -756,3 +756,63 @@ fn aliased_imports(
         }
     }
 }
+
+/// A configuration path selecting a module-level import. Retain the spelling
+/// as a hash so explain can locate the hit without retaining settings.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ConfigRef {
+    pub owner: NodeId,
+    pub target: NodeId,
+    pub hash: u32,
+}
+
+pub(super) fn config_exports(ix: &Index, imp: &Imports, cfg: &ConfigEvidence, info: &mut super::seeds::FileInfo) -> Vec<ConfigRef> {
+    use crate::extract::facts::import_flags;
+    use crate::resolve::Global;
+
+    let mut out = Vec::new();
+    let keys: crate::intern::FxHashSet<u32> = (0..cfg.files()).flat_map(|k| cfg.file(k).iter().copied()).collect();
+    if keys.is_empty() {
+        return out;
+    }
+    let imports = &ix.facts().imports;
+    let mut path = Vec::new();
+    for file in 0..ix.file_count() {
+        if !info.included[file as usize] {
+            continue;
+        }
+        path.clear();
+        path.extend_from_slice(ix.str(ix.file_module(file)));
+        path.push(b'.');
+        let prefix = path.len();
+        for row in ix.file_facts(file).imports.range() {
+            if imports.scope[row] != 0 || imports.flags[row] & import_flags::TYPE_CHECKING != 0 {
+                continue;
+            }
+            let Some(name) = imports.alias[row].or(imports.name[row]) else { continue };
+            if !keys.contains(&evidence_hash(ix.str(name))) || imp.global_import(file, name) != Some(row as u32) {
+                continue;
+            }
+            path.truncate(prefix);
+            path.extend_from_slice(ix.str(name));
+            let hash = evidence_hash(&path);
+            if !keys.contains(&hash) {
+                continue;
+            }
+            let bindings = &ix.facts().bindings;
+            if ix.file_facts(file).bindings.range().any(|i| bindings.scope[i] == 0 && bindings.target_len[i] == 1
+                && bindings.target[i] == name && bindings.line[i] >= imports.line[row]
+                && bindings.flags[i] & (crate::extract::facts::binding_flags::TYPE_CHECKING | crate::extract::facts::binding_flags::CONDITIONAL) == 0)
+            {
+                continue;
+            }
+            if let Global::Def(target) | Global::Module(target) = imp.bound_by(ix, row)
+                && ix.file(target).is_some_and(|f| info.included[f as usize])
+            {
+                out.push(ConfigRef { owner: ix.file_node(file), target, hash });
+                info.referenced_imports.push(row as u32);
+            }
+        }
+    }
+    out
+}

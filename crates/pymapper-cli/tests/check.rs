@@ -156,6 +156,26 @@ fn add_tangled(p: &Project, text: &str) {
 }
 
 #[test]
+fn configured_reexport_reaches_the_implementation_and_retains_the_evidence_site() {
+    let p = Project::new("reexport");
+    p.file("app.py", "if __name__=='__main__': pass\n")
+        .file("pkg/__init__.py", "from .bridge import build as start\n")
+        .file("pkg/bridge.py", "from .impl import build\n")
+        .file("pkg/impl.py", "def build(): pass\n")
+        .file("pkg/unused.py", "def build(): pass\n")
+        .file("job.yaml", "secret: confidential\n_target_: pkg.start\n");
+    let check = || p.check(&["--select", "PM404", "--mode", "application"]);
+    let out = check().stdout;
+    assert!(out.contains("pkg.unused") && !out.contains("pkg.impl") && !out.contains("pkg.bridge"), "{out}");
+    let out = Command::new(env!("CARGO_BIN_EXE_pymapper")).current_dir(&p.dir).env_remove("VIRTUAL_ENV")
+        .args(["explain", "pkg.impl:build", "--select", "PM4", "--mode", "application"]).output().expect("explain");
+    let text = String::from_utf8(out.stdout).expect("utf8");
+    assert!(out.status.success() && text.contains("job.yaml:2") && !text.contains("confidential"), "{text}");
+    p.file("pkg/__init__.py", "from .bridge import build as start\nstart = None\n");
+    assert!(check().stdout.contains("pkg.impl"));
+}
+
+#[test]
 fn notebook_evidence_uses_code_only_and_invalidates_on_edits() {
     let p = Project::new("cells");
     p.file("app.py", "if __name__ == '__main__': pass\n")

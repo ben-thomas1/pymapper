@@ -45,7 +45,7 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
     let files = ix.file_count();
     // Rows another import resolves through (re-exports), and files someone star-imports.
     let mut reexported = BitSet::new(rows);
-    for &row in &info.dict_imports {
+    for &row in &info.referenced_imports {
         reexported.insert(row);
     }
     let mut starred = BitSet::new(files);

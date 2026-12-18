@@ -39,8 +39,8 @@ pub(super) struct FileInfo {
     pub included: Vec<bool>,
     /// The module namespace is inspected dynamically.
     pub dynamic: Vec<bool>,
-    /// Re-exported imports selected through an exact module dictionary key.
-    pub dict_imports: Vec<u32>,
+    /// Re-exported imports selected by a dictionary key or a configuration path.
+    pub referenced_imports: Vec<u32>,
 }
 
 /// Interned names the seed pass compares against.
@@ -114,7 +114,7 @@ fn dynamic_lookups(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, info: &mut F
         let mut i = row + 1;
         if i < end && d.kind[i] == DECL_DICT_KEY {
             if let Some(import) = owner.and_then(|v| ix.file(v)).and_then(|file| imp.global_import(file, d.name[i])) {
-                info.dict_imports.push(import);
+                info.referenced_imports.push(import);
             }
             return;
         }
@@ -246,7 +246,7 @@ pub(super) fn fill(
 ) -> FileInfo {
     let names = Names::new(ix, members);
     let files = ix.file_count();
-    let mut info = FileInfo { included: Vec::with_capacity(files as usize), dynamic: Vec::with_capacity(files as usize), dict_imports: Vec::new() };
+    let mut info = FileInfo { included: Vec::with_capacity(files as usize), dynamic: Vec::with_capacity(files as usize), referenced_imports: Vec::new() };
     let mut sc = Scratch::default();
     for f in 0..files {
         let inc = include(f);

@@ -565,6 +565,7 @@ pub struct DeadCode {
     /// Per unit: [`unit_flags`].
     unit_flags: Vec<u8>,
     stats: DeadCodeStats,
+    config_refs: Vec<evidence::ConfigRef>,
 }
 
 /// What a unit contains ([`DeadCode::unit_flags`]).
@@ -640,6 +641,13 @@ impl DeadCode {
         (0..self.modes.units()).filter(|&u| !self.modes.unit_is_library(u) && self.unit_flags(u) == unit_flags::FILES)
     }
 
+    /// Config paths selecting a re-export of this definition or module.
+    pub fn config_paths<'a>(&'a self, ix: &'a Index, v: NodeId) -> impl Iterator<Item = u32> + 'a {
+        self.config_refs.iter().filter(move |r| {
+            r.target == v || r.owner == v || ix.file(r.target).is_some_and(|f| ix.file_node(f) == v)
+        }).map(|r| r.hash)
+    }
+
     pub fn stats(&self) -> &DeadCodeStats {
         &self.stats
     }
@@ -653,6 +661,7 @@ impl DeadCode {
             + self.roots.heap_bytes()
             + self.modes.heap_bytes()
             + self.unit_flags.capacity()
+            + self.config_refs.capacity() * std::mem::size_of::<evidence::ConfigRef>()
     }
 }
 
@@ -732,11 +741,13 @@ pub(crate) fn run(
     let base = if library_units > 0 { RootOptions::library() } else { RootOptions::application() };
     let ropts = RootOptions { entrypoints: opts.entrypoints, scripts: opts.scripts, modes: Some(&modes), ..base };
     let roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
-    let (g, info) = timing::time("deadcode.graph", || {
+    let (g, mut info) = timing::time("deadcode.graph", || {
         let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback);
         let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| analysed_file(ix, f));
         (g, info)
     });
+    let config = opts.config.filter(|_| opts.name_fallback);
+    let config_refs = config.map(|cfg| evidence::config_exports(ix, imp, cfg, &mut info)).unwrap_or_default();
     let cov = opts.coverage.filter(|c| c.node_count() == ix.node_count());
     let mut lv = Levels::new(ix.node_count());
     let mut seeded = 0u64;
@@ -752,8 +763,17 @@ pub(crate) fn run(
                 }
             }
         }
+        for r in &config_refs {
+            lv.raise(r.target, level::REFERENCED, Why::ConfigRef);
+        }
         lv.run(&g);
         let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included);
+        for r in &config_refs {
+            mp.raise(r.owner, level::REFERENCED, Why::ConfigRef);
+            if let Some(f) = ix.file(r.target) {
+                mp.raise(ix.file_node(f), level::REFERENCED, Why::ConfigRef);
+            }
+        }
         if let Some(c) = cov {
             for v in c.executed_nodes() {
                 if !ix.kind(v).is_def() && mp.raise(v, level::LIVE, Why::Executed) {
@@ -784,7 +804,6 @@ pub(crate) fn run(
         };
         let keys: Vec<(u32, FileId)> = icands.iter().map(|c| (evidence_hash(ix.str(c.name)), c.file)).collect();
         {
-            let config = if opts.name_fallback { opts.config } else { None };
             let cands = evidence::Candidates { defs: &defs, modules: &mods, imports: &keys, config };
             let hits = evidence::scan(ix, imp, calls, &g.over, &evidence::sources(ix), &cands);
             stats.candidates = (defs.len() + mods.len() + keys.len()) as u64;
@@ -852,7 +871,7 @@ pub(crate) fn run(
     drop(g);
     stats.expansions = lv.expansions + mexp;
     stats.live = lv.live_count();
-    let mut dc = DeadCode { level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats };
+    let mut dc = DeadCode { level: lv.level, why: lv.why, origin: lv.origin, modules, roots, modes, unit_flags: uflags, stats, config_refs };
     timing::time("deadcode.findings", || {
         findings(ix, &info, &referenced, cov, &mut dc, emit, out);
         if emit.import {

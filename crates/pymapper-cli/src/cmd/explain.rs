@@ -387,6 +387,12 @@ fn explain_symbol(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, target: &str) {
         hits.len() - gated
     ));
     connectivity(cx, doc, v);
+    if let Some(dc) = cx.dead && (dc.config_paths(ix, v).next().is_some()
+        || dc.why(v) == pymapper_core::analysis::deadcode::Why::ConfigRef
+        || dc.module_why(v) == Some(pymapper_core::analysis::deadcode::Why::ConfigRef))
+    {
+        dead::config_reference(cx, doc, v);
+    }
     // One block per finding; the metric findings of one function render together.
     let mut done = vec![false; hits.len()];
     for k in 0..hits.len() {

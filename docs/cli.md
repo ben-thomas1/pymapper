@@ -163,6 +163,11 @@ reference through a callback, reordered notebook cells, plugin or native extensi
   or excluded lines are ignored with a warning. Other entries still apply.
   `--no-coverage` ignores a configured report.
 
+A qualified configuration value such as `_target_: pkg.start` can select a
+function imported or re-exported by `pkg/__init__.py`. Pymapper follows the
+module-level binding to its implementation. With PM4 enabled, `explain`
+can show the configuration file and line even if no finding remains.
+
 ### Dictionary lookups and registration
 
 Literal dictionary keys supply evidence for their own namespace. For

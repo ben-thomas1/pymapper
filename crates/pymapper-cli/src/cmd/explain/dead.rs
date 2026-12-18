@@ -126,8 +126,14 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
 }
 
 /// Locate a config hit only on request. Avoid echoing potentially sensitive settings.
-fn config_reference(cx: &Cx<'_>, doc: &mut Doc, owner: NodeId) {
-    let name = evidence_hash(cx.ix.name(owner));
+pub(super) fn config_reference(cx: &Cx<'_>, doc: &mut Doc, owner: NodeId) {
+    let mut paths: Vec<u32> = cx.dead.into_iter().flat_map(|dc| dc.config_paths(cx.ix, owner)).collect();
+    if !paths.is_empty() || cx.dead.is_some_and(|dc| dc.why(owner) == Why::ConfigRef || dc.module_why(owner) == Some(Why::ConfigRef)) {
+        paths.push(evidence_hash(cx.ix.qid_string(owner).replace(':', ".").as_bytes()));
+    }
+    if paths.is_empty() {
+        paths.push(evidence_hash(cx.ix.name(owner)));
+    }
     let linked = cx.dead.is_some_and(|dc| dc.why(owner) == Why::ConfigLinked);
     let module = cx.ix.file(owner).map(|f| evidence_hash(cx.ix.str(cx.ix.file_module(f))));
     let mut hashes = Vec::new();
@@ -144,7 +150,7 @@ fn config_reference(cx: &Cx<'_>, doc: &mut Doc, owner: NodeId) {
         for (i, line) in src.split(|&b| b == b'\n').enumerate() {
             hashes.clear();
             config_tokens(line, &mut hashes);
-            if hit.is_none() && hashes.contains(&name) {
+            if hit.is_none() && paths.iter().any(|h| hashes.contains(h)) {
                 hit = Some(i + 1);
             }
             matched |= module.is_some_and(|m| hashes.contains(&m));
