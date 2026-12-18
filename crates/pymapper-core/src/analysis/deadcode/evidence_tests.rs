@@ -576,6 +576,22 @@ fn shadowed_bindings_do_not_count_as_reads() {
 }
 
 #[test]
+fn public_native_wrapper_imports_can_be_part_of_the_library_api() {
+    let f = fx(&[
+        ("ssl.py", "from _ssl import HAS_ALPN, _hidden, replaced\nfrom math import sqrt\nreplaced = None\n"),
+        ("uuid.py", "__all__ = []\nfrom _uuid import generate_time_safe\n"),
+        ("consumer.py", "from _ssl import HAS_SSLv3\n"),
+    ]);
+    let (_, library) = collect(&f, &DeadCodeOptions { mode: Mode::Library, ..DeadCodeOptions::default() });
+    let (_, app) = collect(&f, &app_opts());
+    assert_eq!(find(&library, "ssl:HAS_ALPN").unwrap().conf, 70);
+    assert_eq!(find(&app, "ssl:HAS_ALPN").unwrap().conf, 100);
+    for name in ["ssl:_hidden", "ssl:replaced", "ssl:sqrt", "uuid:generate_time_safe", "consumer:HAS_SSLv3"] {
+        assert_eq!(find(&library, name).unwrap().conf, 100, "{name}");
+    }
+}
+
+#[test]
 fn imports_used_as_attributes_or_reexported_stay_live() {
     let f = fx(&[
         ("_internal.py", "__all__ = ['public']\ndef public(): pass\ndef leftover(): pass\n"),

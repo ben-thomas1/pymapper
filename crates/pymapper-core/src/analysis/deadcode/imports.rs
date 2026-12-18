@@ -10,7 +10,7 @@ use crate::extract::facts::{DECL_ATTRIBUTE, DECL_FRAME_NAME, DECL_GLOBAL_READ, D
 use crate::index::{FileId, Index, NONE, NodeId, NodeKind};
 use crate::intern::{FxHashMap, FxHashSet, Sym};
 use crate::reach::{BitSet, FileModes};
-use crate::resolve::{Global, Imports, res_flags};
+use crate::resolve::{Global, ImportStatus, Imports, res_flags};
 use crate::rules::dead_code::reason;
 
 /// An import that its own file does not use (yet to be checked against other files).
@@ -33,7 +33,7 @@ pub(super) mod penalty {
     pub const DYNAMIC_EXPORTS: u8 = 30;
     pub const STAR_IMPORTED: u8 = 40;
     pub const ELSEWHERE: u8 = 40;
-    pub const INIT_EXPORT: u8 = 30;
+    pub const REEXPORT: u8 = 30;
     pub const INIT: u8 = 20;
     pub const INIT_SUBMODULE: u8 = 20;
     pub const CONDITIONAL: u8 = 10;
@@ -139,7 +139,11 @@ pub(super) fn candidates(
         let unknown_exports = ff.has(file_flags::ALL_DYNAMIC) && !ff.has(file_flags::ALL_PUBLIC);
         let init = ix.kind(ix.file_node(f)) == NodeKind::Package;
         let library = modes.library(f);
-        for row in ix.file_facts(f).imports.range() {
+        // A public wrapper may expose names from its private stdlib extension
+        // by the implicit wildcard API, e.g. ssl.HAS_ALPN from _ssl.
+        let wrapper = library && !ff.has(file_flags::ALL_DEFINED) && !init;
+        let mut rebound = None;
+        for row in ff.imports.range() {
             let flags = st.flags[row];
             let rflags = imp.flags(row);
             if flags & (import_flags::STAR | import_flags::TRY_IMPORT_ERROR) != 0 || rflags & res_flags::TRY != 0 {
@@ -162,7 +166,7 @@ pub(super) fn candidates(
                 if library || idiom || imp.in_all(f, name) {
                     continue;
                 }
-                pen += penalty::INIT_EXPORT;
+                pen += penalty::REEXPORT;
                 why |= reason::INIT_REEXPORT;
             }
             if reexported.contains(row as u32) || flags & import_flags::NAME_USE != 0 {
@@ -173,6 +177,21 @@ pub(super) fn candidates(
                 && view.has_evidence(ix.str(name))
             {
                 continue;
+            }
+            if wrapper && from && st.scope[row] == 0 && st.level[row] == 0 && alias.is_none()
+                && !ix.str(name).starts_with(b"_") && imp.status(row) == ImportStatus::Stdlib
+                && matches!(module, [ext] if ix.str(*ext).strip_prefix(b"_") == Some(ix.str(ix.file_module(f))))
+                && imp.global_import(f, name) == Some(row as u32)
+            {
+                let replaced = rebound.get_or_insert_with(|| {
+                    let b = &ix.facts().bindings;
+                    ff.bindings.range().filter(|&r| b.scope[r] == 0 && b.target_len[r] == 1)
+                        .map(|r| b.target[r]).collect::<FxHashSet<_>>()
+                });
+                if !replaced.contains(&name) {
+                    pen += penalty::REEXPORT;
+                    why |= reason::EXPORTED;
+                }
             }
             if info.dynamic[f as usize] {
                 pen += penalty::DYNAMIC;
