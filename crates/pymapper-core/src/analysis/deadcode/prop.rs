@@ -119,7 +119,7 @@ impl<'a> DefGraph<'a> {
             let calls = edges.iter().filter(|e| e.reason != Reason::Override).map(|e| {
                 (e.src, e.dst, if e.conf <= Confidence::Likely { CALL } else { POSSIBLE })
             });
-            calls.chain(reads.iter().map(|&(s, d)| (s, d, READ)))
+            calls.chain(reads.iter().flatten().map(|&(s, d)| (s, d, READ)))
         });
         let over = Graph::build(n, || edges.iter().filter(|e| e.reason == Reason::Override).map(|e| (e.src, e.dst)));
         DefGraph {

@@ -331,18 +331,18 @@ impl ResolvedCalls {
         use crate::extract::facts::{DECL_DICTIONARY, DECL_GLOBAL_LOOKUP, DECL_LOOKUP, DECL_LOOKUP_CALL, DECL_LOOKUP_CHAIN};
         let tables = Tables::new(ix);
         let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
-        let mut loc = Locals::default();
         let d = &ix.facts().decls;
-        for f in 0..ix.file_count() {
+        let chunks = par_chunks(ix.file_count() as usize, |loc: &mut Locals, f, out: &mut Vec<_>| {
+            if ix.file_origin(f) != crate::roots::Origin::FirstParty { return; }
             for row in ix.file_facts(f).decls.range() {
                 match d.kind[row] {
                     DECL_LOOKUP | DECL_LOOKUP_CALL | DECL_DICTIONARY => {}
                     DECL_GLOBAL_LOOKUP => {
-                        visit(f, row, Some(ix.file_node(f)));
+                        out.push((f, row, Some(ix.file_node(f))));
                         continue;
                     }
                     DECL_LOOKUP_CHAIN => {
-                        visit(f, row, None);
+                        out.push((f, row, None));
                         continue;
                     }
                     _ => continue,
@@ -355,7 +355,7 @@ impl ResolvedCalls {
                 let receiver = if matches!(ix.str(name), b"self" | b"cls") {
                     cx.self_class(f, scope).map(|c| self.classes.node(c))
                 } else {
-                    match cx.name(&loc, f, scope, name, 0).val {
+                    match cx.name(loc, f, scope, name, 0).val {
                         Val::Module(m) => imp.modules().node(m),
                         Val::Def(v) if ix.kind(v) == NodeKind::Class => Some(v),
                         Val::Instance(c) => Some(self.classes.node(c)),
@@ -364,9 +364,12 @@ impl ResolvedCalls {
                 };
                 // An instance dictionary contains instance data, not every method.
                 if d.kind[row] != DECL_DICTIONARY || receiver.is_some_and(|v| matches!(ix.kind(v), NodeKind::Module | NodeKind::Package)) {
-                    visit(f, row, receiver);
+                    out.push((f, row, receiver));
                 }
             }
+        });
+        for (file, row, owner) in chunks.into_iter().flatten() {
+            visit(file, row, owner);
         }
     }
 
@@ -385,19 +388,17 @@ impl ResolvedCalls {
 
     /// Reads of local definitions, class bases and names called in this file. Reuse lexical lookup
     /// for bare names (including aliases and shadowing). A member read can
-    /// refer to a matching attribute called elsewhere in this file.
-    pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<(NodeId, NodeId)> {
+    /// refer to a matching attribute called elsewhere in this file. Keep the
+    /// per-chunk vectors in file order for both passes of graph construction.
+    pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<Vec<(NodeId, NodeId)>> {
         use crate::extract::facts::{DECL_ATTRIBUTE, DECL_DICTIONARY, DECL_DICT_KEY, DECL_GLOBAL_READ, DECL_RECEIVER, DECL_RESULT_RECEIVER, DECL_VALUE};
         let tables = Tables::new(ix);
         let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
-        let mut loc = Locals::default();
-        let mut members = Vec::new();
-        let mut out = Vec::new();
         let d = &ix.facts().decls;
-        for f in 0..ix.file_count() {
+        par_chunks(ix.file_count() as usize, |(loc, members): &mut (Locals, Vec<_>), f, out: &mut Vec<_>| {
             let ff = ix.file_facts(f);
             if ix.file_origin(f) != crate::roots::Origin::FirstParty {
-                continue;
+                return;
             }
             for row in ff.imports.range() {
                 if ix.facts().imports.load(row) == Some(crate::extract::facts::Load::Generated)
@@ -413,7 +414,7 @@ impl ResolvedCalls {
                 let name = d.name[r];
                 match d.kind[r] {
                     DECL_GLOBAL_READ => {
-                        if let Val::Def(dst) = cx.global(&loc, f, name, 0, false).val {
+                        if let Val::Def(dst) = cx.global(loc, f, name, 0, false).val {
                             out.push((src, dst));
                         }
                     }
@@ -421,9 +422,9 @@ impl ResolvedCalls {
                         if scope != 0 && !loc.is_for(f) {
                             loc.build(ix, f);
                         }
-                        let owner = cx.name(&loc, f, scope, d.name[r - 1], 0);
+                        let owner = cx.name(loc, f, scope, d.name[r - 1], 0);
                         if matches!(owner.val, Val::Module(_) | Val::Def(_))
-                            && let Val::Def(dst) = cx.attrs(&loc, owner, &[name], 0).val
+                            && let Val::Def(dst) = cx.attrs(loc, owner, &[name], 0).val
                         {
                             out.push((src, dst));
                         }
@@ -432,7 +433,7 @@ impl ResolvedCalls {
                         if scope != 0 && !loc.is_for(f) {
                             loc.build(ix, f);
                         }
-                        if let Val::Def(dst) = cx.name(&loc, f, scope, name, 0).val {
+                        if let Val::Def(dst) = cx.name(loc, f, scope, name, 0).val {
                             out.push((src, dst));
                         }
                     }
@@ -447,11 +448,11 @@ impl ResolvedCalls {
                                 _ => None,
                             };
                             let target = if d.kind[r - 1] == DECL_RESULT_RECEIVER {
-                                cx.result_attr(&loc, f, scope, base, &[name], None)
+                                cx.result_attr(loc, f, scope, base, &[name], None)
                             } else if let Some(c) = owner {
-                                cx.class_attr(&loc, c, name, Some(base) == cx.names.self_, 0, 0)
+                                cx.class_attr(loc, c, name, Some(base) == cx.names.self_, 0, 0)
                             } else {
-                                cx.chain(&loc, f, scope, &[base, name], 0)
+                                cx.chain(loc, f, scope, &[base, name], 0)
                             };
                             match target.val {
                                 Val::Def(dst) => {
@@ -487,8 +488,7 @@ impl ResolvedCalls {
                     _ => {}
                 }
             }
-        }
-        out
+        })
     }
 
     /// Outcome of call row `row` (store-absolute): the confidence of its best edge (or
