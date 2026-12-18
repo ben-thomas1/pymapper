@@ -207,6 +207,8 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_PLUGIN_TREE => "plugin_tree",
             _ if d.kind[i] == super::DECL_PLUGIN_PACKAGE => "plugin_package",
             _ if d.kind[i] == super::DECL_PLUGIN_SUBPACKAGES => "plugin_subpackages",
+            _ if d.kind[i] == super::DECL_PLUGIN_SIBLINGS => "plugin_siblings",
+            _ if d.kind[i] == super::DECL_PLUGIN_PREFIX => "plugin_prefix",
             _ if d.kind[i] == super::DECL_GLOBAL_READ => "global_read",
             _ if d.kind[i] == super::DECL_CONSTANT_ATTRIBUTE => "constant_attribute",
             _ if d.kind[i] == super::DECL_CONSTANT_RECEIVER => "constant_receiver",

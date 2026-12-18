@@ -534,6 +534,10 @@ pub const DECL_PASS_KEY: u8 = 29;
 pub const DECL_PASS_KEY_END: u8 = DECL_PASS_KEY + 8;
 /// Both the receiver and a computed key are forwarded explicitly.
 pub const DECL_PASS_BOTH: u8 = DECL_PASS_KEY_END;
+/// Relative imports of sibling Python files enumerated from dirname(__file__).
+pub const DECL_PLUGIN_SIBLINGS: u8 = 38;
+/// Explicit dotted loader prefix for the preceding package enumeration.
+pub const DECL_PLUGIN_PREFIX: u8 = 39;
 
 /// Plain ASCII upper case with at least one letter, excluding dunder names.
 pub fn constant_name(name: &[u8]) -> bool {
