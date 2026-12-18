@@ -576,6 +576,17 @@ fn auto_mode_ignores_helper_guards_and_records_why() {
 }
 
 #[test]
+fn explicit_imports_can_use_public_names_omitted_from_all() {
+    let f = fx(&[("api.py", "__all__ = ['listed']\ndef listed(): pass\ndef documented():\n    '''Public API.'''\n    pass\ndef _old(): pass\n")]);
+    let (dc, _) = collect(&f, &DeadCodeOptions { mode: Mode::Library, ..DeadCodeOptions::default() });
+    assert_eq!(dc.level(f.node("api:listed")), level::LIVE);
+    assert_eq!(dc.confidence(f.node("api:documented")), 70);
+    assert_eq!(dc.confidence(f.node("api:_old")), 100);
+    let (dc, _) = collect(&f, &app_opts());
+    assert_eq!(dc.confidence(f.node("api:documented")), 100);
+}
+
+#[test]
 fn reasons_and_wording_match_the_evidence() {
     let f = fx(&[
         (

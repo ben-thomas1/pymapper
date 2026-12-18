@@ -883,6 +883,13 @@ fn analyse(
         timing::time("coupling", || coupling::analyse(ix, imp, cg.as_ref(), engine, &mut out));
     }
     if let (true, Some(calls)) = (dead_code, &calls) {
+        if config.mode == pymapper_core::config::Mode::Auto {
+            for (dir, _) in &config.unit_modes {
+                if p.units.unit_at(dir).is_none() {
+                    warn(format_args!("`unit-modes` directory `{}` matches no project unit", dir.display()));
+                }
+            }
+        }
         let matcher = config.entrypoint_matcher();
         let scripts: Vec<&[u8]> = p.units.all_scripts().iter().map(|s| s.as_bytes()).collect();
         let opts = DeadCodeOptions::from_config(config, &matcher, Some(p.units), &scripts)

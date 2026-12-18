@@ -22,18 +22,10 @@
 //!
 //! # Modes and project units
 //!
-//! Library vs application mode (design (e)) is decided per file through its project unit
-//! ([`ProjectUnits`]: the root and every directory below it with a `pyproject.toml`; a file
-//! belongs to its nearest unit). `mode = "auto"` resolves each unit on its own ([`FileModes`]):
-//! application when its `pyproject.toml` declares commands (`[project.scripts]` /
-//! `gui-scripts`; plugin entry-point groups are roots but libraries declare them too) or one of
-//! its files is a *plausible* entry point: a `__main__` module or `__main__` guard outside test
-//! paths ([`crate::analysis::testfiles::is_test_file`]), private paths (a segment with a
-//! leading `_`) and helper directories (`scripts`, `tools`, `examples`, `docs`, `benchmarks`)
-//! ([`crate::reach::plausible_entry`]). Ignored guards are still roots (code under a real guard
-//! runs). The deciding evidence is kept per unit ([`crate::reach::ModeReason`],
-//! [`FileModes::describe`]; `check --stats` prints one line per unit). A forced mode applies to
-//! every unit. Everything
+//! Each file belongs to its nearest project unit. Auto mode uses commands,
+//! launchers and explicit package APIs to decide each unit's mode, with exact
+//! directory overrides from `unit-modes`. A global explicit mode wins. Ignored
+//! guards remain roots. [`FileModes::describe`] reports the evidence. Everything
 //! that differs between the modes (public-API roots, library-public / API-method / star-export
 //! seeds, application-mode exported seeds, the `__init__` re-export rule of PM405) looks at the
 //! mode of the file at hand: one unit id per file and one flag per unit, no per-def lookup.
@@ -67,7 +59,8 @@
 //! | class -> a method overriding a method of a third-party / stdlib class in some first-party class's MRO (framework hook; mixins included) | level of the class |
 //! | class -> a method matching an entrypoint `members` rule (pydantic validators) | level of the class |
 //! | application mode: module -> defs listed in `__all__` or re-exported | min(module, [`level::EXPORTED`]) |
-//! | library mode: scope -> public defs that are not roots (private modules, outside `__all__`) | min(scope, [`level::LIBRARY_PUBLIC`]) |
+//! | library mode: scope -> public defs in private modules | min(scope, [`level::LIBRARY_PUBLIC`]) |
+//! | library mode: scope -> public names omitted from a public module's `__all__` | min(scope, [`level::IMPORTABLE`]) |
 //! | library mode: class -> its public methods (instances returned by the API reach callers) | min(class, [`level::API_METHOD`]) |
 //! | library mode: module -> public defs a public module re-exports with `from m import *` | level of the module |
 //! | name fallback: its full dotted path (`pkg.mod.f`, `pkg.mod:f`, prefixes included) is a string literal of a first-party file, or occurs in a config file | [`level::REFERENCED`] |
@@ -230,6 +223,7 @@ mod test_code_tests;
 mod tests;
 
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 
 use crate::config::{EntrypointMatcher, Mode};
 use crate::extract::config::ConfigEvidence;
@@ -275,7 +269,9 @@ pub mod level {
     pub const EVIDENCE: u8 = 50;
     /// Defined in a module that uses dynamic access (`getattr`, `globals()`, ...).
     pub const DYNAMIC: u8 = 30;
-    /// Library mode: a public name that is not part of the public API roots.
+    /// Library mode: a public name omitted from a public module's wildcard exports.
+    pub const IMPORTABLE: u8 = 30;
+    /// Library mode: a public name in a private module.
     pub const LIBRARY_PUBLIC: u8 = 20;
     /// No evidence of use.
     pub const DEAD: u8 = 0;
@@ -360,10 +356,12 @@ pub enum Why {
     Value = 32,
     /// Its name ends with the constant suffix of a computed attribute lookup.
     DynamicSuffix = 33,
+    /// A public module still allows explicit imports outside `__all__`.
+    Importable = 34,
 }
 
 impl Why {
-    const ALL: [Why; 34] = [
+    const ALL: [Why; 35] = [
         Why::Dead,
         Why::Root,
         Why::Call,
@@ -398,6 +396,7 @@ impl Why {
         Why::Executed,
         Why::Value,
         Why::DynamicSuffix,
+        Why::Importable,
     ];
 
     #[inline]
@@ -417,6 +416,7 @@ impl Why {
             Why::Dynamic | Why::DynamicPrefix | Why::DynamicSuffix | Why::DynamicBase => level::DYNAMIC,
             Why::TestEvidence => level::EVIDENCE,
             Why::LibraryPublic => level::LIBRARY_PUBLIC,
+            Why::Importable => level::IMPORTABLE,
             _ => 0,
         }
     }
@@ -437,6 +437,7 @@ impl Why {
             Why::Dynamic => "dynamic",
             Why::Exported => "exported",
             Why::LibraryPublic => "library-public",
+            Why::Importable => "importable-public",
             Why::Linked => "linked",
             Why::Evidence => "evidence",
             Why::Import => "import",
@@ -467,6 +468,7 @@ pub struct DeadCodeOptions<'a> {
     /// Library vs application mode (`Auto` resolves per unit of `units`, or with
     /// [`is_library`] for the whole index without units).
     pub mode: Mode,
+    pub unit_modes: &'a [(PathBuf, Mode)],
     /// Project units ([`ProjectUnits`]): `mode = "auto"` is resolved per unit. `None`: one
     /// unit, with `scripts` as its script targets.
     pub units: Option<&'a ProjectUnits>,
@@ -485,7 +487,7 @@ pub struct DeadCodeOptions<'a> {
 
 impl Default for DeadCodeOptions<'_> {
     fn default() -> Self {
-        DeadCodeOptions { mode: Mode::Auto, units: None, name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None }
+        DeadCodeOptions { mode: Mode::Auto, unit_modes: &[], units: None, name_fallback: true, entrypoints: None, scripts: &[], config: None, coverage: None }
     }
 }
 
@@ -493,7 +495,7 @@ impl<'a> DeadCodeOptions<'a> {
     /// Options of `config` with its compiled entrypoint matcher, the project's units and the
     /// script targets of every unit (dropped when `entrypoints.project-scripts` is off).
     pub fn from_config(
-        config: &crate::config::Config,
+        config: &'a crate::config::Config,
         entrypoints: &'a EntrypointMatcher,
         units: Option<&'a ProjectUnits>,
         scripts: &'a [&'a [u8]],
@@ -501,6 +503,7 @@ impl<'a> DeadCodeOptions<'a> {
         let scripts = if config.entrypoints.project_scripts { scripts } else { &[] };
         DeadCodeOptions {
             mode: config.mode,
+            unit_modes: &config.unit_modes,
             units,
             name_fallback: config.analysis.name_fallback,
             entrypoints: Some(entrypoints),
@@ -721,7 +724,7 @@ pub(crate) fn run(
 ) -> DeadCode {
     let use_scripts = !opts.scripts.is_empty();
     let modes = match opts.units {
-        Some(u) => FileModes::resolve(ix, opts.mode, u, use_scripts),
+        Some(u) => FileModes::configured(ix, opts.mode, u, use_scripts, opts.unit_modes),
         None if opts.mode == Mode::Auto => FileModes::auto_single(ix, use_scripts),
         None => FileModes::uniform(is_library(ix, opts.mode, use_scripts), true),
     };
@@ -1013,7 +1016,7 @@ fn origin_reason(o: Why) -> (u32, u32) {
         Why::DynamicPrefix => (r::GETATTR_PREFIX, USE_DYNAMIC_PREFIX),
         Why::DynamicSuffix => (r::GETATTR_SUFFIX, USE_DYNAMIC_PREFIX),
         Why::Exported => (r::EXPORTED, USE_EXPORTED),
-        Why::LibraryPublic => (r::LIBRARY_PUBLIC_NOT_IN_ALL, USE_LIBRARY_PUBLIC),
+        Why::LibraryPublic | Why::Importable => (r::LIBRARY_PUBLIC_NOT_IN_ALL, USE_LIBRARY_PUBLIC),
         Why::ApiMethod => (r::LIBRARY_API_METHOD, USE_API_METHOD),
         Why::ConfigName => (r::CONFIG_REFERENCE, USE_CONFIG_NAME),
         Why::ConfigLinked | Why::ConfigRef => (r::CONFIG_REFERENCE, USE_CONFIG_LINKED),

@@ -140,21 +140,18 @@ Every option, its default and its cost: `pymapper config --template`
 
 ### Choosing a dead-code mode
 
-- `library`: public (non-underscore) names of public modules are API, hence live; only private
-  or unreachable internals are reported.
-- `application`: only what entry points reach is live: `__main__` modules and guards,
-  `[project.scripts]` / entry points, tests, `[entrypoints]` rules and presets.
-- `auto` (default): decided per package. Every directory with a `pyproject.toml` (the root and
-  nested monorepo packages) is a unit, and each file belongs to its nearest unit. A unit with
-  entry points of its own (`[project.scripts]` in its `pyproject.toml`, a plausible
-  `__main__` module or guard) is an application, any other a library. `__main__` guards in
-  tests, private modules (`_doctools.py`) and `scripts/`, `tools/`, `examples/`, `docs/`,
-  `benchmarks/` do not count (they are still roots). `check --stats` prints
-  `deadcode.units`, `deadcode.library`, `deadcode.application` and one `deadcode.mode` line
-  per unit with the deciding evidence, e.g.
-  `deadcode.mode apps/x: application ([project.scripts] in apps/x/pyproject.toml)`.
+- `library` protects public APIs. A public name omitted from a public module's
+  `__all__` can still be imported explicitly and scores at most 70 on that evidence.
+- `application` follows entry points, including scripts, main guards, tests and
+  configured framework hooks.
+- `auto` (default) chooses per project unit. Standalone scripts and package
+  launchers suggest applications. A library can publish a public package API
+  and still ship a CLI. Demo and test guards stay live without changing the
+  entire unit's mode. Inspect the deciding files with `check --select deadcode --stats`.
 
-Force one mode for every unit with `--mode application|library` or `mode = "..."`. An
+Use [`unit-modes`](docs/cli.md#choosing-the-mode-of-a-workspace-member) to override
+individual workspace members by exact project-relative directory. Force one
+mode for every unit with `--mode application|library` or `mode = "..."`. An
 application-mode unit with no entry point at all gets a warning, since everything in it would
 look unused. Functions a framework loads by name from non-Python configuration (YAML tool
 lists, plugin registries) are found through config-file evidence (`analysis.config-evidence`,

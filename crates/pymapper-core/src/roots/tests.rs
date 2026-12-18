@@ -1149,6 +1149,45 @@ fn unit_import_dirs() {
 }
 
 #[test]
+fn legacy_source_layouts_are_discovered_from_static_metadata() {
+    let t = TempDir::new("legacy");
+    t.file("one/setup.cfg", "[options]\npackage_dir =\n    = src\n")
+        .file("one/src/pkg/__init__.py", "")
+        .file("two/setup.py", "from setuptools import find_packages, setup\nsetup(packages=find_packages(where='python'))\nraise RuntimeError()\n")
+        .file("two/python/tools/__init__.py", "")
+        .file("modern/pyproject.toml", "[tool.setuptools]\npackage-dir={''='current'}\n")
+        .file("modern/current/modernpkg/__init__.py", "")
+        .file("modern/setup.cfg", "[options]\npackage_dir = = stale\n")
+        .file("modern/stale/mod.py", "")
+        .file("three/setup.py", "import setuptools\npkgs = discover()\nsetuptools.setup(packages=pkgs, package_dir={'': 'lib'})\n")
+        .file("three/lib/cli/__init__.py", "")
+        .file("four/setup.cfg", "[options.packages.find]\nwhere = lib\n")
+        .file("four/lib/mod.py", "")
+        .file("unrelated/setup.cfg", "[flake8]\nmax-line-length=88\n")
+        .file("dynamic/setup.py", "# setup(packages=find_packages('src'))\nsetup(packages=find_packages('py' + suffix))\n")
+        .file("dynamic/py/mod.py", "")
+        .file("shadow/setup.py", "from setuptools import setup\ndef setup(package_dir): pass\nsetup(package_dir={'':'src'})")
+        .file("shadow/src/false_positive.py", "")
+        .file("rebound/setup.py", "from setuptools import setup\nsetup=other\nsetup(package_dir={'':'src'})")
+        .file("rebound/src/false_positive.py", "")
+        .file("lookalike/setup.py", "from other import setup\nsetup(package_dir={'':'src'})")
+        .file("lookalike/src/false_positive.py", "")
+        .file("local/setup.py", "def setup(package_dir): pass\nsetup(package_dir={'':'src'})")
+        .file("local/src/false_positive.py", "")
+        .file("ignored/setup.py", "setup(packages=find_packages('src'))\n")
+        .file("ignored/src/hidden.py", "")
+        .file(".gitignore", "ignored/setup.py\n");
+    let w = crate::walk::walk(&[t.path()], &crate::walk::WalkOptions { projects: true, ..Default::default() });
+    let (units, diags) = ProjectUnits::discover(t.path(), None, &w.projects);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(units.len(), 6);
+    assert!(!units.import_dirs().contains(&t.p("modern/stale")));
+    for root in ["one/src", "two/python", "three/lib", "four/lib", "modern/current"] {
+        assert!(units.import_dirs().contains(&t.p(root)), "{root}: {:?}", units.import_dirs());
+    }
+}
+
+#[test]
 fn hatch_sources_override_package_parents() {
     let info = |text: &str| parse_pyproject(text).unwrap().source_dirs;
     let base = "[tool.hatch.build.targets.wheel]\npackages = [\"company/store\"]\n";

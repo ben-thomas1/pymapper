@@ -69,7 +69,7 @@ impl Changes<'_> {
 }
 
 /// Files named like this change the configuration.
-const CONFIG_NAMES: [&[u8]; 2] = [PYPROJECT_FILE.as_bytes(), STANDALONE_FILE.as_bytes()];
+const CONFIG_NAMES: [&[u8]; 4] = [PYPROJECT_FILE.as_bytes(), STANDALONE_FILE.as_bytes(), b"setup.cfg", b"setup.py"];
 /// Files named like this change what the walker lists.
 const IGNORE_NAMES: [&[u8]; 2] = [b".gitignore", b".ignore"];
 

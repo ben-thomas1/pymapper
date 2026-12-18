@@ -71,7 +71,7 @@ pub struct WalkOptions {
     /// Sort the output component-wise (deterministic order). Default `true`. Costs one sort
     /// and one copy of the path bytes (a few ms for 60k files).
     pub sort: bool,
-    /// Also list the `pyproject.toml` files found below directory roots in
+    /// Also list `pyproject.toml`, `setup.cfg` and `setup.py` below directory roots in
     /// [`Walk::projects`] (project units, see [`crate::roots::ProjectUnits`]). Default `false`;
     /// on for first-party code. Ignore files and excludes apply to them as to sources.
     pub projects: bool,
@@ -189,7 +189,7 @@ impl WalkStats {
 #[derive(Debug, Default)]
 pub struct Walk {
     pub files: PathList,
-    /// `pyproject.toml` files, sorted component-wise, without duplicates (only with
+    /// Project metadata files, sorted component-wise, without duplicates (only with
     /// [`WalkOptions::projects`]).
     pub projects: PathList,
     /// Config files matching [`WalkOptions::configs`], sorted component-wise, without
@@ -517,7 +517,7 @@ struct Worker {
     key: Vec<u8>,
     ex_key: Vec<u8>,
     found: Found,
-    /// Full paths of the `pyproject.toml` files found ([`WalkOptions::projects`]; rare).
+    /// Full paths of the project metadata files found ([`WalkOptions::projects`]).
     projects: Vec<Box<[u8]>>,
     /// Full paths of the config files found ([`WalkOptions::configs`]).
     configs: Vec<Box<[u8]>>,
@@ -958,7 +958,9 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
         match kind {
             Kind::File => {
                 if !is_python(name) {
-                    if opts.projects && name == PYPROJECT && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include {
+                    if opts.projects && matches!(name, PYPROJECT | b"setup.cfg")
+                        && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include
+                    {
                         w.projects.push([&task.path[..], name].concat().into_boxed_slice());
                     }
                     if is_config(name, &opts.configs) && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include {
@@ -969,6 +971,9 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
                 if visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Skip {
                     w.stats.ignored += 1;
                     continue;
+                }
+                if opts.projects && name == b"setup.py" {
+                    w.projects.push([&task.path[..], name].concat().into_boxed_slice());
                 }
                 if w.found.push(task.root, &[rel, name]).is_err() {
                     let path = bytes_path(&task.path).join(bytes_path(name));

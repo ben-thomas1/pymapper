@@ -1,5 +1,5 @@
-//! Project units: the project root and every directory below it that holds a `pyproject.toml`
-//! (nested ones included). A monorepo is one project made of several units; dead-code
+//! Project units: the project root, nested `pyproject.toml` directories and
+//! recognised static setuptools layouts. A monorepo contains several units. Dead-code
 //! `mode = "auto"` picks library or application mode per unit (see `reach::FileModes`).
 //!
 //! Units also contribute first-party import roots ([`ProjectUnits::import_dirs`]): a uv
@@ -56,18 +56,54 @@ impl ProjectUnits {
     /// The units of the project at `root`: the root, with its already parsed `pyproject`
     /// ([`Roots::pyproject`](super::Roots::pyproject)), plus the directory of each file of
     /// `pyprojects` strictly below it (others are ignored). Those are parsed here, once each; an
-    /// unreadable or invalid one still makes a unit, without scripts, and is reported. O(units).
+    /// unreadable or invalid one still makes a unit, without scripts, and is reported.
+    /// Legacy setup files need a recognised, local source directory to create a unit.
     pub fn discover(root: &Path, pyproject: Option<&PyprojectInfo>, pyprojects: &PathList) -> (ProjectUnits, Vec<Diagnostic>) {
         let mut units = ProjectUnits::single(root, pyproject);
+        // Walk order puts pyproject.toml before setup.cfg and setup.py. Skip
+        // legacy metadata once an explicit layout has been found for a unit.
+        let mut layout = vec![pyproject.is_some_and(|p| !p.source_dirs.is_empty())];
         let mut diags = Vec::new();
         for path in pyprojects.iter() {
             let Some(dir) = path.parent().map(normalize) else { continue };
-            if dir == units.dirs[0] || !is_under(&dir, &units.dirs[0]) || units.by_dir.contains_key(dir.as_os_str().as_bytes()) {
+            if !is_under(&dir, &units.dirs[0]) {
                 continue;
             }
-            let before = units.import_dirs.len();
+            let existing = if dir == units.dirs[0] { Some(0) } else { units.by_dir.get(dir.as_os_str().as_bytes()).copied() };
+            let info = if path.ends_with(PYPROJECT_FILE) {
+                if existing.is_some() {
+                    continue;
+                }
+                read_pyproject(&dir)
+            } else {
+                if existing.is_some_and(|u| layout[u as usize]) {
+                    continue;
+                }
+                let src = match super::setup::source_dir(path) {
+                    Ok(Some(src)) if dir.join(&src).is_dir() => src,
+                    Err(e) => {
+                        diags.push(Diagnostic { kind: DiagnosticKind::Metadata, path: path.to_path_buf(), message: e.to_string() });
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if dir.join("__init__.py").exists() || dir.join("__init__.pyi").exists() {
+                    continue;
+                }
+                if let Some(unit) = existing {
+                    layout[unit as usize] = true;
+                    let source = normalize(&dir.join(src));
+                    if source != dir && !units.import_dirs.contains(&source) {
+                        units.import_dirs.push(source);
+                        units.import_unit.push(unit);
+                    }
+                    continue;
+                }
+                Ok(Some(PyprojectInfo { source_dirs: vec![src], ..PyprojectInfo::default() }))
+            };
+            layout.push(info.as_ref().is_ok_and(|p| p.as_ref().is_some_and(|p| !p.source_dirs.is_empty())));
             let mut app = 0;
-            match read_pyproject(&dir) {
+            match info {
                 Ok(info) => {
                     unit_import_dirs(&dir, info.as_ref(), &mut units.import_dirs);
                     app = info.as_ref().map_or(0, |i| i.app_scripts);
@@ -79,7 +115,7 @@ impl ProjectUnits {
                 }
             }
             let unit = units.dirs.len() as u32;
-            units.import_unit.resize(units.import_dirs.len().max(before), unit);
+            units.import_unit.resize(units.import_dirs.len(), unit);
             units.app_scripts.push(app);
             units.starts.push(units.scripts.len() as u32);
             units.by_dir.insert(dir.as_os_str().as_bytes().into(), units.dirs.len() as u32);
@@ -117,6 +153,14 @@ impl ProjectUnits {
     /// Directory of unit `u`.
     pub fn dir(&self, u: u32) -> &Path {
         &self.dirs[u as usize]
+    }
+
+    /// Exact directory match for a project-relative mode override.
+    pub fn unit_at(&self, rel: &Path) -> Option<u32> {
+        if rel == Path::new(".") {
+            return Some(0);
+        }
+        self.by_dir.get(self.dirs[0].join(rel).as_os_str().as_bytes()).copied()
     }
 
     /// Script targets declared by unit `u`'s `pyproject.toml`.

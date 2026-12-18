@@ -38,6 +38,7 @@ mod modules;
 mod project;
 mod pth;
 mod pyvenv;
+mod setup;
 mod units;
 
 #[cfg(test)]
@@ -531,7 +532,11 @@ impl Roots {
         let mut added = false;
         let dirs = units.import_dirs();
         for (i, d) in dirs.iter().enumerate() {
-            let unit_dir = units.dir(units.import_dir_units()[i]);
+            let unit = units.import_dir_units()[i];
+            if unit == 0 && self.roots.iter().any(|r| r.kind == RootKind::Configured) {
+                continue;
+            }
+            let unit_dir = units.dir(unit);
             let installed = self.roots.iter().any(|r| {
                 r.origin == Origin::FirstParty && matches!(r.kind, RootKind::Pth | RootKind::EditableHook) && is_under(&r.path, unit_dir)
             });

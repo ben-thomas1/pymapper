@@ -1,7 +1,7 @@
 //! Root sets: the nodes that are live without being called.
 
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::analysis::testfiles::is_test_file;
 use crate::config::{EntrypointMatcher, Mode};
@@ -89,20 +89,13 @@ impl RootOptions<'_> {
     }
 }
 
-/// Whether `mode` means library mode. `Auto` is application when the project declares script
-/// targets (`has_scripts`) or a first-party file is a plausible entry point
-/// ([`plausible_entry`]: a `__main__` guard or `__main__` module outside test, private and
-/// helper directories); library otherwise. O(files).
+/// Whole-index mode for callers without project units. Use the same evidence
+/// as the ordinary per-unit analysis.
 pub fn is_library(ix: &Index, mode: Mode, has_scripts: bool) -> bool {
     match mode {
         Mode::Application => false,
         Mode::Library => true,
-        Mode::Auto => {
-            if has_scripts {
-                return false;
-            }
-            !(0..ix.file_count()).any(|f| is_main_file(ix, f) && plausible_entry(ix, f, None))
-        }
+        Mode::Auto => FileModes::auto_single(ix, has_scripts).unit_is_library(0),
     }
 }
 
@@ -112,6 +105,7 @@ pub fn is_library(ix: &Index, mode: Mode, has_scripts: bool) -> bool {
 fn is_main_file(ix: &Index, f: FileId) -> bool {
     ix.file_origin(f) == Origin::FirstParty
         && (ix.file_facts(f).has(file_flags::MAIN_GUARD) || ix.name(ix.file_node(f)) == b"__main__")
+        && !ix.file_path(f).as_os_str().as_bytes().ends_with(b".pyi")
 }
 
 /// Directories whose `__main__` guards are helpers, not the entry points of a package.
@@ -128,7 +122,11 @@ pub fn plausible_entry(ix: &Index, f: FileId, unit_dir: Option<&[u8]>) -> bool {
     if is_test_file(ix, f) {
         return false;
     }
+    let launcher = is_launcher(ix.name(ix.file_node(f)));
     let bad_seg = |seg: &[u8], dir: bool| {
+        if launcher && dir && matches!(seg, b"tools" | b"scripts") {
+            return false;
+        }
         (seg.starts_with(b"_") && !is_dunder(seg)) || (dir && (seg.starts_with(b"test_") || HELPER_DIRS.contains(&seg)))
     };
     match unit_dir {
@@ -153,11 +151,45 @@ pub fn plausible_entry(ix: &Index, f: FileId, unit_dir: Option<&[u8]>) -> bool {
     }
 }
 
+fn is_launcher(name: &[u8]) -> bool {
+    matches!(name, b"__main__" | b"main" | b"cli" | b"app" | b"run")
+}
+
+/// Explicit package exports are stronger public API evidence than an
+/// ordinary implementation module's wildcard list.
+fn public_package(ix: &Index, f: FileId) -> bool {
+    let ff = ix.file_facts(f);
+    let m = ix.file_node(f);
+    if is_test_file(ix, f) || !module_is_public(ix, m) {
+        return false;
+    }
+    let public = |n| !ix.str(n).starts_with(b"_") && ix.str(n) != b"main";
+    let view = ix.file_view(f);
+    if ff.has(file_flags::ALL_DEFINED) {
+        return view.exports().iter().copied().any(public);
+    }
+    let defs = &ix.facts().defs;
+    if ff.defs.range().skip(1).any(|r| defs.parent[r] == 0 && defs.name[r].is_some_and(public)) {
+        return true;
+    }
+    let imports = &ix.facts().imports;
+    ff.imports.range().any(|r| {
+        imports.scope[r] == 0 && imports.flags[r] & import_flags::TYPE_CHECKING == 0
+            && (imports.level[r] > 0 || view.import_module(r).first() == Some(&ix.name_sym(m))
+                || imports.alias[r].is_some() && imports.alias[r] == imports.name[r])
+            && imports.alias[r].or(imports.name[r]).is_some_and(public)
+    })
+}
+
 /// Why a unit got its mode ([`FileModes::reason`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeReason {
     /// The mode was forced (`mode = "application"` / `"library"`, `--mode`).
     Forced,
+    /// Explicit override for this project-relative directory.
+    UnitMode,
+    /// A library with executable helpers or a bundled command.
+    PublicApi(FileId, u32),
     /// Its `pyproject.toml` declares script targets (`[project.scripts]`, entry points).
     Scripts,
     /// A plausible `__main__` guard (file, line).
@@ -192,38 +224,17 @@ impl FileModes {
         FileModes { unit: Vec::new(), library: vec![library], reason: vec![reason], ignored: vec![(0, 0)], forced }
     }
 
-    /// `mode = "auto"` for the whole index as one unit (no [`ProjectUnits`]): the rules of
-    /// [`is_library`], with the deciding evidence recorded.
     pub fn auto_single(ix: &Index, has_scripts: bool) -> FileModes {
-        let mut reason = if has_scripts { ModeReason::Scripts } else { ModeReason::NoEntryPoints };
-        let mut ignored = (0u32, 0 as FileId);
-        for f in 0..ix.file_count() {
-            if !is_main_file(ix, f) {
-                continue;
-            }
-            if !plausible_entry(ix, f, None) {
-                if ignored.0 == 0 {
-                    ignored.1 = f;
-                }
-                ignored.0 += 1;
-            } else if reason == ModeReason::NoEntryPoints {
-                let ff = ix.file_facts(f);
-                reason = if ff.has(file_flags::MAIN_GUARD) { ModeReason::MainGuard(f, ff.main_line) } else { ModeReason::MainModule(f) };
-            }
-        }
-        let library = reason == ModeReason::NoEntryPoints;
-        FileModes { unit: Vec::new(), library: vec![library], reason: vec![reason], ignored: vec![ignored], forced: false }
+        Self::automatic(ix, Vec::new(), None, has_scripts)
     }
 
-    /// Resolves `mode` for each unit of `units`. A forced mode applies to every unit. `Auto`
-    /// applies the rules of [`is_library`] to each unit on its own: application when its
-    /// `pyproject.toml` declares commands (`[project.scripts]` / `gui-scripts`; plugin
-    /// entry-point groups are roots but not application evidence) (only if `use_scripts`, i.e.
-    /// `entrypoints.project-scripts`) or one of its first-party files is a plausible entry
-    /// point ([`plausible_entry`]); library otherwise. Records the deciding evidence per unit
-    /// ([`FileModes::reason`]). O(files) plus one directory lookup per run of first-party files
-    /// in the same directory.
     pub fn resolve(ix: &Index, mode: Mode, units: &ProjectUnits, use_scripts: bool) -> FileModes {
+        Self::configured(ix, mode, units, use_scripts, &[])
+    }
+
+    /// Global explicit modes win. In auto mode overrides match exact unit
+    /// directories, never descendant packages or similarly named siblings.
+    pub fn configured(ix: &Index, mode: Mode, units: &ProjectUnits, use_scripts: bool, overrides: &[(PathBuf, Mode)]) -> FileModes {
         let n = units.len() as usize;
         let mut unit = Vec::with_capacity(ix.file_count() as usize);
         let mut last: Option<(&[u8], u32)> = None;
@@ -241,40 +252,101 @@ impl FileModes {
             last = Some((dir, u));
             unit.push(u);
         }
-        let mut ignored = vec![(0u32, 0 as FileId); n];
-        let (library, reason) = match mode {
-            Mode::Application => (vec![false; n], vec![ModeReason::Forced; n]),
-            Mode::Library => (vec![true; n], vec![ModeReason::Forced; n]),
-            Mode::Auto => {
-                let mut reason: Vec<ModeReason> = (0..n as u32)
-                    .map(|u| if use_scripts && units.app_scripts(u) > 0 { ModeReason::Scripts } else { ModeReason::NoEntryPoints })
-                    .collect();
-                for f in 0..ix.file_count() {
-                    let u = unit[f as usize] as usize;
-                    if !is_main_file(ix, f) {
-                        continue;
-                    }
-                    if !plausible_entry(ix, f, Some(units.dir(u as u32).as_os_str().as_bytes())) {
-                        let ig = &mut ignored[u];
-                        if ig.0 == 0 {
-                            ig.1 = f;
-                        }
-                        ig.0 += 1;
-                        continue;
-                    }
-                    if reason[u] == ModeReason::NoEntryPoints {
-                        let ff = ix.file_facts(f);
-                        reason[u] = if ff.has(file_flags::MAIN_GUARD) {
-                            ModeReason::MainGuard(f, ff.main_line)
-                        } else {
-                            ModeReason::MainModule(f)
-                        };
-                    }
-                }
-                (reason.iter().map(|&r| r == ModeReason::NoEntryPoints).collect(), reason)
+        if mode != Mode::Auto {
+            return FileModes {
+                unit,
+                library: vec![mode == Mode::Library; n],
+                reason: vec![ModeReason::Forced; n],
+                ignored: vec![(0, 0); n],
+                forced: true,
+            };
+        }
+        let mut modes = Self::automatic(ix, unit, Some(units), use_scripts);
+        for (dir, mode) in overrides {
+            if *mode != Mode::Auto && let Some(u) = units.unit_at(dir) {
+                modes.library[u as usize] = *mode == Mode::Library;
+                modes.reason[u as usize] = ModeReason::UnitMode;
+                modes.ignored[u as usize] = (0, 0);
             }
-        };
-        FileModes { unit, library, reason, ignored, forced: mode != Mode::Auto }
+        }
+        modes
+    }
+
+    fn automatic(ix: &Index, unit: Vec<u32>, units: Option<&ProjectUnits>, scripts: bool) -> FileModes {
+        let n = units.map_or(1, |u| u.len() as usize);
+        let owner = |f: FileId| unit.get(f as usize).copied().unwrap_or(0) as usize;
+        let mut reason: Vec<_> = (0..n).map(|u| {
+            if scripts && units.is_none_or(|p| p.app_scripts(u as u32) > 0) {
+                ModeReason::Scripts
+            } else {
+                ModeReason::NoEntryPoints
+            }
+        }).collect();
+        let mut ignored = vec![(0u32, 0); n];
+        let mut files = vec![0u32; n];
+        let mut api = vec![(0u32, 0); n];
+        let mut entries = Vec::new();
+        for f in 0..ix.file_count() {
+            if ix.file_origin(f) != Origin::FirstParty {
+                continue;
+            }
+            let u = owner(f);
+            if !is_test_file(ix, f) {
+                files[u] += 1;
+            }
+            if is_main_file(ix, f) {
+                entries.push(f);
+            }
+            let m = ix.file_node(f);
+            if ix.kind(m) != NodeKind::Package || ix.depth(m) != 1 || !public_package(ix, f) {
+                continue;
+            }
+            if api[u].0 == 0 {
+                api[u].1 = f;
+            }
+            api[u].0 += 1;
+            // A console script is still a root when distributed alongside a
+            // library. Only the package supplying the command can decide this.
+            if reason[u] == ModeReason::Scripts && let Some(p) = units {
+                let targets = &p.scripts(u as u32)[..p.app_scripts(u as u32) as usize];
+                if targets.iter().any(|s| s.split(['.', ':']).next().is_some_and(|part| part.as_bytes() == ix.name(m))) {
+                    reason[u] = ModeReason::PublicApi(f, 1);
+                }
+            }
+        }
+        for f in entries {
+            let u = owner(f);
+            let dir = units.map(|p| p.dir(u as u32).as_os_str().as_bytes());
+            let m = ix.file_node(f);
+            let name = ix.name(m);
+            let launcher = is_launcher(name);
+            let ff = ix.file_facts(f);
+            let demo = !launcher && (ff.exports.len != 0
+                || (files[u] > 1 && (ix.depth(m) > 1 || is_dunder(name) || name == b"demo" || name == b"example"
+                    || name.starts_with(b"demo_") || name.ends_with(b"_demo"))));
+            let (count, surface) = api[u];
+            let bundled = count > 0 && !(launcher && ix.depth(m) == 1)
+                && (count > 1 || ix.is_descendant(ix.file_node(surface), m));
+            if demo || bundled || !plausible_entry(ix, f, dir) {
+                if bundled && reason[u] == ModeReason::NoEntryPoints {
+                    reason[u] = ModeReason::PublicApi(surface, count);
+                }
+                if ignored[u].0 == 0 {
+                    ignored[u].1 = f;
+                }
+                ignored[u].0 += 1;
+            } else if matches!(reason[u], ModeReason::NoEntryPoints | ModeReason::PublicApi(..))
+                && !(scripts && units.is_some_and(|p| p.app_scripts(u as u32) > 0))
+            {
+                reason[u] = if ff.has(file_flags::MAIN_GUARD) {
+                    ModeReason::MainGuard(f, ff.main_line)
+                } else {
+                    ModeReason::MainModule(f)
+                };
+            }
+        }
+        let library = reason.iter().map(|r| matches!(r, ModeReason::NoEntryPoints | ModeReason::PublicApi(..))).collect();
+        FileModes { unit, library, reason, ignored, forced: false }
     }
 
     /// Why unit `u` got its mode.
@@ -300,6 +372,9 @@ impl FileModes {
         let mode = if self.unit_is_library(u) { "library" } else { "application" };
         let _ = match self.reason(u) {
             ModeReason::Forced => write!(out, "{mode} (forced by `mode`)"),
+            ModeReason::UnitMode => write!(out, "{mode} (configured by `unit-modes`)"),
+            ModeReason::PublicApi(f, 1) => write!(out, "{mode} (public package exports in {})", rel(ix.file_path(f))),
+            ModeReason::PublicApi(f, n) => write!(out, "{mode} ({n} public package APIs, first {})", rel(ix.file_path(f))),
             ModeReason::Scripts => write!(out, "{mode} ([project.scripts] in {})", rel(&units.dir(u).join("pyproject.toml"))),
             ModeReason::MainGuard(f, line) => write!(out, "{mode} (__main__ guard at {}:{line})", rel(ix.file_path(f))),
             ModeReason::MainModule(f) => write!(out, "{mode} (__main__ module {})", rel(ix.file_path(f))),
@@ -310,7 +385,7 @@ impl FileModes {
             out.pop();
             let _ = write!(
                 out,
-                "; ignored {n} __main__ guard{} in test/private/helper files, first {})",
+                "; ignored {n} __main__ guard{} for mode selection, first {})",
                 if n == 1 { "" } else { "s" },
                 rel(ix.file_path(first))
             );
