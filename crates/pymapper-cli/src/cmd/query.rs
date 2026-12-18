@@ -2,7 +2,7 @@
 //! `cycles`, `summary`): whole-program loading, symbol resolution and output.
 //!
 //! ```text
-//!   ConfigArgs ──> config ──> pipeline::load (as `check`) ──> resolve_calls ──> Query
+//!   LoadArgs ──> config ──> pipeline::load ──> Query (call resolution on demand)
 //!   SYMBOL ──> Query::resolve ──┬─ unique ────> the subcommand's query ──> rows
 //!                               ├─ ambiguous ─> candidates (stdout), error (stderr), exit 2
 //!                               └─ not found ─> similar names (stdout), error (stderr), exit 2

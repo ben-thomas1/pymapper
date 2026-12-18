@@ -238,14 +238,14 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, from: NodeId, to: N
                 w.str(" within ");
                 llm::count(w, u64::from(opts.max_len), "edge", "edges");
             }
-            w.str(" (exit 1)");
+            w.str(" in the selected graph (exit 1)");
         }
     }
     w.end_line();
     if imports {
         llm::import_blind_spots(w);
     } else {
-        llm::call_blind_spots(w, s);
+        llm::call_blind_spots(w, q);
     }
     if let Some(p) = found {
         let sites = edge_sites(q, p);
@@ -272,11 +272,13 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, from: NodeId, to: N
         }
     }
     let (a, b) = (llm::qid_arg(w, from), llm::qid_arg(w, to));
-    let next = match (found.is_some(), imports) {
-        (true, false) => format!("`pymapper analyze callers {b}` for every caller of the end · `--edges likely` to skip guessed edges"),
-        (true, true) => format!("`pymapper analyze imports {a}` for every import of the start · `pymapper analyze cycles --symbol {a}` for cycles through it"),
-        (false, false) => format!("`pymapper analyze path {a} {b} --imports` for an import chain · `pymapper analyze callers {b}` for what does call it"),
-        (false, true) => format!("`pymapper analyze imports {b} --direction in` for what imports the end"),
-    };
-    llm::next(w, &next);
+    let module = |v| q.index().file(v).map_or(v, |f| q.index().file_node(f));
+    let (ma, mb) = (llm::qid_arg(w, module(from)), llm::qid_arg(w, module(to)));
+    let filters = llm::walk_args(opts.min_conf, opts.overrides, opts.scope);
+    llm::next(w, s, |args| match (found.is_some(), imports) {
+        (true, false) => format!("`pymapper analyze callers {b}{filters}{args}` for incoming call evidence"),
+        (true, true) => format!("`pymapper analyze imports {ma}{args}` for imports of the start · `pymapper analyze cycles --symbol {ma}{args}` for cycles through it"),
+        (false, false) => format!("`pymapper analyze path {a} {b} --imports{args}` for an import chain · `pymapper analyze callers {b}{filters}{args}` for incoming call evidence"),
+        (false, true) => format!("`pymapper analyze imports {mb} --direction in{args}` for what imports the end"),
+    });
 }

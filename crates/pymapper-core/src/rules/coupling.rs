@@ -95,8 +95,8 @@ needs.",
         explanation: "After Lanza and Marinescu's detection strategy. WMC (weighted methods per \
 class) is the sum of the McCabe complexities of the class's methods and class-level statements; \
 the class fan-out is the number of distinct other classes whose constructors or methods the \
-class's methods call (resolved calls of any confidence; calls into the class itself and to plain \
-functions are not counted). A class above both `max-class-wmc` and `max-class-fan-out` \
+class's methods call. It includes possible call targets and excludes override-only links, \
+calls into the class itself and calls to plain functions. A class above both `max-class-wmc` and `max-class-fan-out` \
 centralises behaviour and reaches into many collaborators instead of delegating to them.\n\n\
 Fix: move behaviour next to the data it uses (into the collaborating classes), and split the \
 class along groups of methods that share state.",

@@ -15,6 +15,8 @@
 //! No colour, no alignment padding; the same input gives the same bytes.
 
 use pymapper_core::index::NodeId;
+use pymapper_core::query::Scope;
+use pymapper_core::resolve::Confidence;
 
 use super::render::Writer;
 use super::session::Session;
@@ -57,15 +59,33 @@ pub fn count(w: &mut Writer<'_>, n: u64, one: &str, many: &str) {
 
 /// What the call graph does not hold (callers, callees, impact, call paths and cycles), with
 /// the share of call sites left unresolved in this program.
-pub fn call_blind_spots(w: &mut Writer<'_>, s: &Session) {
-    let st = s.calls.stats();
-    w.str("Not call edges (results may be incomplete): functions passed as values (callbacks, registries), getattr/string dispatch, calls from C extensions and notebooks, and unresolved calls (");
+pub fn call_blind_spots(w: &mut Writer<'_>, q: &pymapper_core::query::Query<'_>) {
+    let st = q.calls().stats();
+    w.str("Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (");
     let tenths = (st.by_conf[3] * 1000 + st.calls / 2).checked_div(st.calls).unwrap_or(0);
     w.num(tenths / 10);
     w.str(".");
     w.num(tenths % 10);
     w.str("% of call sites).");
     w.end_line();
+}
+
+/// Carry call-graph filters to the next walk. They precede any positional paths.
+pub fn walk_args(edges: Confidence, overrides: bool, scope: Scope) -> String {
+    let mut flags = String::new();
+    if edges != Confidence::Possible {
+        flags.push_str(" --edges ");
+        flags.push_str(edges.as_str());
+    }
+    if !overrides {
+        flags.push_str(" --no-overrides");
+    }
+    flags.push_str(match scope {
+        Scope::Auto => "",
+        Scope::Node => " --scope node",
+        Scope::Subtree => " --scope subtree",
+    });
+    flags
 }
 
 /// What the import graph does not hold (imports, import paths and cycles).
@@ -113,10 +133,14 @@ pub fn trailer(w: &mut Writer<'_>, matched: usize, shown: usize, outside: usize,
 }
 
 /// `Next: <text>` (after a blank line).
-pub fn next(w: &mut Writer<'_>, text: &str) {
+pub fn next(w: &mut Writer<'_>, s: &Session, command: impl FnOnce(&str) -> String) {
     w.end_line();
     w.str("Next: ");
-    w.str(text);
+    if let Some(args) = &s.hints {
+        w.str(&command(args));
+    } else {
+        w.str("Use the same project settings for further queries. Inline options omitted for privacy.");
+    }
     w.end_line();
 }
 
@@ -124,18 +148,7 @@ pub fn next(w: &mut Writer<'_>, text: &str) {
 /// characters a shell would interpret (`#2` suffixes).
 pub fn qid_arg(w: &Writer<'_>, v: NodeId) -> String {
     let id = w.ix.qid_string(v);
-    if id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) { id } else { format!("'{id}'") }
-}
-
-/// The project root as a shell argument, relative to the working directory (`.` there).
-pub fn root_arg(s: &Session) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let b = s.cwd.as_os_str().as_bytes();
-    let b = if b == b"/" { b } else { b.strip_suffix(b"/").unwrap_or(b) };
-    let mut out = Vec::new();
-    pymapper_core::output::push_relative(s.root.as_os_str().as_bytes(), b, &mut out);
-    let text = String::from_utf8_lossy(&out).into_owned();
-    if text.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)) { text } else { format!("'{}'", text.replace('\'', "'\\''")) }
+    if id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) { id } else { crate::cmd::explain::shell_word(&id) }
 }
 
 /// Row of class or function `v` in [`Index::metrics`](pymapper_core::index::Index::metrics):

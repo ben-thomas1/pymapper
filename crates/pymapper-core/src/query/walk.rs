@@ -52,6 +52,8 @@ pub struct Hop {
     pub worst: Confidence,
     /// The edge to `via` is only an override edge (dynamic dispatch, not a call).
     pub dispatch: bool,
+    /// Least sure real call on this path, or None if a step requires dispatch.
+    pub call_confidence: Option<Confidence>,
 }
 
 /// Result of [`Query::callers`] / [`Query::callees`].
@@ -112,7 +114,17 @@ fn bfs(csr: &Csr, seeds: Range<NodeId>, opts: &WalkOptions, marks: &mut Marks, o
                 return true;
             }
             marks.set(w, out.len() as u32);
-            out.push(Hop { node: w, via: u, parent, depth, conf, worst: worst.max(conf), dispatch });
+            // A stronger override can coexist with a weaker real call on the
+            // same pair. Count the latter when it meets the selected threshold.
+            let call = if dispatch {
+                edge(l, false).map(|(c, _)| c).filter(|&c| c <= opts.min_conf)
+            } else {
+                Some(conf)
+            };
+            let call_confidence = if parent == NONE { call } else {
+                call.zip(out[parent as usize].call_confidence).map(|(c, prev)| c.max(prev))
+            };
+            out.push(Hop { node: w, via: u, parent, depth, conf, worst: worst.max(conf), dispatch, call_confidence });
         }
         false
     };
@@ -147,6 +159,8 @@ pub struct Impact {
     pub module_scopes: u32,
     /// Affected nodes in test files ([`testfiles::is_test_file`]).
     pub tests: u32,
+    /// Test nodes reached through certain or likely calls without dispatch.
+    pub test_callers: u32,
     /// Distinct files of the affected nodes.
     pub files: u32,
     /// Affected nodes per package/module, most affected first (ties: node order).
@@ -154,6 +168,8 @@ pub struct Impact {
     /// Modules that import the target's modules, directly or transitively, in breadth-first
     /// order (every import edge, type-only and lazy ones included).
     pub importers: Vec<NodeId>,
+    /// Distinct test modules in `importers`, independent of the call walk.
+    pub test_importers: u32,
     /// Parallel to `importers`: the module whose import brought each importer in (one of the
     /// target's modules for a direct importer, else an earlier importer).
     pub importer_via: Vec<NodeId>,
@@ -163,14 +179,14 @@ impl Query<'_> {
     /// Nodes that call into `target` up to `opts.depth` hops.
     pub fn callers(&self, target: NodeId, opts: &WalkOptions, scratch: &mut Scratch) -> Walk {
         let mut out = Walk::default();
-        out.truncated = bfs(self.graph.reverse(), self.target(target, opts.scope), opts, &mut scratch.a, &mut out.hops);
+        out.truncated = bfs(self.call_graph().reverse(), self.target(target, opts.scope), opts, &mut scratch.a, &mut out.hops);
         out
     }
 
     /// Nodes that `target` calls up to `opts.depth` hops.
     pub fn callees(&self, target: NodeId, opts: &WalkOptions, scratch: &mut Scratch) -> Walk {
         let mut out = Walk::default();
-        out.truncated = bfs(self.graph.forward(), self.target(target, opts.scope), opts, &mut scratch.a, &mut out.hops);
+        out.truncated = bfs(self.call_graph().forward(), self.target(target, opts.scope), opts, &mut scratch.a, &mut out.hops);
         out
     }
 
@@ -190,18 +206,21 @@ impl Query<'_> {
                 _ => out.module_scopes += 1,
             }
             if let Some(f) = ix.file(h.node) {
-                files.push(f);
+                let resolved = h.call_confidence.is_some_and(|c| c <= Confidence::Likely);
+                files.push((f, resolved));
             }
             mods.push(Level::Module.apply(ix, h.node));
         }
         // Per distinct file: one test check, counting every hop in it.
-        files.sort_unstable();
+        files.sort_unstable_by_key(|&(f, _)| f);
         let mut i = 0;
         while i < files.len() {
-            let j = i + files[i..].partition_point(|&f| f == files[i]);
+            let file = files[i].0;
+            let j = i + files[i..].partition_point(|&(f, _)| f == file);
             out.files += 1;
-            if testfiles::is_test_file(ix, files[i]) {
+            if testfiles::is_test_file(ix, file) {
                 out.tests += (j - i) as u32;
+                out.test_callers += files[i..j].iter().filter(|&&(_, resolved)| resolved).count() as u32;
             }
             i = j;
         }
@@ -214,6 +233,7 @@ impl Query<'_> {
         }
         out.modules.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         (out.importers, out.importer_via) = self.importers(target, &mut scratch.b, &mut scratch.queue);
+        out.test_importers = out.importers.iter().filter(|&&m| ix.file(m).is_some_and(|f| testfiles::is_test_file(ix, f))).count() as u32;
         out.walk = walk;
         out
     }

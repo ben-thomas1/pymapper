@@ -61,10 +61,14 @@ pub struct LoadArgs {
 }
 
 impl LoadArgs {
-    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<Loaded> {
+    /// Return the safe argument suffix for commands suggested in agent output.
+    pub fn load(self, paths: Vec<PathBuf>) -> anyhow::Result<(Loaded, Option<String>)> {
         let mut o = self.project.overrides(paths);
         o.output_format = if self.llm { Some(OutputFormat::Llm) } else { self.output_format };
-        load_overrides(&std::env::current_dir()?, &o)
+        let cwd = std::env::current_dir()?;
+        let loaded = load_overrides(&cwd, &o)?;
+        let hints = if loaded.config.output_format == OutputFormat::Llm { explain_args(&cwd, &o) } else { None };
+        Ok((loaded, hints))
     }
 }
 

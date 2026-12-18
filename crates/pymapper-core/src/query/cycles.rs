@@ -83,7 +83,7 @@ impl Query<'_> {
     /// The call cycle through node `t` (recursion, direct or mutual) over the edges `opts`
     /// keeps (`opts.depth`, `scope` and `limit` are ignored); `None` if `t` is in no cycle.
     pub fn call_cycle(&self, t: NodeId, opts: &WalkOptions, scratch: &mut Scratch) -> Option<CycleHit> {
-        let g = &self.graph;
+        let g = self.call_graph();
         let n = g.node_count() as usize;
         let keep = |l: u8| follows(l, opts.min_conf, opts.overrides);
         // Forward BFS: `a.pos` = BFS parent.

@@ -62,7 +62,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     let explicit = !args.paths.is_empty();
     let no_deps = args.config.project.no_deps();
     let explicit_limit = args.limit;
-    let mut loaded = timing::time("config", || args.config.load(args.paths))?;
+    let (mut loaded, hints) = timing::time("config", || args.config.load(args.paths))?;
     let config_file = loaded.project.config_file.as_ref().map(|(p, _)| p.as_path());
     pipeline::require_paths(&loaded.scope, true, None)?;
     pipeline::require_paths(&loaded.config.paths, explicit, config_file)?;
@@ -134,7 +134,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
             0 => usize::MAX,
             n => n as usize,
         };
-        let text = write_llm(&report, &opts, &RelPath(root, &cwd).to_string(), limit);
+        let text = write_llm(&report, &opts, &RelPath(root, &cwd).to_string(), limit, hints.as_deref());
         timing::time("output", || out.write_all(text.as_bytes()).and_then(|()| out.flush()))
             .or_else(|e| if e.kind() == io::ErrorKind::BrokenPipe { Ok(()) } else { Err(e) })
             .context("cannot write to stdout")?;
@@ -170,7 +170,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
 /// `requests 2.32.3: grade B (78.2) · importers 3 · names used 14 (public api 152) · loc
 /// reached 1203/5301 (23%)`. "names used" counts every class and function first-party code
 /// imports or calls, private ones included, so it is not a share of the public API.
-fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: usize) -> String {
+fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: usize, hints: Option<&str>) -> String {
     let mut out = String::new();
     let rows: Vec<_> = {
         let mut v: Vec<_> = report.rows().iter().filter(|r| opts.all || r.usage.is_used()).collect();
@@ -238,10 +238,14 @@ fn write_llm(report: &DepsReport<'_>, opts: &ReportOptions, root: &str, limit: u
         let n = total - rows.len();
         let _ = writeln!(out, "\n{n} unused distribution{} not listed (--all lists every one).", if n == 1 { "" } else { "s" });
     }
-    out.push_str(if opts.score {
-        "\nNext: `pymapper check --select dependencies --llm` for undeclared and unused dependencies · `pymapper analyze imports <module>` for where one is used\n"
+    if let Some(args) = hints {
+        out.push_str("\nNext: ");
+        if !opts.score {
+            let _ = write!(out, "`pymapper analyze deps --score --llm{args}` for scorecards · ");
+        }
+        let _ = writeln!(out, "`pymapper check --select dependencies --llm{args}` for undeclared and unused dependencies");
     } else {
-        "\nNext: `pymapper analyze deps --score --llm` for scorecards · `pymapper check --select dependencies --llm` for undeclared and unused dependencies\n"
-    });
+        out.push_str("\nNext: run the dependency checks with the same project settings.\n");
+    }
     out
 }

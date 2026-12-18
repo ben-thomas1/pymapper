@@ -300,6 +300,15 @@ The unresolved count includes unknown external imports, dynamic targets,
 missing names, missing submodules and invalid relative imports. The displayed
 percentage uses all import rows as its denominator.
 
+The most-called ranking counts distinct certain and likely callers of each
+definition. It excludes self-recursion. Possibilities and override-only links
+are listed separately. Compare an entry with `analyze callers SYMBOL --scope
+node --edges likely --no-overrides`. Test filtering and positional paths apply
+to every ranking. A namespace package needs an eligible file in its subtree.
+
+`imports`, `cycles` without `--calls` and `path --imports` skip call resolution
+and construction of the call graph.
+
 `imports` reports unresolved child imports at the source location with their
 status. They create no graph edge to the nearest loaded parent package.
 
@@ -335,6 +344,20 @@ Simple class annotations on parameters can suggest possible targets.
 For a `Protocol`, Pymapper compares up to 32 required method names against
 up to 64 candidate classes, including inherited methods. This does not
 prove signature compatibility or establish which instance the caller passed.
+
+Caller, callee and impact results distinguish resolved paths, possible paths
+and paths that require override dispatch. JSON `summary.results` counts all
+matching rows before the display limit. `resolved` is `certain` plus `likely`.
+Adding `possible` and `dispatch_only` accounts for all results. An override
+definition marks a dispatch link. If the same pair also has a qualifying call,
+the counts use the call confidence.
+
+`impact` reports module exposure separately. Importing a module alone does
+not prove a symbol was used. JSON `tests` counts all call-graph results in tests.
+`test_callers` counts resolved test callers and `test_importers` counts test
+modules importing the target's module. Text
+and agent output show at most ten importer examples by default. Use
+`--limit 0` to see all matching rows.
 
 A missing path or zero resolved callers still leaves open the possibility
 of callbacks, runtime dispatch or external callers. Import cycles can include

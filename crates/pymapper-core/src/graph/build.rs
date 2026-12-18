@@ -14,6 +14,9 @@ pub struct CallFilter {
 }
 
 impl CallFilter {
+    /// Import-only dependency queries skip the call graph entirely.
+    pub const NONE: Self = Self { threshold: Confidence::Certain, exclude: u64::MAX };
+
     /// Every edge at least as sure as `threshold`.
     pub fn at_least(threshold: Confidence) -> CallFilter {
         CallFilter { threshold, exclude: 0 }

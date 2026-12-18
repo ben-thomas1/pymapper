@@ -211,7 +211,7 @@ fn json_follows_the_check_conventions() {
         )
     );
     assert!(lines.contains(&"  {\"symbol\":\"app.main:run\",\"kind\":\"function\",\"path\":\"app/main.py\",\"line\":5,\"col\":5,\"confidence\":\"certain\",\"path_confidence\":\"certain\",\"dispatch\":false,\"depth\":1,\"via\":\"app.util:helper\",\"site\":{\"path\":\"app/main.py\",\"line\":6,\"col\":9},\"sites\":2},"), "{}", r.stdout);
-    assert_eq!(lines.last(), Some(&"],\"summary\":{\"results\":3,\"shown\":3,\"outside_paths\":0,\"truncated\":false}}"));
+    assert_eq!(lines.last(), Some(&"],\"summary\":{\"results\":3,\"shown\":3,\"outside_paths\":0,\"truncated\":false,\"resolved\":3,\"certain\":3,\"likely\":0,\"possible\":0,\"dispatch_only\":0}}"));
     // Every subcommand writes one document with the same header.
     for args in [
         &["callees", "app.main:run"][..],
@@ -279,11 +279,11 @@ fn impact_counts_affected_code_tests_and_importers() {
         .has_row("app/main.py:1:22: app.main [importer] imports app.util")
         .has_row("app/cli.py:5:26: app.cli [importer] imports app.util");
     let s = r.summary();
-    assert!(s.starts_with("impact of app.util:helper (function, app/util.py:1): 5 affected (4 symbols, 1 module level), 1 in tests, 4 files;"), "{s}");
-    assert!(s.contains("importing modules; most affected: "), "{s}");
+    assert!(s.starts_with("impact of app.util:helper (function, app/util.py:1): 5 graph nodes (4 symbols, 1 module level), 1 resolved test caller, 4 files"), "{s}");
+    assert!(s.contains("importing modules (1 test importer)"), "{s}");
     // --depth bounds the walk.
     let r = p.run(&["impact", "app.util:helper", "--depth", "1"]);
-    assert!(r.expect_code(0).summary().contains(": 3 affected (3 symbols, 0 module level)"), "{}", r.summary());
+    assert!(r.expect_code(0).summary().contains(": 3 graph nodes (3 symbols, 0 module level)"), "{}", r.summary());
     // JSON: rows, importers, per-module counts and the summary.
     let r = p.run(&["impact", "app.util:helper", "--format", "json"]);
     r.expect_code(0);
@@ -504,6 +504,79 @@ fn summary_accounts_for_each_import_row() {
 }
 
 #[test]
+fn import_queries_skip_call_resolution_even_for_agent_output() {
+    let p = sample("imports-only");
+    for args in [
+        &["imports", "app.util", "--llm"][..],
+        &["cycles"],
+        &["cycles", "--symbol", "app.core.engine", "--llm"],
+        &["path", "app.main", "app.util", "--imports", "--llm"],
+    ] {
+        let r = p.run(&[args, &["--stats"]].concat());
+        r.expect_code(0);
+        for key in ["resolve.classes", "resolve.calls", "call_edges", "query.build"] {
+            assert!(!r.stderr.contains(key), "{args:?} {key}: {}", r.stderr);
+        }
+    }
+    let r = p.run(&["cycles", "--calls", "--symbol", "app.core.db:walk", "--stats"]);
+    assert!(r.stderr.contains("resolve.calls") && r.stderr.contains("call_edges"), "{}", r.stderr);
+}
+
+#[test]
+fn test_importers_are_separate_from_test_callers() {
+    let p = Project::new("test-importers");
+    p.file("app.py", "def f(): pass\n").file("tests/test_api.py", "import app\n");
+    let r = p.run(&["impact", "app:f", "--output-format", "json"]);
+    r.expect_code(0);
+    assert!(r.stdout.contains("\"test_callers\":0") && r.stdout.contains("\"test_importers\":1"), "{}", r.stdout);
+    let text = p.run(&["impact", "app:f"]);
+    assert!(text.stdout.contains("0 resolved test callers") && text.stdout.contains("1 test importer"), "{}", text.stdout);
+}
+
+#[test]
+fn impact_caps_importer_examples_but_keeps_the_full_count() {
+    let p = Project::new("many-importers");
+    p.file("app.py", "def f(): pass\n");
+    for i in 0..12 {
+        p.file(&format!("client{i}.py"), "import app\n");
+    }
+    let r = p.run(&["impact", "app:f"]);
+    assert_eq!(r.rows().len(), 10);
+    assert!(r.summary().contains("12 importing modules"), "{}", r.stdout);
+    assert_eq!(p.run(&["impact", "app:f", "--limit", "0"]).rows().len(), 12);
+    let r = p.run(&["impact", "app:f", "--limit", "1", "--format", "json"]);
+    assert!(r.stdout.contains("\"importers_truncated\":true"), "{}", r.stdout);
+}
+
+#[test]
+fn override_links_are_separate_from_callers() {
+    let p = sample("dispatch-count");
+    let r = p.run(&["callers", "Child.run"]);
+    assert!(r.summary().contains("0 resolved callers") && r.summary().contains("1 dispatch"), "{}", r.stdout);
+    let r = p.run(&["callers", "Child.run", "--format", "json"]);
+    assert!(r.stdout.contains("\"resolved\":0") && r.stdout.contains("\"dispatch_only\":1"), "{}", r.stdout);
+    let r = p.run(&["callers", "Child.run", "--no-overrides", "--format", "json"]);
+    assert!(r.stdout.contains("\"dispatch_only\":0"), "{}", r.stdout);
+}
+
+#[test]
+fn summary_ranks_test_imports_only_when_requested() {
+    let p = Project::new("rank-imports");
+    p.file("pyproject.toml", "[project]\nname='pkg'\n")
+        .file("app.py", "import pkg.tests\nimport pkg.tests.helper\nimport pkg.testing\n")
+        .file("pkg/tests/helper.py", "x=1\n")
+        .file("pkg/testing.py", "x=2\n");
+    for opts in [&[][..], &["--all-origins"]] {
+        let r = p.run(&[&["summary"][..], opts].concat());
+        r.expect_code(0).lacks("most imported pkg.tests").lacks("most imported pkg.testing");
+        let r = p.run(&[&["summary", "--include-tests", "pkg/tests"][..], opts].concat());
+        assert!(r.stdout.contains("most imported pkg.tests ("), "{}", r.stdout);
+        assert!(r.stdout.contains("most imported pkg.tests.helper") && !r.stdout.contains("most imported pkg.testing"), "{}", r.stdout);
+        p.run(&[&["summary", "--include-tests", "app.py"][..], opts].concat()).lacks("most imported pkg.tests");
+    }
+}
+
+#[test]
 fn summary_counts_and_rankings() {
     let p = sample("summary");
     let r = p.run(&["summary"]);
@@ -515,7 +588,7 @@ fn summary_counts_and_rankings() {
     assert!(lines.iter().any(|l| l.starts_with("imports: ") && l.contains(" 0 unresolved (0.0%)")), "{}", r.stdout);
     assert!(lines.iter().any(|l| l.starts_with("calls: ") && l.contains("caller-callee pairs")), "{}", r.stdout);
     assert!(lines.contains(&"import cycles: 1 (largest: 2 modules)"), "{}", r.stdout);
-    assert!(lines.contains(&"app/util.py:1:5: most called app.util:helper (3 callers)"), "{}", r.stdout);
+    assert!(lines.contains(&"app/util.py:1:5: most called app.util:helper (3 callers) · 3 certain"), "{}", r.stdout);
     // Tests are not ranked by default.
     assert!(!r.stdout.contains("test_helper"), "{}", r.stdout);
     // Paths restrict the rankings, not the counts.

@@ -9,4 +9,4 @@ json (stdlib, not loaded, 1 row) at services/pricing.py:1:8
 ## In: what imports it (1)
 app (top-level, 2 rows) at app.py:8:30
 
-Next: `pymapper analyze cycles --symbol services.pricing` for import cycles through it · `pymapper analyze impact services.pricing` for what a change can break
+Next: `pymapper analyze cycles --symbol services.pricing` for import cycles · `pymapper analyze impact services.pricing` for possible effects of a change

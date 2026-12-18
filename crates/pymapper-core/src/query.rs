@@ -68,7 +68,7 @@ pub use cycles::CycleHit;
 pub use deps::{DepOptions, Dependency, Deps, Direction, ExternalDep, ImportSite};
 pub use lookup::{LookupOptions, Match, MatchKind, NameIndex, Resolved};
 pub use path::{PathGraph, PathOptions, ShortestPath};
-pub use summary::{OriginCounts, Ranked, Summary, SummaryOptions};
+pub use summary::{CallCounts, OriginCounts, Ranked, Summary, SummaryOptions};
 pub use walk::{Hop, Impact, Walk, WalkOptions};
 
 use std::ops::Range;
@@ -78,7 +78,7 @@ use std::sync::OnceLock;
 use crate::analysis::cycles::{CycleOptions, cycle_graph};
 use crate::graph::{Csr, Graph, ModuleGraph, Scc, import_graph};
 use crate::index::{FileId, Index, NodeId, NodeKind};
-use crate::resolve::{CallEdge, Confidence, Imports, Reason, ResolvedCalls};
+use crate::resolve::{CallEdge, Confidence, Imports, Reason, ResolvedCalls, resolve_calls};
 use crate::roots::Origin;
 
 /// "No edge of this kind" in a call graph label field (`Unresolved` edges are never in the
@@ -144,14 +144,19 @@ pub struct QueryOptions {
 pub struct Query<'a> {
     ix: &'a Index,
     imp: &'a Imports,
-    calls: &'a ResolvedCalls,
+    calls: Calls<'a>,
     opts: QueryOptions,
     /// Every call edge with a target; labels as [`label`].
-    graph: Graph,
+    graph: OnceLock<Graph>,
     names: OnceLock<NameIndex>,
     imports: OnceLock<ModuleGraph>,
     cycle: OnceLock<(ModuleGraph, Scc)>,
     eager: OnceLock<Option<Scc>>,
+}
+
+enum Calls<'a> {
+    Borrowed(&'a ResolvedCalls),
+    Deferred(OnceLock<Box<ResolvedCalls>>),
 }
 
 impl<'a> Query<'a> {
@@ -161,11 +166,17 @@ impl<'a> Query<'a> {
     }
 
     pub fn with_options(ix: &'a Index, imp: &'a Imports, calls: &'a ResolvedCalls, opts: QueryOptions) -> Query<'a> {
-        let edges = calls.edges();
-        let graph = Graph::build_labelled_with(ix.node_count(), merge_labels, || {
-            edges.iter().filter(|e| e.conf != Confidence::Unresolved).map(|e| (e.src, e.dst, label(e.conf, e.reason)))
-        });
-        Query { ix, imp, calls, opts, graph, names: OnceLock::new(), imports: OnceLock::new(), cycle: OnceLock::new(), eager: OnceLock::new() }
+        let q = Query { calls: Calls::Borrowed(calls), ..Self::from_imports(ix, imp, opts) };
+        q.call_graph();
+        q
+    }
+
+    /// Resolve calls and build the call graph only if a query needs them.
+    pub fn from_imports(ix: &'a Index, imp: &'a Imports, opts: QueryOptions) -> Query<'a> {
+        Query {
+            ix, imp, opts, calls: Calls::Deferred(OnceLock::new()), graph: OnceLock::new(),
+            names: OnceLock::new(), imports: OnceLock::new(), cycle: OnceLock::new(), eager: OnceLock::new(),
+        }
     }
 
     #[inline]
@@ -179,15 +190,31 @@ impl<'a> Query<'a> {
     }
 
     #[inline]
-    pub fn calls(&self) -> &'a ResolvedCalls {
-        self.calls
+    pub fn calls(&self) -> &ResolvedCalls {
+        match &self.calls {
+            Calls::Borrowed(c) => c,
+            Calls::Deferred(c) => c.get_or_init(|| Box::new(resolve_calls(self.ix, self.imp))),
+        }
+    }
+
+    /// Read statistics without forcing resolution on an import-only query.
+    pub fn resolved_calls(&self) -> Option<&ResolvedCalls> {
+        match &self.calls {
+            Calls::Borrowed(c) => Some(c),
+            Calls::Deferred(c) => c.get().map(Box::as_ref),
+        }
     }
 
     /// The call graph over node ids (labels: see the module source; use [`Query::direct_callers`]
     /// / [`Query::direct_callees`] for typed access).
     #[inline]
     pub fn call_graph(&self) -> &Graph {
-        &self.graph
+        self.graph.get_or_init(|| {
+            let edges = self.calls().edges();
+            crate::timing::time("query.build", || Graph::build_labelled_with(self.ix.node_count(), merge_labels, || {
+                edges.iter().filter(|e| e.conf != Confidence::Unresolved).map(|e| (e.src, e.dst, label(e.conf, e.reason)))
+            }))
+        })
     }
 
     /// The name index, built on first use (O(V), `4 V` bytes).
@@ -210,10 +237,14 @@ impl<'a> Query<'a> {
         })
     }
 
-    /// Heap bytes (capacity) of the query state: the call graph plus the lazy tables built so
-    /// far (the index and resolutions are borrowed, not counted).
+    /// Heap bytes of the graph and lazy tables built so far, including
+    /// call resolution only when owned by this query.
     pub fn heap_bytes(&self) -> usize {
-        self.graph.heap_bytes()
+        let calls = match &self.calls {
+            Calls::Borrowed(_) => 0,
+            Calls::Deferred(c) => c.get().map_or(0, |r| r.heap_bytes() + size_of::<ResolvedCalls>()),
+        };
+        calls + self.graph.get().map_or(0, Graph::heap_bytes)
             + self.names.get().map_or(0, NameIndex::heap_bytes)
             + self.imports.get().map_or(0, ModuleGraph::heap_bytes)
             + self.cycle.get().map_or(0, |(mg, scc)| mg.heap_bytes() + scc.heap_bytes())
@@ -245,12 +276,12 @@ impl<'a> Query<'a> {
     /// Direct callers of `v`: (caller, best confidence, only an override edge is that sure),
     /// override edges included. Zero copy over the reverse CSR row, callers ascending.
     pub fn direct_callers(&self, v: NodeId) -> impl Iterator<Item = (NodeId, Confidence, bool)> + '_ {
-        neighbours(self.graph.reverse(), v)
+        neighbours(self.call_graph().reverse(), v)
     }
 
     /// Direct callees of `v`, as [`Query::direct_callers`].
     pub fn direct_callees(&self, v: NodeId) -> impl Iterator<Item = (NodeId, Confidence, bool)> + '_ {
-        neighbours(self.graph.forward(), v)
+        neighbours(self.call_graph().forward(), v)
     }
 
     /// The call sites of `caller` that call `callee` (override edges: one site at the
@@ -259,9 +290,9 @@ impl<'a> Query<'a> {
         let ix = self.ix;
         let fc = ix.file(caller);
         let fd = ix.file(callee).filter(|&f| Some(f) != fc);
-        let own = fc.map_or(&[][..], |f| self.calls.file_edges(f));
+        let own = fc.map_or(&[][..], |f| self.calls().file_edges(f));
         // Override edges live in the overriding class's file.
-        let other = fd.map_or(&[][..], |f| self.calls.file_edges(f));
+        let other = fd.map_or(&[][..], |f| self.calls().file_edges(f));
         own.iter()
             .chain(other.iter().filter(|e| e.reason == Reason::Override))
             .filter(move |e| e.src == caller && e.dst == callee)

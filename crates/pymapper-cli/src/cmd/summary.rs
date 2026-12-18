@@ -13,11 +13,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use pymapper_core::analysis::testfiles;
 use pymapper_core::index::NodeId;
-use pymapper_core::query::{OriginCounts, Query, Ranked, Summary, SummaryOptions};
-use pymapper_core::resolve::Confidence;
-use pymapper_core::roots::Origin;
+use pymapper_core::query::{CallCounts, OriginCounts, Ranked, Summary, SummaryOptions};
 use pymapper_core::timing;
 
 use super::query::{QueryFlags, Session, Writer, finish, llm};
@@ -47,16 +44,16 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let q = s.query();
     let opts = SummaryOptions { top: args.top, first_party_only: !args.all_origins, include_tests: args.include_tests };
     let sum = timing::time("query", || q.summary_where(&opts, |f| s.file_in_scope(f)));
+    let callers: Vec<_> = sum.most_called.iter().map(|r| q.caller_counts(r.node)).collect();
     let mut stdout = io::stdout().lock();
     let mut w = s.writer(&mut stdout);
     timing::time("output", || {
         if w.json {
-            write_json(&mut w, &sum)
+            write_json(&mut w, &sum, &callers)
         } else if w.llm {
-            let called = most_called(&s, &q, &opts);
-            write_llm(&s, &mut w, &sum, &called)
+            write_llm(&s, &mut w, &sum, &callers)
         } else {
-            write_concise(&mut w, &sum)
+            write_concise(&mut w, &sum, &callers)
         }
     });
     finish(w)?;
@@ -93,7 +90,30 @@ fn import_breakdown(w: &mut Writer<'_>, s: &Summary) {
     w.end_line();
 }
 
-fn write_concise(w: &mut Writer<'_>, s: &Summary) {
+fn caller_details(w: &mut Writer<'_>, c: CallCounts) {
+    let mut sep = " · ";
+    for (n, label) in [(c.certain, "certain"), (c.likely, "likely"), (c.possible, "possible"), (c.dispatch_only, "dispatch only")] {
+        if n > 0 {
+            w.str(sep);
+            w.num(u64::from(n));
+            w.str(" ");
+            w.str(label);
+            sep = ", ";
+        }
+    }
+}
+
+fn pair_counts(w: &mut Writer<'_>, c: CallCounts) {
+    w.str(" · ");
+    count(w, u64::from(c.resolved()), "resolved caller-callee pair", "resolved caller-callee pairs");
+    w.str(", ");
+    w.num(u64::from(c.possible));
+    w.str(" possible, ");
+    w.num(u64::from(c.dispatch_only));
+    w.str(" dispatch only");
+}
+
+fn write_concise(w: &mut Writer<'_>, s: &Summary, callers: &[CallCounts]) {
     for (i, c) in s.origins.iter().enumerate() {
         if c.files == 0 && i > 0 {
             continue;
@@ -134,8 +154,7 @@ fn write_concise(w: &mut Writer<'_>, s: &Summary) {
         w.str(" ");
         w.str(name);
     }
-    w.str("; ");
-    count(w, s.call_edges, "caller-callee pair", "caller-callee pairs");
+    pair_counts(w, s.pair_counts);
     w.end_line();
     w.str("import cycles: ");
     w.num(u64::from(s.import_cycles));
@@ -144,28 +163,34 @@ fn write_concise(w: &mut Writer<'_>, s: &Summary) {
         count(w, u64::from(s.largest_import_cycle), "module)", "modules)");
     }
     w.end_line();
-    let rankings: [(&str, &[Ranked], &str, &str); 4] = [
-        ("cognitive", &s.cognitive, "", ""),
-        ("cyclomatic", &s.cyclomatic, "", ""),
-        ("most called", &s.most_called, "caller", "callers"),
-        ("most imported", &s.most_imported, "importer", "importers"),
-    ];
-    for (name, rows, one, many) in rankings {
+    for (name, rows) in [("cognitive ", &s.cognitive), ("cyclomatic ", &s.cyclomatic)] {
         for r in rows.iter().filter(|r| r.value > 0) {
             w.node_loc(r.node);
             w.str(name);
-            w.str(" ");
             w.qid(r.node);
             w.str(" ");
-            if one.is_empty() {
-                w.num(u64::from(r.value));
-            } else {
-                w.str("(");
-                count(w, u64::from(r.value), one, many);
-                w.str(")");
-            }
+            w.num(u64::from(r.value));
             w.end_line();
         }
+    }
+    for (r, &counts) in s.most_called.iter().zip(callers) {
+        w.node_loc(r.node);
+        w.str("most called ");
+        w.qid(r.node);
+        w.str(" (");
+        count(w, u64::from(r.value), "caller", "callers");
+        w.str(")");
+        caller_details(w, counts);
+        w.end_line();
+    }
+    for r in &s.most_imported {
+        w.node_loc(r.node);
+        w.str("most imported ");
+        w.qid(r.node);
+        w.str(" (");
+        count(w, u64::from(r.value), "importer", "importers");
+        w.str(")");
+        w.end_line();
     }
 }
 
@@ -181,20 +206,23 @@ fn origin_json(w: &mut Writer<'_>, c: &OriginCounts) {
     w.str("}");
 }
 
-fn ranking_json(w: &mut Writer<'_>, key: &str, rows: &[Ranked]) {
+fn ranking_json(w: &mut Writer<'_>, key: &str, rows: &[Ranked], callers: &[CallCounts]) {
     w.open_array(key);
-    let rows: Vec<&Ranked> = rows.iter().filter(|r| r.value > 0).collect();
+    let rows = &rows[..rows.partition_point(|r| r.value > 0)];
     for (i, r) in rows.iter().enumerate() {
         w.item(i);
         w.str("{");
         w.symbol_fields(r.node, true);
         w.key_num("value", u64::from(r.value));
+        if let Some(c) = callers.get(i) {
+            super::query::hops::json_calls(w, *c);
+        }
         w.str("}");
     }
     w.close_array(rows.len());
 }
 
-fn write_json(w: &mut Writer<'_>, s: &Summary) {
+fn write_json(w: &mut Writer<'_>, s: &Summary, callers: &[CallCounts]) {
     w.json_header("summary");
     w.key("origins", false);
     w.str("{");
@@ -221,6 +249,9 @@ fn write_json(w: &mut Writer<'_>, s: &Summary) {
         w.key_num(name, s.calls_by_conf[i]);
     }
     w.key_num("pairs", s.call_edges);
+    w.key_num("resolved_pairs", u64::from(s.pair_counts.resolved()));
+    w.key_num("possible_pairs", u64::from(s.pair_counts.possible));
+    w.key_num("dispatch_only_pairs", u64::from(s.pair_counts.dispatch_only));
     w.str("}");
     w.key("import_cycles", false);
     w.str("{");
@@ -228,47 +259,16 @@ fn write_json(w: &mut Writer<'_>, s: &Summary) {
     w.num(u64::from(s.import_cycles));
     w.key_num("largest", u64::from(s.largest_import_cycle));
     w.str("}");
-    ranking_json(w, "cognitive", &s.cognitive);
-    ranking_json(w, "cyclomatic", &s.cyclomatic);
-    ranking_json(w, "most_called", &s.most_called);
-    ranking_json(w, "most_imported", &s.most_imported);
+    ranking_json(w, "cognitive", &s.cognitive, &[]);
+    ranking_json(w, "cyclomatic", &s.cyclomatic, &[]);
+    ranking_json(w, "most_called", &s.most_called, callers);
+    ranking_json(w, "most_imported", &s.most_imported, &[]);
     w.json_end();
-}
-
-/// The most called classes and functions counting only `certain` and `likely` callers:
-/// a `possible` edge is a guess from a unique method name and inflates the ranking of the one
-/// first-party override (ISSUES F9). Same candidates as [`Query::summary_where`]'s ranking.
-fn most_called(s: &Session, q: &Query<'_>, opts: &SummaryOptions) -> Vec<(NodeId, u32, u32)> {
-    let ix = q.index();
-    let mut out: Vec<(NodeId, u32, u32)> = Vec::new();
-    for v in 0..ix.node_count() {
-        let Some(f) = ix.file(v) else { continue };
-        if !ix.kind(v).is_def()
-            || (opts.first_party_only && ix.file_origin(f) != Origin::FirstParty)
-            || (!opts.include_tests && testfiles::is_test_file(ix, f))
-            || !s.file_in_scope(f)
-        {
-            continue;
-        }
-        let (mut real, mut possible) = (0u32, 0u32);
-        for (_, conf, dispatch) in q.direct_callers(v) {
-            if dispatch {
-                continue;
-            }
-            if conf == Confidence::Possible { possible += 1 } else { real += 1 }
-        }
-        if real > 0 {
-            out.push((v, real, possible));
-        }
-    }
-    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    out.truncate(opts.top);
-    out
 }
 
 /// The llm rendering: sizes and resolution rates (how far the call graph can be trusted),
 /// then the rankings, complexity merged per function.
-fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, u32, u32)]) {
+fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, callers: &[CallCounts]) {
     llm::header(w, "summary", "");
     llm::root(w, s);
     w.end_line();
@@ -312,8 +312,9 @@ fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, 
         w.str(" ");
         w.str(name);
     }
+    pair_counts(w, sum.pair_counts);
     w.end_line();
-    w.str("Caller counts are lower bounds: unresolved calls, callbacks passed as values, getattr dispatch and calls from C extensions are not edges.");
+    w.str("Caller counts reflect static resolution. Guesses can add false matches and dynamic use can be missed.");
     w.end_line();
     // Complexity: the union of both rankings, worst cognitive first, with both values.
     let ix = w.ix;
@@ -342,21 +343,17 @@ fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, 
             w.end_line();
         }
     }
-    if !called.is_empty() {
+    if !sum.most_called.is_empty() {
         w.end_line();
-        w.str("## Most called (distinct certain/likely callers; possible callers not counted)");
+        w.str("## Most called by distinct certain or likely callers");
         w.end_line();
-        for &(v, real, possible) in called {
-            w.def_at(v);
+        for (row, &counts) in sum.most_called.iter().zip(callers) {
+            w.def_at(row.node);
             w.str(" ");
-            w.short(v);
+            w.short(row.node);
             w.str(": ");
-            count(w, u64::from(real), "caller", "callers");
-            if possible > 0 {
-                w.str(" (+");
-                w.num(u64::from(possible));
-                w.str(" possible)");
-            }
+            count(w, u64::from(row.value), "caller", "callers");
+            caller_details(w, counts);
             w.end_line();
         }
     }
@@ -372,5 +369,5 @@ fn write_llm(s: &Session, w: &mut Writer<'_>, sum: &Summary, called: &[(NodeId, 
             w.end_line();
         }
     }
-    llm::next(w, "`pymapper check --llm` for findings · `pymapper analyze callers <symbol>` / `pymapper analyze impact <symbol>` before changing a hub");
+    llm::next(w, s, |args| format!("`pymapper check --llm{args}` for findings"));
 }

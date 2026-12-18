@@ -192,7 +192,7 @@ impl Query<'_> {
     pub fn path(&self, from: NodeId, to: NodeId, opts: &PathOptions, scratch: &mut Scratch) -> Option<ShortestPath> {
         match opts.graph {
             PathGraph::Calls => {
-                let g = &self.graph;
+                let g = self.call_graph();
                 let keep = |l: u8| follows(l, opts.min_conf, opts.overrides);
                 let nodes = search(g.forward(), g.reverse(), self.target(from, opts.scope), self.target(to, opts.scope), keep, opts.max_len, scratch)?;
                 let labels = nodes

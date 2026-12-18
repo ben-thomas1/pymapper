@@ -6,4 +6,4 @@ Not import edges: importlib.import_module / __import__ with computed names, impo
 1. app -> models.order [import, top-level] at app.py:6:26
 2. models.order -> models.base [import, top-level] at models/order.py:1:25
 
-Next: `pymapper analyze imports app` for every import of the start · `pymapper analyze cycles --symbol app` for cycles through it
+Next: `pymapper analyze imports app` for imports of the start · `pymapper analyze cycles --symbol app` for cycles through it

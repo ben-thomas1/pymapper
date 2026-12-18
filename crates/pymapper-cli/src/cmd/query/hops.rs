@@ -11,7 +11,7 @@
 //! A row is shown when the reached node's file lies under the positional paths (the caller for
 //! `callers` / `impact`, the callee for `callees`); sites are located for shown rows only.
 
-use pymapper_core::query::{Hop, Query, Walk};
+use pymapper_core::query::{CallCounts, Hop, Query, Walk};
 
 use super::render::{SymbolLoc, Writer};
 use super::session::Session;
@@ -40,9 +40,10 @@ pub struct RowCounts {
 /// Writes the rows of `walk` (JSON: array elements, the array opened by the caller). The
 /// concise tag is the edge's confidence, or with `path_conf` the least sure edge on the path
 /// back to the target (JSON has both: `confidence`, `path_confidence`).
-pub fn write_rows(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: Side, limit: usize, path_conf: bool) -> RowCounts {
+pub fn write_rows(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, side: Side, limit: usize, path_conf: bool) -> (RowCounts, CallCounts) {
     let ix = q.index();
     let mut counts = RowCounts::default();
+    let mut calls = CallCounts::default();
     let mut shown: Vec<&Hop> = Vec::new();
     for h in &walk.hops {
         let inside = s.node_in_scope(h.node);
@@ -51,6 +52,7 @@ pub fn write_rows(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, s
             continue;
         }
         counts.matched += 1;
+        calls.record(h.call_confidence);
         if shown.len() < limit {
             shown.push(h);
         }
@@ -72,6 +74,13 @@ pub fn write_rows(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, s
             w.key_str("confidence", h.conf.as_str());
             w.key_str("path_confidence", h.worst.as_str());
             w.key_bool("dispatch", h.dispatch);
+            if h.call_confidence != Some(h.worst) {
+                if let Some(conf) = h.call_confidence {
+                    w.key_str("call_path_confidence", conf.as_str());
+                } else {
+                    w.key_bool("path_dispatch", true);
+                }
+            }
             w.key_num("depth", u64::from(h.depth));
             w.key("via", false);
             w.qid(h.via);
@@ -121,7 +130,7 @@ pub fn write_rows(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, walk: &Walk, s
         }
         w.end_line();
     }
-    counts
+    (counts, calls)
 }
 
 /// The concise description of a target: `pkg.mod:f (function, pkg/mod.py:3)`.
@@ -163,20 +172,27 @@ pub fn json_counts(w: &mut Writer<'_>, c: &RowCounts) {
     w.key_bool("truncated", c.shown < c.matched);
 }
 
+/// Counts describe all matching paths, independently of the output limit.
+pub fn json_calls(w: &mut Writer<'_>, c: CallCounts) {
+    w.key_num("resolved", u64::from(c.resolved()));
+    w.key_num("certain", u64::from(c.certain));
+    w.key_num("likely", u64::from(c.likely));
+    w.key_num("possible", u64::from(c.possible));
+    w.key_num("dispatch_only", u64::from(c.dispatch_only));
+}
+
 /// Counts of a walk for the llm header: the rows ([`RowCounts`], capped by `limit`), and how
 /// many of the rows under the positional paths hang on a `possible` edge or a dispatch-only
 /// edge, and in how many files they lie.
 #[derive(Clone, Copy, Default)]
 pub struct WalkCounts {
     pub rows: RowCounts,
-    pub possible: usize,
-    pub dispatch: usize,
+    pub calls: CallCounts,
     pub files: usize,
 }
 
-/// [`WalkCounts`] of `walk` (`path_conf`: count the least sure edge on the path, as `impact`
-/// tags its rows).
-pub fn walk_counts(s: &Session, walk: &Walk, limit: usize, path_conf: bool) -> WalkCounts {
+/// [`WalkCounts`] of `walk` using the least sure edge on each path.
+pub fn walk_counts(s: &Session, walk: &Walk, limit: usize) -> WalkCounts {
     let ix = &s.project.index;
     let mut c = WalkCounts::default();
     let mut files: Vec<u32> = Vec::new();
@@ -186,9 +202,7 @@ pub fn walk_counts(s: &Session, walk: &Walk, limit: usize, path_conf: bool) -> W
             continue;
         }
         c.rows.matched += 1;
-        let conf = if path_conf { h.worst } else { h.conf };
-        c.possible += usize::from(conf == pymapper_core::resolve::Confidence::Possible);
-        c.dispatch += usize::from(h.dispatch);
+        c.calls.record(h.call_confidence);
         files.extend(ix.file(h.node));
     }
     files.sort_unstable();

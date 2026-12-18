@@ -440,8 +440,8 @@ Both map filters rebuild the scene on the map worker (the scene build time, see 
 ### Findings
 
 `findings::analyse` runs the analyses of `pymapper check` once, in the background, with the
-project's configuration: complexity, import cycles, contracts, coupling (with the call graph
-for god classes, reusing the query's call graph) and dead code (including configuration
+project's configuration: complexity, import cycles, contracts, coupling (excluding
+override-only links from PM204) and dead code (including configuration
 evidence and configured coverage). It applies inline suppressions, `per-file-ignores`
 and the project's baseline. Below-confidence findings are kept for the confidence
 slider. Open **Analysis warnings** to inspect invalid suppression codes and

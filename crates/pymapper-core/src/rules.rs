@@ -440,7 +440,7 @@ impl RuleDef {
         let metrics = "f9-output-metric-and-query-defects";
         let deps = "f10-deps-defects";
         Some(match self.code {
-            204 => (metrics, "Override dispatch can inflate class coupling."),
+            204 => (metrics, "Guessed call targets can inflate class coupling."),
             301 => ("f4-import-cycles-mix-eager-deferred-and-type-only-edges",
                     "A cycle can close through deferred imports and missing submodules."),
             304 => ("f14-transitive-sibling-independence-violations-are-missed",

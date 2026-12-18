@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::config::{Config, RuleSelector};
-use crate::graph::{CallFilter, call_graph, import_graph};
+use crate::graph::import_graph;
 use crate::index::{Inputs, load};
 use crate::resolve::{Attribution, resolve_calls, resolve_imports};
 use crate::walk::{WalkOptions, walk};
@@ -22,7 +22,7 @@ fn load_dir(dir: &Path, origin: Origin) -> Fx {
     let ix = load(Inputs::from_root_dir(dir, &w.files, origin, b"proj"));
     let imp = resolve_imports(&ix, &Attribution::new());
     let calls = resolve_calls(&ix, &imp);
-    let cg = call_graph(&ix, &calls, CallFilter::default());
+    let cg = class_call_graph(&ix, &calls);
     Fx { ix, imp, cg }
 }
 
@@ -337,6 +337,20 @@ fn god_class_needs_wmc_and_class_fan_out() {
     cfg.thresholds.max_class_fan_out = 3;
     cfg.thresholds.max_class_wmc = wmc;
     assert!(fx.run(&cfg, true).1.is_empty());
+}
+
+#[test]
+fn overriding_a_method_does_not_make_its_base_use_the_subclass() {
+    let src = "class Parent:\n    def save(self): pass\nclass Child(Parent):\n    def save(self): pass\n";
+    let mut cfg = config();
+    cfg.preview = true;
+    cfg.thresholds.max_class_wmc = 0;
+    cfg.thresholds.max_class_fan_out = 0;
+    let classes = fx(&[("m.py", src)]);
+    assert!(classes.run(&cfg, true).1.is_empty());
+    let explicit = src.replacen("pass", "return Child()", 1);
+    let classes = fx(&[("m.py", &explicit)]);
+    assert_eq!(classes.run(&cfg, true).1, ["PM204 1:7 m:Parent 1 0 1 0"]);
 }
 
 #[test]
