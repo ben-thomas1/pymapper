@@ -213,6 +213,16 @@ library. It recognises simple C API import and attribute lookups on the same
 handle, absolute Python imports in Cython sources and stubs, and adjacent
 NUL-terminated module and attribute names in compiled extensions.
 
+For C and C++, Pymapper follows simple assignments of literal
+`PyImport_ImportModule` results to local handles and direct uses of those
+handles in `PyObject_GetAttrString` or `PyObject_CallMethod`. It also
+recognises `PyImport_ImportModuleAttrString`. Calls may span lines or occur
+inside a return expression. The scanner skips comments, quoted examples and
+inactive branches of literal `#if 0` and `#if 1` conditions. It does not expand
+macros or evaluate general preprocessor expressions. Indirect calls, complex
+assignments and conditional builds can therefore lead to missing or extra
+evidence. The scan rejects files exceeding 16,384 simultaneous bindings.
+
 These matches supply possible use without adding call edges. An isolated symbol
 string cannot activate every definition of that name. Use `explain` to see
 the source of a match. For other runtime registrations, declare a specific
