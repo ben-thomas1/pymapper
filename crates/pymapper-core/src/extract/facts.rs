@@ -87,11 +87,12 @@
 //!   statement header.
 //! - Module-level `__all__` contents ([`file_flags`] says whether it is complete).
 //! - `global`/`nonlocal` names.
-//! - Evidence: hashes of identifiers used in expressions, attribute names and the
+//! - Evidence: hashes of identifier reads, attribute names and the
 //!   identifier-like segments of plain string literals (`"pkg.mod.func"` gives
 //!   `pkg`, `mod`, `func`). Bare names are included (in addition to the design's
 //!   attributes and strings) so that a function passed as a value
-//!   (`register(handler)`) has evidence too. A value use of a name that is
+//!   (`register(handler)`) has evidence too. Simple assignment targets, reads
+//!   of bound locals and display-only strings are excluded. A value use of a name that is
 //!   also called in that file retains its scope in the declarations table.
 //! - Diagnostics, `# pymapper: ignore[...]` suppressions and F401 `# noqa` comments with
 //!   their lines.
@@ -262,6 +263,8 @@ pub mod import_flags {
     pub const LAZY: u8 = 1 << 5;
     /// This name follows another imported name in the same statement.
     pub const CONTINUATION: u8 = 1 << 6;
+    /// The bound name is read directly or referenced as a string in the file.
+    pub const NAME_USE: u8 = 1 << 7;
 }
 
 /// Call flags.
@@ -273,6 +276,8 @@ pub mod call_flags {
     pub const TYPE_CHECKING: u8 = 1 << 1;
     /// Inside a lambda (scope is the lambda's enclosing def).
     pub const LAMBDA: u8 = 1 << 2;
+    /// A call of one of the enclosing lambda's own parameters.
+    pub const LAMBDA_PARAMETER: u8 = 1 << 3;
     /// The [`Receiver`](super::Receiver) is packed into the top bits of the flags column
     /// (see [`Calls::receiver`](super::Calls::receiver)); one byte per call row less.
     pub const RECEIVER_SHIFT: u32 = 5;
@@ -434,6 +439,8 @@ pub mod file_flags {
     /// nothing; `getattr(x, f"pre_{y}")` / `getattr(x, "pre_" + y)` record a
     /// [`super::DECL_GETATTR_PREFIX`] row instead.
     pub const DYNAMIC_GETATTR: u8 = 1 << 4;
+    /// A comprehension explicitly exports public names in the current module.
+    pub const ALL_PUBLIC: u8 = 1 << 5;
 }
 
 /// Raw value of the decl `kind` column for a `getattr` with a constant attribute-name prefix
@@ -1241,8 +1248,8 @@ impl<'a> FileView<'a> {
         &self.store.evidence[self.ff.evidence.range()]
     }
 
-    /// Whether `name` occurs as an identifier, attribute or identifier-like
-    /// string in the file (hash match: may give false positives, never false negatives).
+    /// Whether `name` has identifier, attribute or string evidence in the file.
+    /// Hash collisions can give false positives.
     #[inline]
     pub fn has_evidence(&self, name: &[u8]) -> bool {
         self.evidence().binary_search(&evidence_hash(name)).is_ok()

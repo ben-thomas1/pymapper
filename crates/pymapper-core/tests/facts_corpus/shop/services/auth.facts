@@ -1,4 +1,4 @@
-file lines=51 evidence=33
+file lines=51 evidence=20
 module 0:<module> L1-51 b0-1547
 def 1:require_auth in=0 L1-8 b0-267 @1:4 (func)
 def 2:wrapper in=1 L2-7 b28-248 @2:8 (*args, **kwargs) [nested]

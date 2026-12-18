@@ -1,4 +1,4 @@
-file lines=10 evidence=5
+file lines=10 evidence=2
 module 0:<module> L1-10 b0-179
 def 1:format_name in=0 L1-2 b0-54 @1:4 (name)
 def 2:format_currency in=0 L5-6 b57-113 @5:4 (amount)

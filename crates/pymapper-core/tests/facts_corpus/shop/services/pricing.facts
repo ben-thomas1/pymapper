@@ -1,4 +1,4 @@
-file lines=59 evidence=35
+file lines=59 evidence=25
 module 0:<module> L1-59 b0-1859
 def 1:calculate_price in=0 L6-36 b67-1222 @6:4 (order, customer, coupon, region, currency, tax_rate, shipping, express)
 def 2:receipt_lines in=0 L39-50 b1225-1670 @39:4 (order)

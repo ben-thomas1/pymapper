@@ -386,8 +386,8 @@ fn application_mode_lowers_exported_names() {
     assert!(!lines.iter().any(|l| l.contains("pkg._impl:")), "{lines:?}");
     let f = fx(&[("mod.py", "__all__ = ['exported']\n\ndef exported():\n    pass\n")]);
     let (dc, _) = f.app();
-    // The `__all__` string is name evidence in the def's own file.
-    assert_eq!((dc.level(f.node("mod:exported")), dc.why(f.node("mod:exported"))), (level::LINKED, Why::LinkedSame));
+    // An export list supplies export evidence only. Independent uses can raise it.
+    assert_eq!((dc.level(f.node("mod:exported")), dc.why(f.node("mod:exported"))), (level::EXPORTED, Why::Exported));
     // A re-export (`import x as x`); the import statement itself is not name evidence.
     let f = fx(&[("pkg/__init__.py", "from .core import thing as thing\n"), ("pkg/core.py", "def thing():\n    pass\n")]);
     let (dc, lines) = f.app();

@@ -1,4 +1,4 @@
-file lines=6 evidence=7
+file lines=6 evidence=4
 module 0:<module> L1-6 b0-259
 def 1:save_product in=0 L1-6 b0-258 @1:4 (product)
 call 1:save_product L2:4 product.validate() dotted

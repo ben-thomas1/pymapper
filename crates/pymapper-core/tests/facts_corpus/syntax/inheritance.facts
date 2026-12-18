@@ -1,4 +1,4 @@
-file lines=24 evidence=10
+file lines=24 evidence=9
 module 0:<module> L1-24 b0-358
 class 1:Animal in=0 L1-6 b0-100 @1:6
 def 2:speak in=1 L2-3 b18-55 @2:8 (self) [method]

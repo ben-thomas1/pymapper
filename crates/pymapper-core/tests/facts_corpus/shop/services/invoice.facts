@@ -1,4 +1,4 @@
-file lines=12 evidence=15
+file lines=12 evidence=12
 module 0:<module> L1-12 b0-463
 def 1:invoice_lines in=0 L1-12 b0-462 @1:4 (order)
 call 1:invoice_lines L5:28 strip() unknown

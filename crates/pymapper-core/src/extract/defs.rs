@@ -1,7 +1,7 @@
 //! Definitions: decorators, `def` / `async def`, `class`, PEP 695 type parameters.
 
 use super::events::{Base, Decorator, Def, DefKind, DiagKind, Param, ParamKind, Visitor};
-use super::expr::{S_ASSIGN, S_CAPTURE, S_COLON, S_COMMA, Shape};
+use super::expr::{S_ASSIGN, S_CAPTURE, S_COLON, S_COMMA, S_TYPE, Shape};
 use super::parser::Parser;
 use super::typing::{Binding, reference};
 use crate::lex::{Token, TokenKind as K};
@@ -86,7 +86,7 @@ impl<V: Visitor> Parser<'_, V> {
         let mut has_return_annotation = false;
         if self.eat(K::RArrow).is_some() {
             has_return_annotation = true;
-            self.expr(S_COLON);
+            self.expr(S_COLON | S_TYPE);
         }
         self.header_colon();
         let name_pos = self.pos(name.start);
@@ -257,7 +257,7 @@ impl<V: Visitor> Parser<'_, V> {
     fn param_rest(&mut self, name: Token, kind: ParamKind) {
         let annotated = self.eat(K::Colon).is_some();
         if annotated {
-            self.expr(S_COMMA | S_ASSIGN);
+            self.expr(S_COMMA | S_ASSIGN | S_TYPE);
         }
         let has_default = self.eat(K::Equal).is_some();
         if has_default {
@@ -283,10 +283,10 @@ impl<V: Visitor> Parser<'_, V> {
             };
             self.type_params.push(name);
             if self.eat(K::Colon).is_some() {
-                self.expr(S_COMMA | S_ASSIGN);
+                self.expr(S_COMMA | S_ASSIGN | S_TYPE);
             }
             if self.eat(K::Equal).is_some() {
-                self.expr(S_COMMA);
+                self.expr(S_COMMA | S_TYPE);
             }
             if self.eat(K::Comma).is_none() && !self.at(K::RSqb) {
                 self.diag(DiagKind::UnexpectedToken);

@@ -2,7 +2,7 @@
 //! parenthesised with-items. Disambiguated by lexer checkpoint rescans.
 
 use super::events::{Block, BlockKind, DiagKind, Visitor};
-use super::expr::{S_COLON, S_IF, is_augassign, is_stmt_keyword};
+use super::expr::{S_COLON, S_IF, S_TYPE, is_augassign, is_stmt_keyword};
 use super::parser::Parser;
 use crate::lex::{Token, TokenKind as K};
 
@@ -150,7 +150,7 @@ impl<V: Visitor> Parser<'_, V> {
             self.diag(DiagKind::UnexpectedToken);
             return;
         }
-        self.expr(0);
+        self.expr(S_TYPE);
     }
 
     /// At `(` after `with`: whether it opens parenthesised with-items

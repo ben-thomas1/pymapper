@@ -1,4 +1,4 @@
-file lines=24 evidence=15
+file lines=24 evidence=9
 module 0:<module> L1-24 b0-717
 def 1:run_pipeline in=0 L9-18 b296-580 @10:4 decs=[log_calls] (name, email, token) [other_decorator]
 def 2:format_receipt in=0 L21-24 b583-716 @21:4 (user, amount)

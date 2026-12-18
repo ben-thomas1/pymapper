@@ -1,4 +1,4 @@
-file lines=26 evidence=8
+file lines=26 evidence=3
 module 0:<module> L1-26 b0-576
 def 1:complex_function in=0 L1-22 b0-536 @1:4 (x, y, z)
 def 2:simple_function in=0 L25-26 b539-575 @25:4 ()

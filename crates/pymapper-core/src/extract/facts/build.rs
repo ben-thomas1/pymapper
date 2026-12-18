@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::extract::events::{
-    Assign, Base, Block, BlockKind, Call, Decorator, Def, Diagnostic, End, IfCond, Import, Value, Visitor,
+    Assign, Base, Block, BlockKind, Call, Decorator, Def, Diagnostic, End, IfCond, Import, StringRole, Value, Visitor,
 };
 use crate::extract::events::DefKind as EvDefKind;
 use crate::extract::{Parser, Tee};
@@ -35,6 +35,8 @@ struct ScopeFrame {
     base: u8,
     /// Context flags of the enclosing code, restored at the end of the def.
     outer: u8,
+    /// Filter out names with no lexical bindings in this scope.
+    bound: u64,
 }
 
 /// Extractor scratch kept in the [`FactStore`] across files (never shrinks).
@@ -47,14 +49,27 @@ pub(super) struct Scratch {
     decs: Vec<u16>,
     blocks: Vec<Frame>,
     evidence: EvidenceFilter,
-    /// Name hash and scope. A following call event removes the callee.
-    reads: Vec<(u32, Scope)>,
+    /// Name hash, scope and source offset. A following call event removes the callee.
+    reads: Vec<(u32, Scope, u32)>,
     attributes: Vec<(u32, Scope, Option<Token>)>,
+    /// Attribute spellings do not use a bare import of the same name.
+    member_hashes: Vec<u32>,
+    import_names: Vec<(usize, u32, Token)>,
     /// Name hash to callee and last recorded bare-read scope.
     callees: FxHashMap<u32, (Sym, Scope)>,
     /// Original and local spellings of aliased imports.
     aliases: Vec<[(u32, Sym); 2]>,
+    /// Definite lexical bindings. A local read is not evidence for an
+    /// unrelated definition or a shadowed import.
+    bound: FxHashMap<(Scope, u32), bool>,
+    /// (lambda depth, name, active in the body). Defaults read the outer scope.
+    lambda_params: Vec<(u32, Token, bool)>,
+    /// Loop targets take effect after the iterable, for the body only.
+    for_names: Vec<(usize, Scope, u32)>,
+    /// Comprehension start, target hash, visible in filters.
+    comprehensions: Vec<(u32, u32, bool)>,
     exports: Vec<Sym>,
+    export_strings: Vec<u32>,
     /// `(statement line, name line)` of imported names not on their statement's first line
     /// (`from x import (\n a,\n b)`), in source order: a `# noqa` on the first line covers
     /// them too.
@@ -196,8 +211,15 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
     sc.evidence.begin_file();
     sc.reads.clear();
     sc.attributes.clear();
+    sc.member_hashes.clear();
+    sc.import_names.clear();
     sc.callees.clear();
     sc.aliases.clear();
+    sc.bound.clear();
+    sc.lambda_params.clear();
+    sc.for_names.clear();
+    sc.comprehensions.clear();
+    sc.export_strings.clear();
     sc.exports.clear();
     sc.split_imports.clear();
     let base = st.bases();
@@ -217,7 +239,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         0,
         0,
     );
-    sc.scopes.push(ScopeFrame { def: module - base.defs, blocks: 0, base: 0, outer: 0 });
+    sc.scopes.push(ScopeFrame { def: module - base.defs, blocks: 0, base: 0, outer: 0, bound: 0 });
     let b = Builder {
         src,
         st,
@@ -296,13 +318,10 @@ impl<S: StrSink> Builder<'_, S> {
     /// Keep the ordinary evidence hash for every name. Only mixed uses will
     /// need their enclosing scope in the index.
     #[inline(always)]
-    fn evidence(&mut self, tok: Token, kind: u8) -> u32 {
-        let h = identifier_hash(self.text(tok));
+    fn evidence(&mut self, h: u32) {
         if self.sc.evidence.fresh(h) {
             self.st.evidence.push(h);
         }
-        self.last_read = (tok.start, kind);
-        h
     }
 
     /// Current scope (file-relative def row).
@@ -315,6 +334,39 @@ impl<S: StrSink> Builder<'_, S> {
     #[inline]
     fn def_kind(&self, d: Scope) -> DefKind {
         DefKind::from_u8(self.st.defs.kind[(self.base.defs + d) as usize])
+    }
+
+    fn shadowed(&self, hash: u32) -> bool {
+        if self.sc.for_names.iter().rev().any(|&(at, s, h)| h == hash && s == self.scope() && self.sc.blocks.len() > at)
+            || self.sc.comprehensions.iter().rev().any(|&(_, h, active)| h == hash && active)
+        {
+            return true;
+        }
+        let bit = 1u64 << (hash & 63);
+        for frame in self.sc.scopes.iter().rev() {
+            if frame.bound & bit == 0 || (frame.def != self.scope() && self.def_kind(frame.def) == DefKind::Class) {
+                continue;
+            }
+            if let Some(&local) = self.sc.bound.get(&(frame.def, hash)) {
+                return local;
+            }
+        }
+        false
+    }
+
+    fn bind(&mut self, hash: u32, local: bool) {
+        if local || self.shadowed(hash) {
+            let frame = self.sc.scopes.last_mut().expect("module scope");
+            if !local {
+                self.sc.for_names.retain(|&(_, s, h)| s != frame.def || h != hash);
+            }
+            frame.bound |= 1u64 << (hash & 63);
+            self.sc.bound.insert((frame.def, hash), local);
+        }
+    }
+
+    fn lambda_local(&self, tok: Token) -> bool {
+        self.lambdas != 0 && self.sc.lambda_params.iter().rev().any(|&(_, n, active)| active && self.text(n) == self.text(tok))
     }
 
     /// Records a `# noqa` on `line` if it covers F401 (bare, or listing it in any case): on
@@ -377,7 +429,7 @@ impl<S: StrSink> Builder<'_, S> {
         self.st.exports.extend_from_slice(&self.sc.exports);
         // A call can use a qualified name while a read uses an import alias,
         // or vice versa. Expand called spellings before checking the reads.
-        for &[(h, n), (a, _)] in &self.sc.aliases {
+        for &[(h, n), (a, _)] in self.sc.aliases.iter().rev() {
             if self.sc.callees.contains_key(&a) {
                 self.sc.callees.insert(h, (n, NO_PARENT));
             }
@@ -387,7 +439,13 @@ impl<S: StrSink> Builder<'_, S> {
                 self.sc.callees.insert(a, (alias, NO_PARENT));
             }
         }
-        for &(h, scope) in &self.sc.reads {
+        for &(h, scope, _) in &self.sc.reads {
+            if scope == NO_PARENT {
+                continue;
+            }
+            if self.sc.evidence.fresh(h) {
+                self.st.evidence.push(h);
+            }
             if let Some((name, last)) = self.sc.callees.get_mut(&h)
                 && *last != scope
             {
@@ -404,7 +462,22 @@ impl<S: StrSink> Builder<'_, S> {
                 self.st.decls.push(scope, DECL_ATTRIBUTE, name);
             }
         }
-        sort_dedup_tail(&mut self.st.evidence, self.base.evidence as usize);
+        let start = self.base.evidence as usize;
+        if !self.sc.import_names.is_empty() {
+            sort_dedup_tail(&mut self.st.evidence, start);
+            let bare = &self.st.evidence[start..];
+            for &(row, name, _) in &self.sc.import_names {
+                if bare.binary_search(&name).is_ok() {
+                    self.st.imports.flags[row] |= import_flags::NAME_USE;
+                }
+            }
+        }
+        for &h in &self.sc.member_hashes {
+            if self.sc.evidence.fresh(h) {
+                self.st.evidence.push(h);
+            }
+        }
+        sort_dedup_tail(&mut self.st.evidence, start);
         let now = self.st.bases();
         let b = self.base;
         let run = |a: u32, z: u32| Run { start: a, len: z - a };
@@ -459,6 +532,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     fn def_enter(&mut self, def: &Def<'_>) {
         use def_flags::*;
+        self.bind(identifier_hash(def.name.text(self.src)), false);
         let parent = self.scope();
         let mut flags = 0;
         let n = self.sc.decs.len();
@@ -494,7 +568,12 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         }
         let (ndec, nbase) = self.claim_header_rows(def.decorators, def.bases);
         let pstart = self.st.params.len() - self.base.params;
+        let scope = self.st.defs.len() - self.base.defs;
+        let mut bound = 0;
         for p in def.params {
+            let h = identifier_hash(p.name.text(self.src));
+            bound |= 1u64 << (h & 63);
+            self.sc.bound.insert((scope, h), true);
             let s = self.sym(p.name);
             let mut f = param_kind_u8(p.kind);
             if p.has_default {
@@ -524,7 +603,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             nparams as u16,
         );
         let base = self.cur & B_TC;
-        self.sc.scopes.push(ScopeFrame { def: row - self.base.defs, blocks: self.sc.blocks.len(), base, outer: self.cur });
+        self.sc.scopes.push(ScopeFrame { def: row - self.base.defs, blocks: self.sc.blocks.len(), base, outer: self.cur, bound });
         self.cur = base;
     }
 
@@ -588,9 +667,14 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         self.cur = flags;
     }
 
-    fn block_exit(&mut self, _kind: BlockKind, _end: End, _last_case: bool) {
+    fn block_exit(&mut self, kind: BlockKind, _end: End, _last_case: bool) {
         if let Some(f) = self.sc.blocks.pop() && f.kind == BlockKind::Try {
             self.last_try = Some((self.sc.blocks.len(), f.imp_start, self.st.imports.len()));
+        }
+        if kind == BlockKind::For {
+            while self.sc.for_names.last().is_some_and(|p| p.0 == self.sc.blocks.len()) {
+                self.sc.for_names.pop();
+            }
         }
         // Blocks below the current def's start belong to enclosing scopes.
         self.cur = match (self.sc.scopes.last(), self.sc.blocks.last()) {
@@ -604,8 +688,55 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         self.lambdas += 1;
     }
 
+    fn lambda_param(&mut self, tok: Token) {
+        self.sc.lambda_params.push((self.lambdas, tok, false));
+    }
+
+    fn lambda_body(&mut self) {
+        for (depth, _, active) in self.sc.lambda_params.iter_mut().rev() {
+            if *depth != self.lambdas {
+                break;
+            }
+            *active = true;
+        }
+    }
+
     fn lambda_exit(&mut self, _end: u32) {
+        while self.sc.lambda_params.last().is_some_and(|p| p.0 == self.lambdas) {
+            self.sc.lambda_params.pop();
+        }
         self.lambdas = self.lambdas.saturating_sub(1);
+    }
+
+    fn comp_target(&mut self, name: Token, start: u32) {
+        // Later clauses must not retroactively mask reads in earlier iterables.
+        if let Some((head, _, active)) = self.sc.comprehensions.last_mut() && *head == start {
+            *active = true;
+            return;
+        }
+        let h = identifier_hash(name.text(self.src));
+        // The result expression precedes the binding that explains its names.
+        for (hash, scope, at) in self.sc.reads.iter_mut().rev() {
+            if *at < start {
+                break;
+            }
+            if *hash == h {
+                *scope = NO_PARENT;
+            }
+        }
+        self.sc.comprehensions.push((start, h, false));
+    }
+
+    fn branch(&mut self, kind: crate::extract::events::BranchKind, _: Token) {
+        if kind == crate::extract::events::BranchKind::CompIf && let Some(last) = self.sc.comprehensions.last_mut() {
+            last.2 = true;
+        }
+    }
+
+    fn comp_end(&mut self, start: u32) {
+        while self.sc.comprehensions.last().is_some_and(|p| p.0 == start) {
+            self.sc.comprehensions.pop();
+        }
     }
 
     fn call(&mut self, c: &Call<'_>) {
@@ -615,11 +746,13 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
             false => (c.names, c.receiver),
         };
         let chain = self.chain(names);
-        if let Some(tok) = names.last()
-            && tok.start == self.last_read.0
-        {
-            let h = if self.last_read.1 == DECL_VALUE {
-                self.sc.reads.pop().expect("last name").0
+        if let Some(tok) = names.last() {
+            let h = if tok.start != self.last_read.0 {
+                identifier_hash(tok.text(self.src))
+            } else if self.last_read.1 == DECL_VALUE {
+                let h = self.sc.reads.pop().expect("last name").0;
+                self.evidence(h);
+                h
             } else {
                 self.sc.attributes.pop().expect("last attribute").0
             };
@@ -641,6 +774,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         }
         if self.lambdas > 0 {
             flags |= call_flags::LAMBDA;
+            if let [tok] = names && recv == Receiver::None && self.lambda_local(*tok) {
+                flags |= call_flags::LAMBDA_PARAMETER;
+            }
         }
         if scope == 0 && c.names.len() == 2 && self.text(c.names[0]) == b"__all__" {
             self.file_flags |= file_flags::ALL_DYNAMIC;
@@ -666,6 +802,11 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     }
 
     fn import(&mut self, i: &Import<'_>) {
+        if !i.star && let Some(t) = i.alias.or(i.name).or_else(|| i.module.first().copied()) {
+            let h = identifier_hash(t.text(self.src));
+            self.bind(h, false);
+            self.sc.import_names.push((self.st.imports.len() as usize, h, t));
+        }
         let module = self.chain(i.module);
         let name = i.name.map(|t| self.sym(t));
         let alias = i.alias.map(|t| self.sym(t));
@@ -733,6 +874,20 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         if scope == 0 && a.target.len() == 1 && self.text(a.target[0]) == b"__all__" {
             self.dunder_all(a);
         }
+        if a.kind == crate::extract::events::AssignKind::ForTarget && let [t] = a.target {
+            self.sc.for_names.push((self.sc.blocks.len(), scope, identifier_hash(t.text(self.src))));
+        }
+        if let [name] = a.target
+            && matches!(a.kind, crate::extract::events::AssignKind::Plain | crate::extract::events::AssignKind::Annotated)
+            && self.cur & (B_COND | B_TC) == 0
+            && !matches!(a.value, Value::None)
+        {
+            let h = identifier_hash(name.text(self.src));
+            self.bind(h, true);
+            if let Value::Name([v]) = a.value {
+                self.sc.aliases.push([(identifier_hash(v.text(self.src)), value_chain.c), (h, target.c)]);
+            }
+        }
         self.st.bindings.push(
             scope,
             target.c,
@@ -748,6 +903,9 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
     fn decl(&mut self, kind: crate::extract::events::DeclKind, names: &[Token]) {
         let scope = self.scope();
         for &t in names {
+            if kind == crate::extract::events::DeclKind::Global {
+                self.bind(identifier_hash(t.text(self.src)), false);
+            }
             let s = self.sym(t);
             self.st.decls.push(scope, decl_kind_u8(kind), s);
         }
@@ -755,21 +913,50 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
 
     #[inline]
     fn name(&mut self, tok: Token) {
-        let h = self.evidence(tok, DECL_VALUE);
-        self.sc.reads.push((h, self.scope()));
+        let h = identifier_hash(self.text(tok));
+        if self.shadowed(h) || self.lambda_local(tok) {
+            return;
+        }
+        self.last_read = (tok.start, DECL_VALUE);
+        self.sc.reads.push((h, self.scope(), tok.start));
     }
+
+    fn target_name(&mut self, _: Token) {}
 
     #[inline]
     fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
-        let h = self.evidence(tok, DECL_ATTRIBUTE);
+        let h = identifier_hash(self.text(tok));
+        self.sc.member_hashes.push(h);
+        self.last_read = (tok.start, DECL_ATTRIBUTE);
         self.sc.attributes.push((h, self.scope(), base));
     }
 
-    fn string(&mut self, tok: Token) {
+    fn string_in(&mut self, tok: Token, role: StringRole) {
+        if role == StringRole::Literal {
+            return;
+        }
         let Some((s, l)) = string_content(self.src, tok) else { return };
         let src = self.src;
+        let scope = self.scope();
         let (ev, out) = (&mut self.sc.evidence, &mut self.st.evidence);
         let text = &src[s as usize..(s + l) as usize];
+        if role == StringRole::Code && text.len() <= 4096 {
+            // Lex a short literal without evaluating it or following imports.
+            let mut lx = crate::lex::Lexer::new(text);
+            loop {
+                let t = lx.next_token();
+                match t.kind {
+                    crate::lex::TokenKind::EndOfFile => break,
+                    crate::lex::TokenKind::Name => self.sc.reads.push((identifier_hash(t.text(text)), scope, s + t.start)),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if role == StringRole::Export {
+            self.sc.export_strings.push(evidence_hash(text));
+            return;
+        }
         let mut push = |h: u32| {
             if ev.fresh(h) {
                 out.push(h);
@@ -778,7 +965,22 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         match classify_string(text) {
             StrShape::Path => path_pushes(text, &mut push),
             StrShape::TypeExpr => type_expr_idents(text, |seg| push(identifier_hash(seg))),
-            StrShape::Other => {}
+            StrShape::Other => return,
+        }
+        // A quoted annotation can name a class also called by a dead function.
+        // Preserve its scope and simple receiver just like an unquoted type.
+        if role == StringRole::Annotation {
+            let mut prev = None;
+            for seg in text.split(|&b| !is_ident_byte(b)).filter(|s| !s.is_empty()) {
+                let start = (seg.as_ptr() as usize - src.as_ptr() as usize) as u32;
+                let h = identifier_hash(seg);
+                if start > s && src[start as usize - 1] == b'.' {
+                    self.sc.attributes.push((h, scope, prev));
+                } else {
+                    self.sc.reads.push((h, scope, start));
+                }
+                prev = Some(Token { kind: crate::lex::TokenKind::Name, start, len: len32(seg.len()) });
+            }
         }
     }
 
@@ -866,11 +1068,12 @@ impl<S: StrSink> Builder<'_, S> {
                 return;
             }
         };
+        if !append && !matches!(a.value, Value::None) && self.cur & B_COND == 0 {
+            self.sc.exports.clear();
+            self.file_flags &= !(file_flags::ALL_DYNAMIC | file_flags::ALL_PUBLIC);
+        }
         match a.value {
             Value::Strings(strs) => {
-                if !append {
-                    self.sc.exports.clear();
-                }
                 for &t in strs {
                     match string_content(self.src, t) {
                         Some((s, l)) => {
@@ -883,9 +1086,54 @@ impl<S: StrSink> Builder<'_, S> {
             }
             // `__all__: list[str]` binds nothing.
             Value::None => {}
+            Value::Other if exports_public(&self.src[(a.op.start + a.op.len) as usize..]) => {
+                // Names introduced later cannot be in this snapshot.
+                self.file_flags |= file_flags::ALL_DYNAMIC | file_flags::ALL_PUBLIC;
+                for &(row, h, t) in &self.sc.import_names {
+                    if self.st.imports.scope[row] == 0 && !self.shadowed(h) && !t.text(self.src).starts_with(b"_") {
+                        self.sc.exports.push(self.strs.ident(self.src, t.start, t.len));
+                    }
+                }
+                for row in self.base.defs as usize + 1..self.st.defs.len() as usize {
+                    if self.st.defs.parent[row] == 0 && self.st.defs.flags[row] & (def_flags::PRIVATE | def_flags::DUNDER) == 0
+                        && let Some(name) = self.st.defs.name[row]
+                    {
+                        self.sc.exports.push(name);
+                    }
+                }
+            }
             _ => self.file_flags |= file_flags::ALL_DYNAMIC,
         }
+        // Keep names from explicit fragments such as ['plugin'] + EXTRA.
+        // For static lists the exports themselves already record these names.
+        if self.file_flags & file_flags::ALL_DYNAMIC != 0 {
+            self.st.evidence.extend_from_slice(&self.sc.export_strings);
+        }
+        self.sc.export_strings.clear();
     }
+}
+
+/// Recognise the bounded `[s for s in dir() if not s.startswith('_')]` idiom.
+/// The full expression must match, including the same loop variable at each use.
+fn exports_public(src: &[u8]) -> bool {
+    use crate::lex::{Lexer, TokenKind as K};
+    let src = src.trim_ascii_start();
+    if !src.starts_with(b"[") {
+        return false;
+    }
+    let mut lx = Lexer::new(src);
+    let mut next = || lx.next_token();
+    next();
+    let item = next();
+    let name = item.text(src);
+    item.kind == K::Name && next().kind == K::For && next().text(src) == name
+        && next().kind == K::In && matches!(next().text(src), b"dir" | b"globals" | b"locals" | b"vars")
+        && next().kind == K::LPar && next().kind == K::RPar
+        && next().kind == K::If && next().kind == K::Not && next().text(src) == name
+        && next().kind == K::Dot && next().text(src) == b"startswith"
+        && next().kind == K::LPar && matches!(next().text(src), b"'_'" | b"\"_\"")
+        && next().kind == K::RPar && next().kind == K::RSqb
+        && matches!(next().kind, K::EndOfFile | K::Newline | K::Semi)
 }
 
 /// Sorts `v[from..]` and removes duplicates from it.

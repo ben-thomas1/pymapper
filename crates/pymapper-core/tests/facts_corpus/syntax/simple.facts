@@ -1,4 +1,4 @@
-file lines=12 evidence=6
+file lines=12 evidence=4
 module 0:<module> L1-12 b0-167
 def 1:greet in=0 L1-2 b0-44 @1:4 (name)
 class 2:Greeter in=0 L5-7 b47-116 @5:6
