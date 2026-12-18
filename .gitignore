@@ -28,3 +28,5 @@ __pycache__/
 # Protect local inputs in checkouts that still use the old layout.
 /tests/fixtures/
 /tests/evaluation/
+skills
+scratch

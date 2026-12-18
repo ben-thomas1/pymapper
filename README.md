@@ -12,14 +12,19 @@ Upgrading from 0.4? See the [command migration table](docs/cli.md#upgrading-from
 
 ## Install
 
-pymapper is a single self-contained binary with no Python dependency. With a Rust toolchain (the
-version is pinned in `rust-toolchain.toml`):
+Pymapper is a standalone executable with no Python dependency. From the
+repository root, use Make and the Rust toolchain pinned in `rust-toolchain.toml`.
 
+```sh
+make install
+~/.local/bin/pymapper --version
 ```
-cargo install --path crates/pymapper-cli     # installs `pymapper` into ~/.cargo/bin
-# or
-cargo build --release                         # target/release/pymapper
-```
+
+`make install` builds the locked release and copies it to `~/.local/bin/pymapper`.
+Use `make uninstall` to remove it. To choose a different location, pass the
+same `PREFIX` to both commands, for example `make install PREFIX=/usr/local`.
+
+Without Make, run `cargo build --release --locked` and use `target/release/pymapper`.
 
 ## Usage
 

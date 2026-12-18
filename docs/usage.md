@@ -3,13 +3,8 @@
 This tour uses the [demo shop](../tests/shop). It contains deliberate
 problems so you can see how a check leads to an investigation. Commands
 assume a shell at the root of this repository, with `pymapper` on the PATH.
-To install the current checkout with Cargo, run the following once.
-
-```bash
-cargo install --path crates/pymapper-cli --locked
-```
-
-You can also use `cargo build --release` and run `target/release/pymapper`.
+Run [`make install`](../README.md#install) once or substitute
+`target/release/pymapper` for `pymapper` after `make release`.
 Pymapper reads source files without importing or executing the Python project.
 
 ## Start with the default checks
