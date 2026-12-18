@@ -15,6 +15,8 @@
 //!   tops     Interner   top-level import names; CSR both ways (dist -> names, name -> dists)
 //! ```
 
+mod snapshot;
+
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
@@ -52,6 +54,7 @@ const HAS_TOP_LEVEL: u8 = 8;
 #[derive(Default)]
 pub struct Distributions {
     sites: Vec<PathBuf>,
+    metadata_hits: usize,
     strings: Pool<u8>,
     name: Vec<Slice<u8>>,
     version: Vec<Slice<u8>>,
@@ -121,6 +124,11 @@ impl RawDist {
 }
 
 impl Distributions {
+    /// Distribution records reused from the on-disk metadata cache.
+    pub fn metadata_hits(&self) -> usize {
+        self.metadata_hits
+    }
+
     /// Number of distributions.
     pub fn len(&self) -> usize {
         self.name.len()
@@ -313,7 +321,7 @@ impl Distributions {
     /// Parses every metadata directory of the site-packages directory `site` (in parallel on
     /// the current rayon pool) and appends the distributions. Returns the site index, or `None`
     /// when 256 sites were already added (a diagnostic is recorded).
-    pub(super) fn add_site(&mut self, site: &Path, diags: &mut Vec<Diagnostic>) -> Option<usize> {
+    pub(super) fn add_site(&mut self, site: &Path, cache: Option<&crate::cache::Cache>, diags: &mut Vec<Diagnostic>) -> Option<usize> {
         let idx = self.sites.len();
         let Ok(site_byte) = u8::try_from(idx) else {
             let message = "too many site-packages directories (max 256); ignored".to_owned();
@@ -342,11 +350,8 @@ impl Distributions {
             }
         }
         infos.sort_unstable();
-        let site_bytes = site.as_os_str().as_bytes();
-        let raws: Vec<RawDist> = infos
-            .par_iter()
-            .map_init(|| (Vec::new(), Vec::new()), |(buf, scratch), info| parse_info(site_bytes, site_byte, info, buf, scratch))
-            .collect();
+        let (raws, hits) = snapshot::load(site, site_byte, &infos, cache);
+        self.metadata_hits += hits;
         let mut scratch = Vec::new();
         for raw in raws {
             self.merge(raw, &mut scratch, diags);

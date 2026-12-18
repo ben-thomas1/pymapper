@@ -1209,6 +1209,53 @@ fn hatch_sources_override_package_parents() {
 }
 
 #[test]
+fn cached_distribution_metadata_tracks_edits_removals_and_corruption() {
+    let t = TempDir::new("cached-site");
+    t.file("proj/.venv/pyvenv.cfg", "version=3.12.1\n");
+    dist(&t, SITE, "aa", "1", &["aa/__init__.py", "aa/extension.so", "aa/extra.pyi"], None, None);
+    dist(&t, SITE, "bb", "2", &["bb.py", "helper.pth=# comment\n"], None, None);
+    let cache = crate::cache::Cache::new(t.p("meta-cache"));
+    let cached = RootOptions { cache: Some(cache.clone()), ..opts() };
+    let root = t.p("proj");
+    let load = || discover(&root, &cached).dists;
+    assert_eq!(load().metadata_hits(), 0);
+    let d = load();
+    assert_eq!(d.metadata_hits(), 2);
+    let a = d.by_name(b"aa").unwrap();
+    assert_eq!(d.files(a).collect::<Vec<_>>(), [b"aa/__init__.py".as_slice(), b"aa/extra.pyi"]);
+    assert_eq!(d.providers(b"aa"), [a]);
+    assert_eq!(d.by_name(b"bb"), d.owner(0, b"helper.pth"));
+
+    let info = t.p(&format!("{SITE}/aa-1.dist-info"));
+    let record = info.join("RECORD");
+    let old = fs::metadata(&record).unwrap().modified().unwrap();
+    let text = fs::read_to_string(&record).unwrap().replace("aa/", "cc/");
+    fs::write(&record, text).unwrap();
+    fs::File::open(&record).unwrap().set_modified(old).unwrap();
+    let d = load();
+    assert_eq!(d.metadata_hits(), 1);
+    assert!(d.providers(b"aa").is_empty());
+    assert_eq!(d.providers(b"cc"), [a]);
+    fs::write(info.join("top_level.txt"), "also\n").unwrap();
+    assert_eq!(load().providers(b"also"), [a]);
+    fs::remove_file(info.join("top_level.txt")).unwrap();
+    assert!(load().providers(b"also").is_empty());
+    fs::write(info.join("METADATA"), "Name: renamed\nVersion: 3\n").unwrap();
+    assert_eq!(load().by_name(b"renamed"), Some(a));
+    fs::remove_dir_all(t.p(&format!("{SITE}/bb-2.dist-info"))).unwrap();
+    assert_eq!(load().len(), 1);
+    let file = fs::read_dir(cache.dir()).unwrap().flatten().find(|f| f.path().extension().is_some_and(|e| e == "pmc")).unwrap();
+    fs::write(file.path(), b"truncated").unwrap();
+    assert_eq!(load().metadata_hits(), 0);
+    assert_eq!(load().metadata_hits(), 1);
+    fs::write(info.join("direct_url.json"), r#"{"dir_info":{"editable":true},"url":"file:///tmp/src"}"#).unwrap();
+    let d = load();
+    assert!(d.is_editable(a));
+    assert_eq!(d.metadata_hits(), 0);
+    assert_eq!(discover(&root, &opts()).dists.metadata_hits(), 0);
+}
+
+#[test]
 fn distribution_metadata_edge_cases() {
     let t = TempDir::new("dists");
     let site = "proj/.venv/lib/python3.12/site-packages";

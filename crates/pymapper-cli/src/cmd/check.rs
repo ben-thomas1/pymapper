@@ -670,6 +670,9 @@ pub(crate) fn print_stats(t0: Instant, setup: &Setup, input: &Input<'_>, done: &
         ("read_errors", ix.read_errors().len() as u64),
         ("threads", rayon::current_num_threads() as u64),
     ];
+    if let Some(roots) = input.roots && !roots.dists.is_empty() {
+        counters.push(("distribution_cache_hits", roots.dists.metadata_hits() as u64));
+    }
     if let Some(d) = &done.dead {
         counters.extend([
             ("deadcode.units", u64::from(d.units)),

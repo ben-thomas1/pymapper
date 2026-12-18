@@ -192,6 +192,8 @@ pub struct RootOptions {
     pub virtual_env: Option<PathBuf>,
     /// Value of `$PATH` (to find an interpreter when there is no venv).
     pub path_env: Option<OsString>,
+    /// Reuse validated distribution metadata when disk caching is enabled.
+    pub cache: Option<crate::cache::Cache>,
 }
 
 impl RootOptions {
@@ -205,6 +207,7 @@ impl RootOptions {
             python_version: config.python_version,
             virtual_env: std::env::var_os("VIRTUAL_ENV").map(PathBuf::from),
             path_env: std::env::var_os("PATH"),
+            cache: crate::cache::Cache::from_config(config),
         }
     }
 }
@@ -432,7 +435,7 @@ pub fn discover(project_root: &Path, opts: &RootOptions) -> Roots {
     let mut site_roots: Vec<(usize, PathBuf)> = Vec::new();
     for sp in sites {
         let sp = normalize(&sp);
-        let Some(idx) = dists.add_site(&sp, &mut diags) else { continue };
+        let Some(idx) = dists.add_site(&sp, opts.cache.as_ref(), &mut diags) else { continue };
         let mut r = root(sp.clone(), RootKind::SitePackages, Origin::ThirdParty, opts.include_deps);
         r.site = Some(idx);
         b.push(r);

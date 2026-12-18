@@ -115,6 +115,14 @@ Dependency checks can use installed metadata without parsing third-party
 sources. Loading dependencies or the standard library also makes their
 definitions available for resolution and queries.
 
+With caching enabled, Pymapper reuses parsed distribution names and
+file ownership from installed `.dist-info` directories. It checks directory
+membership, file identity, size and modification and change times on each
+load. It reads legacy, editable, direct URL or incomplete metadata directly.
+A damaged snapshot triggers fresh discovery. `--stats` reports
+`distribution_cache_hits` when an environment is present. Use `-n` to
+compare with a completely uncached run.
+
 ## Rule selection
 
 | Command | Checks |
