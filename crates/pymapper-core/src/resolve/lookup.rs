@@ -83,7 +83,7 @@ impl Locals {
         for row in ff.imports.range() {
             let s = st.imports.scope[row];
             let fl = st.imports.flags[row];
-            if s == 0 || fl & import_flags::STAR != 0 {
+            if s == 0 || fl & import_flags::STAR != 0 || st.imports.load(row).is_some() {
                 continue;
             }
             let bound = match (st.imports.alias[row], st.imports.name[row]) {
@@ -339,6 +339,14 @@ impl Cx<'_> {
         Some((self.classes.id(ix, v)?, r.conf))
     }
 
+    /// An exact literal identifies a module, but a loader can be substituted at runtime.
+    pub fn loaded_module(&self, name: Sym) -> R {
+        match self.imp.modules.lookup(self.ix, self.ix.str(name)) {
+            Some(m) => R::new(Val::Module(m), Confidence::Possible, Reason::ModuleAttr),
+            None => R::unknown(Reason::External),
+        }
+    }
+
     /// Keep the same confidence as an assigned construction hint.
     pub fn result_attr(&self, loc: &Locals, f: FileId, scope: u32, callee: Sym, attrs: &[Sym], site: Option<usize>) -> R {
         let Some((c, conf)) = self.hinted_class(loc, f, scope, callee, site) else { return R::unknown(Reason::UnknownReceiver) };
@@ -466,6 +474,13 @@ impl Cx<'_> {
     /// binding (for construction hints).
     fn import_row(&self, loc: &Locals, row: usize, depth: u8) -> R {
         let g = self.imp.bound_by(self.ix, row);
+        if matches!(g, Global::Dynamic)
+            && let Some(m) = self.imp.module(row)
+            && let Some(name) = self.ix.facts().imports.name[row]
+            && let Some(export) = self.lazy_export(loc, m, name)
+        {
+            return export;
+        }
         if let Global::Variable(v) = g
             && depth < MAX_DEPTH
         {
@@ -529,6 +544,9 @@ impl Cx<'_> {
             return R::unknown(Reason::Variable);
         }
         let vk = b.value_kind(brow);
+        if vk == ValueKind::LoadedModule {
+            return self.loaded_module(b.value_chain[brow]);
+        }
         if !matches!(vk, ValueKind::Call | ValueKind::Name) {
             return R::unknown(Reason::Variable);
         }
@@ -564,7 +582,7 @@ impl Cx<'_> {
         match r.val {
             Val::Module(m) => {
                 let mut a = self.module_attr(loc, m, seg, depth);
-                if matches!(a.val, Val::Def(_) | Val::Module(_)) {
+                if matches!(a.val, Val::Def(_) | Val::Module(_)) && a.why != Reason::LazyExport {
                     a.why = Reason::ModuleAttr;
                 }
                 a.worst(r.conf)
@@ -599,9 +617,62 @@ impl Cx<'_> {
             return self.global(loc, file, seg, depth + 1, false);
         }
         match loc.with_stars(|sc| self.imp.attribute_with(ix, m, seg, sc)) {
+            Some(Global::Dynamic) => self.lazy_export(loc, m, seg).unwrap_or_else(|| R::unknown(Reason::Dynamic)),
             Some(g) => self.global_val(g),
             None => R::unknown(Reason::MissingAttr),
         }
+    }
+
+    /// PEP 562. Require an explicit export and an unambiguous local import
+    /// whose binding is returned. The getter can still branch at runtime.
+    fn lazy_export(&self, loc: &Locals, m: ModId, name: Sym) -> Option<R> {
+        use crate::extract::facts::{DECL_LAZY_GUARD, DECL_LAZY_RETURN};
+        let ix = self.ix;
+        let f = ix.file(self.imp.modules.node(m)?)?;
+        loc.touch(f);
+        if !self.imp.in_all(f, name) {
+            return None;
+        }
+        let getter = self.imp.ns.get(f, self.names.getattr?)?;
+        if getter.base() != nskind::DEF {
+            return None;
+        }
+        let ff = ix.file_facts(f);
+        if ff.imports.len > 512 || ff.bindings.len > 1024 || ff.decls.len > 512 {
+            return None;
+        }
+        let st = ix.facts();
+        let im = &st.imports;
+        let mut dst = None;
+        for row in ff.imports.range() {
+            if im.scope[row] != getter.r || im.flags[row] & (import_flags::FROM | import_flags::TYPE_CHECKING) != import_flags::FROM
+                || im.load(row).is_some()
+            {
+                continue;
+            }
+            let Some(local) = im.alias[row].or(im.name[row]) else { continue };
+            if local != name && im.name[row] != Some(name) {
+                continue;
+            }
+            let returned = ff.decls.range().any(|d| {
+                st.decls.scope[d] == getter.r && st.decls.kind[d] == DECL_LAZY_RETURN && st.decls.name[d] == local
+                    && (d == ff.decls.start as usize || st.decls.kind[d - 1] != DECL_LAZY_GUARD || st.decls.name[d - 1] == name)
+            });
+            if !returned
+                || ff.bindings.range().any(|b| st.bindings.scope[b] == getter.r && st.bindings.target[b] == local && st.bindings.target_len[b] == 1)
+                || ff.imports.range().any(|other| other != row && im.scope[other] == getter.r && im.alias[other].or(im.name[other]) == Some(local))
+            {
+                continue;
+            }
+            let target = self.imp.target(row)?;
+            if !ix.kind(target).is_def() || dst.is_some_and(|v| v != target) {
+                return None;
+            }
+            dst = Some(target);
+        }
+        let target = dst?;
+        loc.touch_node(ix, target);
+        Some(R::new(Val::Def(target), Confidence::Possible, Reason::LazyExport))
     }
 
     /// Attribute `seg` of class `c` (`instance`: of an instance of it) through its MRO,

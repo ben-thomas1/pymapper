@@ -170,7 +170,12 @@ fn ext_origin(e: &ExternalDep) -> &'static str {
 /// `,"site":{"path":..,"line":..,"col":..}` or `,"site":null`.
 fn json_site(w: &mut Writer<'_>, site: Option<ImportSite>) {
     match site {
-        Some(st) => w.key_site("site", st.file, st.line, st.col),
+        Some(st) => {
+            if let Some(source) = st.source {
+                w.key_str("source", source.as_str());
+            }
+            w.key_site("site", st.file, st.line, st.col);
+        }
         None => {
             w.key("site", false);
             w.str("null");
@@ -268,6 +273,10 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, depth: Option<u32>, 
                 }
                 w.num(u64::from(d.imports));
                 w.str(if d.imports == 1 { " row" } else { " rows" });
+                if let Some(source) = site.and_then(|s| s.source) {
+                    w.str(", ");
+                    w.str(source.as_str());
+                }
                 w.import_flags(d.import_flags);
                 w.str(")");
                 // Where the imported module is (the importer is where the statement is).
@@ -307,6 +316,10 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, depth: Option<u32>, 
                 w.str(" (");
                 w.str(ext_origin(e));
                 w.str(", not loaded, ");
+                if let Some(source) = site.and_then(|s| s.source) {
+                    w.str(source.as_str());
+                    w.str(", ");
+                }
                 w.num(u64::from(e.rows));
                 w.str(if e.rows == 1 { " row)" } else { " rows)" });
                 w.end_line();
@@ -421,6 +434,10 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, dep
             }
             w.import_kind(d.import_flags);
             w.str(", ");
+            if let Some(source) = site.and_then(|s| s.source) {
+                w.str(source.as_str());
+                w.str(", ");
+            }
             llm::count(w, u64::from(d.imports), "row", "rows");
             w.str(")");
             if let Some(st) = site {
@@ -434,6 +451,10 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, dep
             w.str(" (");
             w.str(ext_origin(e));
             w.str(", not loaded, ");
+            if let Some(source) = site.and_then(|s| s.source) {
+                w.str(source.as_str());
+                w.str(", ");
+            }
             llm::count(w, u64::from(e.rows), "row", "rows");
             w.str(")");
             if let Some(st) = site {

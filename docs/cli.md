@@ -349,6 +349,21 @@ and construction of the call graph.
 `imports` reports unresolved child imports at the source location with their
 status. They create no graph edge to the nearest loaded parent package.
 
+Absolute literal names passed to `importlib.import_module` or `__import__`
+show up as `literal-load` sites, including common import aliases. A method
+called on a loaded module has a possible target. Simple package exports
+listed in `__all__` and imported and returned by `__getattr__` can also give
+possible call targets. Computed names and arbitrary lookup tables may escape
+resolution. For `__import__("pkg.child")`, the inferred receiver is `pkg`.
+A nonempty literal `fromlist` selects the child. Computed `fromlist` values
+leave the return target unknown.
+
+A literal supplied directly to `exec` or through a simple assignment can
+contribute a `generated-import` site. Pymapper checks up to 4 KiB of source
+and only complete statements before the first interpolation of an f-string.
+It never executes the string. These loads contribute import and dependency
+evidence without introducing ordinary import bindings or unused-import reports.
+
 `cycles` prefers a witness using only unguarded module-level or class-body
 imports. A `--symbol` query keeps a requested module in the witness even
 when an eager cycle exists elsewhere in the same component. Guards can run

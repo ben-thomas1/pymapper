@@ -457,6 +457,31 @@ fn cycles_of_imports_and_calls() {
 }
 
 #[test]
+fn literal_loads_are_edges_without_lexical_bindings() {
+    let p = Project::new("literal-loads");
+    p.file("app.py", "import importlib as il\nfrom importlib import import_module as load\nil.import_module('plugin').run()\nload('plugin')\n__import__('plugin')\n")
+        .file("plugin.py", "def run(): pass\n");
+    let r = p.run(&["imports", "app", "--direction", "out", "--output-format", "json"]);
+    assert!(r.stdout.contains("\"symbol\":\"plugin\"") && r.stdout.contains("\"rows\":3"), "{}", r.stdout);
+    assert!(r.stdout.contains("\"source\":\"literal-load\""), "{}", r.stdout);
+    let r = p.run(&["callers", "plugin:run"]);
+    assert!(r.stdout.contains("[possible]"), "{}", r.stdout);
+    p.file("app.py", "import importlib\nimportlib.import_module('plugin' + suffix)\nother.import_module('plugin')\nprint('import plugin')\ndef f(importlib, __import__):\n    importlib.import_module('plugin')\n    __import__('plugin')\n[importlib.import_module('plugin') for _, importlib in tools]\n(lambda __import__: __import__('plugin'))(loader)\n__import__('plugin', level=1)\n[exec('import plugin') for exec in tools]\n");
+    let r = p.run(&["imports", "app", "--direction", "out"]);
+    assert!(!r.stdout.contains("imports plugin"), "{}", r.stdout);
+}
+
+#[test]
+fn executed_literals_keep_static_imports_but_prose_does_not() {
+    let p = Project::new("generated-imports");
+    p.file("app.py", "exec('from plugin import run; run()')\ncode = f'from plugin import run; run({value})'\nexec(code)\nprint('from prose import run')\nother.exec('import prose')\nexec(f'from prose import run' + suffix)\n")
+        .file("plugin.py", "def run(): pass\n").file("prose.py", "");
+    let r = p.run(&["imports", "app", "--direction", "out"]);
+    assert!(r.stdout.contains("imports plugin") && r.stdout.contains("2 rows"), "{}", r.stdout);
+    assert!(!r.stdout.contains("imports prose"), "{}", r.stdout);
+}
+
+#[test]
 fn import_cycle_sites_keep_their_own_execution_context() {
     let p = Project::new("cycle-sites");
     p.file("a.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import b\ndef f():\n    import b\n")

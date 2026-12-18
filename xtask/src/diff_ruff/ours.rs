@@ -137,6 +137,10 @@ impl<'a> Cx<'a> {
     fn imports(&self, out: &mut FileFacts) {
         let im = &self.v.store.imports;
         for row in self.v.ff.imports.range() {
+            // The syntax oracle sees only actual import statements.
+            if im.load(row).is_some() {
+                continue;
+            }
             let start = out.begin_str();
             self.push_chain(self.v.import_module(row), &mut out.text);
             let module = out.end_str(start);

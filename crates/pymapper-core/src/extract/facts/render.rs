@@ -134,6 +134,9 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             (import_flags::CONDITIONAL as u16, "conditional"),
             (import_flags::LAZY as u16, "lazy"),
         ]);
+        if let Some(source) = im.load(i) {
+            let _ = write!(out, " [{}]", source.as_str());
+        }
         out.push('\n');
     }
 
@@ -172,6 +175,7 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             ValueKind::Name => format!(" {}", chain(view.binding_value(i))),
             ValueKind::Strings => " <strings>".to_owned(),
             ValueKind::Other => " <expr>".to_owned(),
+            ValueKind::LoadedModule => format!(" load {}", chain(view.binding_value(i))),
         };
         let _ = write!(out, "bind {} L{} {} {kind}{value}", scope(b.scope[i]), b.line[i], chain(view.binding_target(i)));
         flag_list(&mut out, (b.flags[i] & !binding_flags::VALUE_MASK) as u16, &[
@@ -195,6 +199,8 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_LOOKUP_CALL => "lookup_call",
             _ if d.kind[i] == super::DECL_GETATTR_SUFFIX => "getattr_suffix",
             _ if d.kind[i] == super::DECL_LOOKUP_CHAIN => "lookup_chain",
+            _ if d.kind[i] == super::DECL_LAZY_RETURN => "lazy_return",
+            _ if d.kind[i] == super::DECL_LAZY_GUARD => "lazy_guard",
             DeclKind::Global => "global",
             DeclKind::Nonlocal => "nonlocal",
         };

@@ -2,7 +2,7 @@
 
 use super::events::{
     Assign, Base, Block, BlockKind, BoolOp, BranchKind, Call, DeclKind, Decorator, Def, DefKind, Diagnostic, End,
-    Import, Pos, Visitor,
+    Import, LoadSource, Pos, Visitor,
 };
 use crate::lex::Token;
 
@@ -110,6 +110,26 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
     fn import(&mut self, import: &Import<'_>) {
         self.0.import(import);
         self.1.import(import);
+    }
+    #[inline(always)]
+    fn literal_import(&mut self, module: &[Token], name: Option<Token>, level: u8, pos: Pos, source: LoadSource) {
+        self.0.literal_import(module, name, level, pos, source);
+        self.1.literal_import(module, name, level, pos, source);
+    }
+    #[inline(always)]
+    fn generated_code(&mut self, head: Token, start: u32, len: u32, fragment: bool, pos: Pos) {
+        self.0.generated_code(head, start, len, fragment, pos);
+        self.1.generated_code(head, start, len, fragment, pos);
+    }
+    #[inline(always)]
+    fn returned_name(&mut self, name: Token) {
+        self.0.returned_name(name);
+        self.1.returned_name(name);
+    }
+    #[inline(always)]
+    fn name_guard(&mut self, name: Token, literal: Token) {
+        self.0.name_guard(name, literal);
+        self.1.name_guard(name, literal);
     }
     #[inline(always)]
     fn assign(&mut self, assign: &Assign<'_>) {

@@ -403,6 +403,7 @@ pub struct ImportSite {
     /// 1-based line and column of the import row.
     pub line: u32,
     pub col: u32,
+    pub source: Option<crate::extract::facts::Load>,
 }
 
 /// The first eligible row of the same timing as the displayed edge.
@@ -550,7 +551,9 @@ impl Query<'_> {
             }
         }
         let st = &ix.facts().imports;
-        let site = |p: &Pick| p.best.map(|(_, file, row)| ImportSite { file, line: st.line[row], col: st.col[row] + 1 });
+        let site = |p: &Pick| p.best.map(|(_, file, row)| ImportSite {
+            file, line: st.line[row], col: st.col[row] + 1, source: st.load(row),
+        });
         (picks.iter().map(site).collect(), ext_picks.iter().map(site).collect())
     }
 }

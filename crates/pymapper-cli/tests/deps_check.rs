@@ -226,6 +226,18 @@ fn transitive_rule_replaces_undeclared_when_enabled() {
 }
 
 #[test]
+fn literal_loads_are_attributed_to_the_provider() {
+    let p = Project::new("literal-provider");
+    p.file("pyproject.toml", "[project]\nname='app'\ndependencies=[]\n")
+        .file("app.py", "from importlib import import_module as load\nload('yaml')\n__import__('yaml')\n");
+    let r = p.run(&["--select", "PM601,PM405"]);
+    assert_eq!(r.findings().len(), 2, "{}", r.stdout);
+    assert!(r.findings().iter().all(|line| line.contains("PM601") && line.contains("PyYAML")), "{}", r.stdout);
+    p.file("pyproject.toml", "[project]\nname='app'\ndependencies=['PyYAML']\n");
+    p.run(&["--select", "PM601,PM602,PM405"]).expect_code(0);
+}
+
+#[test]
 fn extras_gate_requirements() {
     let p = project("extras");
     // PySocks comes with requests[socks] only.

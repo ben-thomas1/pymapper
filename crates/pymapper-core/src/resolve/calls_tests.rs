@@ -182,6 +182,39 @@ fn inherited_protocol_and_inherited_implementation() {
 }
 
 #[test]
+fn dotted_literal_loads_respect_fromlist() {
+    let f = cfx(&[
+        ("pkg/__init__.py", "def run(): pass\n"),
+        ("pkg/sub.py", "def run(): pass\n"),
+        ("app.py", "def pick(names):\n    __import__('pkg.sub', globals(), locals()).run()\n    __import__('pkg.sub', fromlist=[]).run()\n    __import__('pkg.sub', None, None, ('run',)).run()\n    __import__('pkg.sub', fromlist=names).run()\n    __import__('pkg.sub', fromlist=['run'], globals=globals(), locals=locals()).run()\n"),
+    ]);
+    assert_eq!(f.out("app:pick"), [
+        "pkg:run possible module-attr", "pkg:run possible module-attr",
+        "pkg.sub:run possible module-attr", "pkg.sub:run possible module-attr",
+    ]);
+}
+
+#[test]
+fn lazy_exports_are_possible_while_static_reexports_are_certain() {
+    let f = cfx(&[
+        ("pkg/__init__.py", "__all__ = ['run', 'skip', 'direct']\nfrom .impl import direct\ndef __getattr__(name):\n    if name == 'run':\n        from .impl import run, skip\n        return run\n    raise AttributeError(name)\n"),
+        ("pkg/impl.py", "def run(): pass\ndef direct(): pass\ndef skip(): pass\n"),
+        ("app.py", "import pkg\nfrom pkg import run as start\ndef main():\n    pkg.run()\n    start()\n    pkg.direct()\n    pkg.skip()\n"),
+    ]);
+    assert_eq!(f.out("app:main"), ["pkg.impl:run possible lazy-export", "pkg.impl:run possible lazy-export", "pkg.impl:direct certain module-attr"]);
+}
+
+#[test]
+fn a_different_guard_cannot_justify_a_lazy_export() {
+    let f = cfx(&[
+        ("pkg/__init__.py", "__all__ = ['run']\ndef __getattr__(name):\n    if name == 'other':\n        from .impl import run\n        return run\n    raise AttributeError(name)\n"),
+        ("pkg/impl.py", "def run(): pass\n"),
+        ("app.py", "import pkg\nfrom pkg import run\npkg.run()\nrun()\n"),
+    ]);
+    assert!(f.out("app").is_empty());
+}
+
+#[test]
 fn from_import_call_is_certain() {
     let fx = cfx(&[("a.py", "from b import foo\n\ndef caller():\n    foo()\n"), ("b.py", "def foo():\n    return 1\n")]);
     assert_eq!(fx.out("a:caller"), ["b:foo certain imported"]);

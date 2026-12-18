@@ -209,7 +209,7 @@ fn file_entries(ix: &Index, f: FileId, dynamic: [Option<Sym>; 2], out: &mut Vec<
         }
     }
     for row in ff.imports.range() {
-        if st.imports.scope[row] != 0 {
+        if st.imports.scope[row] != 0 || st.imports.load(row).is_some() {
             continue;
         }
         let flags = st.imports.flags[row];
