@@ -415,9 +415,9 @@
 #                         cost: O(V + E) per contract instead of O(E); a `layers`
 #                         contract with `containers` costs O(V + E) and 4 bytes per module
 #                         for each container.
-#   ignore-imports      - exempt edges, "importer -> imported"; `*` matches exactly one
-#                         segment, `**` zero or more, so "a.**" also matches "a" itself
-#                         (default []).
+#   ignore-imports      - exempt edges, "importer -> imported", including intermediate hops
+#                         in transitive contracts. `*` matches exactly one segment, `**` zero
+#                         or more, so "a.**" also matches "a" itself (default []).
 
 # kind = "layers": highest layer first; a layer may import any lower layer, never a higher
 # one. A layer is a module or a list of sibling modules.

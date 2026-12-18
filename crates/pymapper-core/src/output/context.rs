@@ -17,7 +17,7 @@ use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use crate::config::Contract;
+use crate::config::{Contract, ContractKind};
 use crate::index::Index;
 use crate::intern::Sym;
 use crate::rules::{ArgResolver, FileId, SymbolId};
@@ -207,6 +207,11 @@ impl ArgResolver for IndexContext<'_> {
             Some(c) => out.write_str(&c.name),
             None => out.write_str("?"),
         }
+    }
+
+    fn forbidden(&self, contract: u32, member: u32) -> Option<&str> {
+        let ContractKind::Forbidden { forbidden, .. } = &self.contracts.get(contract as usize)?.kind else { return None };
+        forbidden.get(member as usize).map(String::as_str)
     }
 }
 

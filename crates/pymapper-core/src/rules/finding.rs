@@ -61,7 +61,7 @@ pub enum ArgKind {
     F32,
     /// A symbol, printed as its qualified name.
     Symbol,
-    /// An interned string (import names, distribution names).
+    /// An interned string or a configured name (imports, distributions, forbidden modules).
     Name,
     /// A file, printed as its path.
     File,
@@ -83,6 +83,8 @@ pub enum Arg {
     Symbol(SymbolId),
     /// Interned string id (the raw value of an `intern::Sym`).
     Name(u32),
+    /// Index into the accompanying contract's forbidden list. The full name need not be interned.
+    Forbidden(u32),
     /// File.
     File(FileId),
     /// Index into `Config::contracts`.
@@ -99,7 +101,7 @@ impl Arg {
             (Arg::U32(_), ArgKind::U32)
             | (Arg::F32(_), ArgKind::F32)
             | (Arg::Symbol(_), ArgKind::Symbol)
-            | (Arg::Name(_), ArgKind::Name)
+            | (Arg::Name(_) | Arg::Forbidden(_), ArgKind::Name)
             | (Arg::File(_), ArgKind::File)
             | (Arg::Contract(_), ArgKind::Contract) => true,
             (Arg::Phrase(i), ArgKind::Phrase(words)) => (i as usize) < words.len(),
@@ -119,6 +121,10 @@ pub trait ArgResolver {
     fn write_file(&self, id: FileId, out: &mut dyn fmt::Write) -> fmt::Result;
     /// Writes a contract's name.
     fn write_contract(&self, index: u32, out: &mut dyn fmt::Write) -> fmt::Result;
+    /// The configured dotted target of a forbidden contract.
+    fn forbidden(&self, _contract: u32, _member: u32) -> Option<&str> {
+        None
+    }
 }
 
 /// One finding (40 bytes). The message is the rule's template applied to the arguments stored
@@ -536,7 +542,7 @@ impl RuleDef {
                 Ok(Piece::Lit(s)) => out.write_str(s)?,
                 Ok(Piece::Arg(i)) => match (args.get(i), self.args.get(i)) {
                     (Some(&Arg::Phrase(p)), Some(ArgKind::Phrase(words))) => out.write_str(words.get(p as usize).unwrap_or(&"?"))?,
-                    (Some(&a), _) => write_arg(a, r, out)?,
+                    (Some(&a), _) => a.write(args, r, out)?,
                     (None, _) => out.write_str("?")?,
                 },
                 Ok(Piece::Rest(i, sep)) => {
@@ -544,7 +550,7 @@ impl RuleDef {
                         if k > 0 {
                             out.write_str(sep)?;
                         }
-                        write_arg(a, r, out)?;
+                        a.write(args, r, out)?;
                     }
                 }
                 // Templates are validated by the registry tests; never reached for them.
@@ -555,16 +561,22 @@ impl RuleDef {
     }
 }
 
-fn write_arg(a: Arg, r: &dyn ArgResolver, out: &mut dyn fmt::Write) -> fmt::Result {
-    match a {
-        Arg::U32(v) => write!(out, "{v}"),
-        Arg::F32(v) => write!(out, "{v:.1}"),
-        Arg::Symbol(id) => r.write_symbol(id, out),
-        Arg::Name(id) => r.write_name(id, out),
-        Arg::File(id) => r.write_file(id, out),
-        Arg::Contract(i) => r.write_contract(i, out),
-        // Rendered from the rule's wordings by `write_message`; not variadic.
-        Arg::Phrase(_) => out.write_str("?"),
+impl Arg {
+    pub(crate) fn write(self, args: &[Arg], r: &dyn ArgResolver, out: &mut dyn fmt::Write) -> fmt::Result {
+        match self {
+            Arg::U32(v) => write!(out, "{v}"),
+            Arg::F32(v) => write!(out, "{v:.1}"),
+            Arg::Symbol(id) => r.write_symbol(id, out),
+            Arg::Name(id) => r.write_name(id, out),
+            Arg::Forbidden(member) => match args.last() {
+                Some(&Arg::Contract(c)) => out.write_str(r.forbidden(c, member).unwrap_or("?")),
+                _ => out.write_str("?"),
+            },
+            Arg::File(id) => r.write_file(id, out),
+            Arg::Contract(i) => r.write_contract(i, out),
+            // Rendered from the rule's wordings by `write_message`; not variadic.
+            Arg::Phrase(_) => out.write_str("?"),
+        }
     }
 }
 

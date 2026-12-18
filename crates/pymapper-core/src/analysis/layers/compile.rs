@@ -78,8 +78,8 @@ pub(super) enum Kind {
 #[derive(Clone, Debug)]
 pub(super) struct ExtName {
     pub segs: Box<[Sym]>,
-    /// Raw `Sym` shown in findings: the whole dotted name if interned, else its first segment.
-    pub display: u32,
+    /// Index of the full dotted name in this contract's forbidden list.
+    pub member: u32,
 }
 
 /// An `ignore-imports` entry, as dotted segments (`*` one segment, `**` any number).
@@ -207,13 +207,12 @@ pub(super) fn compile(
                 // interned appears in no import, so such a name can not match anything.
                 let segs: Option<Box<[Sym]>> = m.split('.').map(|s| ix.strings().get(s.as_bytes())).collect();
                 match segs {
-                    Some(segs) => {
-                        let display = ix.strings().get(m.as_bytes()).unwrap_or(segs[0]).to_raw();
-                        ext.push(ExtName { segs, display });
-                    }
+                    Some(segs) => ext.push(ExtName { segs, member: i as u32 }),
                     None => missing.push(MissingModule { contract: index, name: m.clone() }),
                 }
             }
+            // A parent ban must not hide a more specific dotted target in the same contract.
+            ext.sort_unstable_by_key(|e| std::cmp::Reverse(e.segs.len()));
             Kind::Forbidden
         }
         ContractKind::Independence { modules } => {

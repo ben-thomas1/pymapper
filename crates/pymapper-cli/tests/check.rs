@@ -257,6 +257,29 @@ fn import_cycle_in_every_format() {
 }
 
 #[test]
+fn forbidden_targets_keep_their_dotted_names_in_baselines() {
+    let p = Project::new("forbidden-targets");
+    p.file("pymapper.toml", r#"
+[[contracts]]
+name = "ban"
+kind = "forbidden"
+source = ["app"]
+forbidden = ["db.old", "db.new"]
+transitive = true
+"#);
+    p.file("app.py", "import db.old\nimport bridge\n");
+    p.file("bridge.py", "from db import old\n");
+    p.check(&["--select", "PM303", "--update-baseline"]).expect_code(0);
+    let args = ["--select", "PM303", "--baseline", ".pymapper-baseline.json"];
+    p.check(&args).expect_code(0);
+    p.file("app.py", "import db.new\nimport bridge\n");
+    p.file("bridge.py", "from db import new\n");
+    let r = p.check(&args);
+    assert_eq!(r.expect_code(1).codes(), ["PM303", "PM303"]);
+    assert!(r.findings().iter().all(|s| s.contains("`db.new`")), "{}", r.stdout);
+}
+
+#[test]
 fn baselines_report_only_new_findings() {
     let p = cycle_project("baseline");
     let r = p.check(&["--save-baseline", "baseline.json"]);
