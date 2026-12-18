@@ -531,7 +531,7 @@ Import of a third-party distribution not declared in `pyproject.toml`.
 - Severity: error
 - Default: on
 - Cost: O(n)
-- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
+- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
 - Fix hint (`--llm`, JSON `fix`): `add <name> (it provides <name>) to the project's dependencies`
 
 First-party code imports a module whose distribution is not listed in `[project.dependencies]`, `[project.optional-dependencies]`, a `[dependency-groups]` group or the poetry / uv / pdm dependency tables of the `pyproject.toml` that applies to the file (its nearest project unit that declares dependencies). The code works only because the package happens to be installed. What a declared meta-package (installed, no importable name) requires directly counts as declared, and so do the development groups of a uv workspace root for the test code of its members. Units whose `dependencies` are `dynamic` are not checked (unless Poetry lists them in `[tool.poetry.dependencies]`). Reported once per import statement and distribution, at the module (`from yaml import (a, b)` reports `yaml` once, on the statement's first line).
@@ -549,7 +549,7 @@ Declared dependency that no first-party module imports.
 - Default: with `--preview`
 - [Preview](../ISSUES.md#f10-deps-defects). Runtime plugins and command-line tools can appear unused.
 - Cost: O(n)
-- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
+- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
 - Fix hint (`--llm`, JSON `fix`): `remove dependency <name>, or move it to the group that needs it`
 
 A distribution in `[project.dependencies]` (or poetry's main dependencies) provides no module that the unit's first-party code imports. Optional and development groups are not checked. A distribution that installs no importable name (a command-line tool, a meta-package) is reported with confidence 50. Plugins, CLI tools and runtime-only extras are legitimate exceptions; ignore them with `per-file-ignores` on `pyproject.toml` or an inline suppression on the dependency line.
@@ -584,7 +584,7 @@ Import of a distribution installed only as a dependency of a dependency.
 - Default: off
 - [Preview](../ISSUES.md#f10-deps-defects). Transitive dependencies through extras need further validation.
 - Cost: O(n)
-- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.
+- Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
 - Fix hint (`--llm`, JSON `fix`): `declare <name> (it provides <name>) directly; it is installed only as a dependency of <name>`
 
 A refinement of PM601: the imported distribution is not declared, but a declared dependency requires it, directly or transitively (installed `Requires-Dist` metadata, extras honoured). It may disappear when that dependency changes. When this rule is enabled such imports are reported as PM604 instead of PM601; it is off by default because PM601 already reports them.

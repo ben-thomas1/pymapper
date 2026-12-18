@@ -257,9 +257,8 @@ pub mod import_flags {
     pub const STAR: u8 = 1 << 1;
     /// Inside `if TYPE_CHECKING:` (or the `else` of `if not TYPE_CHECKING:`).
     pub const TYPE_CHECKING: u8 = 1 << 2;
-    /// Inside the body of a `try` that has an `except ImportError` /
-    /// `except ModuleNotFoundError` handler (also tuples containing them), or
-    /// inside such a handler.
+    /// An import with a possible fallback for ImportError or ModuleNotFoundError,
+    /// or an import inside the matching handler.
     pub const TRY_IMPORT_ERROR: u8 = 1 << 3;
     /// Inside a conditional block (if/elif/else, loop, try family, match case) of its own
     /// scope (blocks around an enclosing def do not count).
@@ -268,7 +267,7 @@ pub mod import_flags {
     pub const LAZY: u8 = 1 << 5;
     /// This name follows another imported name in the same statement.
     pub const CONTINUATION: u8 = 1 << 6;
-    /// The bound name is read directly or referenced as a string in the file.
+    /// The binding is read, referenced as a string, or used as an availability probe.
     pub const NAME_USE: u8 = 1 << 7;
 }
 

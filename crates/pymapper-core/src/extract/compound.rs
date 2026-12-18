@@ -18,6 +18,7 @@ impl Block<'static> {
             is_async: false,
             cond: IfCond::Other,
             star: false,
+            catches_import: false,
             except_names: &[],
             irrefutable: false,
             guarded: false,
@@ -135,20 +136,26 @@ impl<V: Visitor> Parser<'_, V> {
         let kw = self.bump();
         self.header_colon();
         self.clause(Block::new(BlockKind::Try, kw));
+        let mut handled = false;
         while self.at(K::Except) {
             let kw = self.bump();
             let star = self.eat(K::Star).is_some();
             self.names.clear();
+            let mut catches = Binding::BroadError;
             if !self.at(K::Colon) {
                 // PEP 758 (3.14): `except A, B:` is a tuple of types. (The
                 // identical Python 2 `except E, name:` is read the same way.)
-                self.except_type();
+                catches = self.except_type();
                 if let Some(as_kw) = self.eat(K::As) {
                     self.targets(as_kw, S_COLON);
                 }
             }
             self.header_colon();
-            self.clause(Block { star, ..Block::new(BlockKind::Except, kw) });
+            // The first matching handler wins. A broad catch does not signal
+            // an optional dependency, but makes a later import catch unreachable.
+            let catches_import = !handled && catches == Binding::ImportError;
+            handled |= catches != Binding::Other;
+            self.clause(Block { star, catches_import, ..Block::new(BlockKind::Except, kw) });
         }
         if let Some(kw) = self.eat(K::Else) {
             self.header_colon();

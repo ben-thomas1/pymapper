@@ -153,6 +153,9 @@ impl<V: Visitor> Parser<'_, V> {
         if lazy {
             self.bump();
         }
+        if matches!(first.kind, K::Raise | K::Return | K::Break | K::Continue) {
+            self.v.exit_stmt(first);
+        }
         match self.kind(0) {
             K::Pass | K::Break | K::Continue => {
                 self.bump();

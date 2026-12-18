@@ -22,7 +22,8 @@ pub mod codes {
 const MAPPING_CONFIDENCE: &str = "100 when the import name maps to a distribution through installed \
 dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that \
 differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the \
-default gate). An import guarded by `except ImportError` (an optional dependency) gets at most 50.";
+default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly \
+raises keeps the original confidence.";
 
 pub(super) const RULES: &[RuleDef] = &[
     RuleDef {

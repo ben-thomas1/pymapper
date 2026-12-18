@@ -47,6 +47,11 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.block_exit(kind, end, last_case);
     }
     #[inline(always)]
+    fn exit_stmt(&mut self, keyword: Token) {
+        self.0.exit_stmt(keyword);
+        self.1.exit_stmt(keyword);
+    }
+    #[inline(always)]
     fn type_alias(&mut self, name: Token, type_params: &[Token], pos: Pos) {
         self.0.type_alias(name, type_params, pos);
         self.1.type_alias(name, type_params, pos);

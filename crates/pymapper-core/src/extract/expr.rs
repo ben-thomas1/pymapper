@@ -873,13 +873,23 @@ impl<V: Visitor> Parser<'_, V> {
 
     /// Type expression of an `except` clause; the last names of its plain dotted
     /// names (top level, unparenthesised list, or inside a tuple) go into `self.names`.
-    pub(super) fn except_type(&mut self) {
+    pub(super) fn except_type(&mut self) -> Binding {
         self.tgt.clear();
         self.tgt_recs.clear();
         self.scan_group(S_AS | S_COLON);
         self.names.clear();
+        let mut catches = Binding::Other;
         for r in &self.tgt_recs {
             self.names.push(self.tgt[(r.start + r.len - 1) as usize]);
+            let binding = match &self.tgt[r.start as usize..(r.start + r.len) as usize] {
+                [n] => self.typing.lookup(n.text(self.src)),
+                [m, n] if self.typing.lookup(m.text(self.src)) == Binding::Builtins => super::typing::builtin(n.text(self.src)),
+                _ => Binding::Other,
+            };
+            if binding == Binding::ImportError || binding == Binding::BroadError && catches == Binding::Other {
+                catches = binding;
+            }
         }
+        catches
     }
 }

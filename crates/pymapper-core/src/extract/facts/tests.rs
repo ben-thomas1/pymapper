@@ -332,6 +332,24 @@ def fn():
 }
 
 #[test]
+fn optional_imports_follow_the_first_matching_handler_and_its_exits() {
+    for (src, optional) in [
+        ("try: import a\nexcept ModuleNotFoundError as exc: raise RuntimeError() from exc\nexcept ImportError: pass", false),
+        ("try: import a\nexcept (ValueError, ImportError) as exc: log(exc); raise exc", false),
+        ("try: import a\nexcept Exception: raise\nexcept ImportError: pass", false),
+        ("try: import a\nexcept ImportError:\n    if required: raise", true),
+        ("try: import a\nexcept ValueError:\n    try: pass\n    except KeyError: pass\nexcept ImportError: pass", true),
+        ("try:\n    try: import a\n    except ImportError: raise\nexcept ImportError: pass", true),
+        ("from builtins import ImportError as Missing\ntry: import a\nexcept Missing: pass", true),
+        ("try:\n    def helper(): import a\nexcept ImportError: pass", false),
+        ("def f():\n    try: import a\n    except ImportError:\n        if recover: return\n        raise", true),
+    ] {
+        let imports = lines(src, "import");
+        assert_eq!(imports.contains("try_import_error"), optional, "{src}\n{imports}");
+    }
+}
+
+#[test]
 fn try_import_error_only_applies_to_its_own_try() {
     let src = "\
 try:
