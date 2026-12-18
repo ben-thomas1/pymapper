@@ -29,7 +29,7 @@ use rayon::prelude::*;
 use super::level;
 use crate::analysis::testfiles::is_test_file;
 use crate::extract::config::ConfigEvidence;
-use crate::extract::facts::evidence_hash;
+use crate::extract::facts::{DECL_ATTRIBUTE, DECL_GETATTR_PREFIX, DECL_VALUE, def_flags, evidence_hash};
 use crate::index::{FileId, Index, NONE, NodeId};
 use crate::graph::Graph;
 use crate::intern::{FxHashMap, Sym};
@@ -322,10 +322,32 @@ pub(super) fn scan(
     let is_test = |f: FileId| sources[f as usize] == source::TEST;
     let name_hash = |d: NodeId| evidence_hash(ix.name(d));
     let has = |f: FileId, h: u32| ix.file_view(f).evidence().binary_search(&h).is_ok();
-    // A static `__all__` entry contributes export evidence separately.
+    // Local reads have been bound to a lexical owner. Reusing the same
+    // file-wide spelling would credit unrelated locals and dead readers.
+    // Keep the fallback for global/nonlocal declarations and other evidence.
+    let mut scoped = FxHashMap::default();
+    let mut last = NONE;
+    let decls = &ix.facts().decls;
     for (i, &d) in c.defs.iter().enumerate() {
         let Some(fd) = ix.file(d) else { continue };
         if sources[fd as usize] >= source::CODE && has(fd, name_hash(d)) && !explained.contains(i as u32, fd) {
+            if ix.def_row(d).is_some_and(|row| ix.facts().defs.flags[row] & def_flags::NESTED != 0) {
+                if last != fd {
+                    scoped.clear();
+                    for row in ix.file_facts(fd).decls.range() {
+                        let name = decls.name[row];
+                        match decls.kind[row] {
+                            DECL_VALUE | DECL_ATTRIBUTE => { scoped.entry(name).or_insert(true); }
+                            k if k < DECL_GETATTR_PREFIX => { scoped.insert(name, false); }
+                            _ => {}
+                        }
+                    }
+                    last = fd;
+                }
+                if scoped.get(&ix.name_sym(d)) == Some(&true) {
+                    continue;
+                }
+            }
             hits.defs[i] = level::LINKED;
             hits.def_extra[i] |= extra::SAME_FILE;
         }

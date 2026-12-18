@@ -10,6 +10,9 @@ pub(super) enum Binding {
     Overload,
     Print,
     Protocol,
+    Literal,
+    Annotated,
+    TypeArgument,
     ImportLib,
     ImportModule,
     Builtins,
@@ -37,6 +40,9 @@ fn member(name: &[u8]) -> Binding {
         b"TYPE_CHECKING" => Binding::Flag,
         b"overload" => Binding::Overload,
         b"Protocol" => Binding::Protocol,
+        b"Literal" => Binding::Literal,
+        b"Annotated" => Binding::Annotated,
+        b"cast" | b"ForwardRef" => Binding::TypeArgument,
         _ => Binding::Other,
     }
 }
@@ -84,13 +90,21 @@ impl<'src> Typing<'src> {
         }
         match name {
             b"typing" | b"typing_extensions" => Binding::Module,
-            b"TYPE_CHECKING" | b"overload" | b"Protocol" => member(name),
+            b"TYPE_CHECKING" | b"overload" | b"Protocol" | b"Literal" | b"Annotated" | b"cast" | b"ForwardRef" => member(name),
             _ => builtin(name),
         }
     }
 
     pub fn dotted(&self, module: &[u8], name: &[u8]) -> Binding {
         if self.lookup(module) == Binding::Module { member(name) } else { Binding::Other }
+    }
+
+    pub fn reference(&self, src: &[u8], names: &[Token]) -> Binding {
+        match names {
+            [n] => self.lookup(n.text(src)),
+            [m, n] => self.dotted(m.text(src), n.text(src)),
+            _ => Binding::Other,
+        }
     }
 
     #[inline]

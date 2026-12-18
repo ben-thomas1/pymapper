@@ -30,3 +30,6 @@ bind 8:authenticate L38 token = request.get()
 bind 8:authenticate L41 decoded = decode_token()
 bind 8:authenticate L44 user_id = decoded.get()
 bind 8:authenticate L47 role = decoded.get()
+decl 1:require_auth value wrapper
+decl 3:make_validator value check
+decl 7:create_authenticator value authenticate

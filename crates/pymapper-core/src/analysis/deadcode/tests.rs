@@ -445,6 +445,84 @@ fn value_reads_survive_a_dead_call_but_only_in_reachable_scopes() {
 }
 
 #[test]
+fn nested_bases_and_callbacks_follow_the_readers_scope() {
+    let f = fx(&[("app.py", "\
+def run():
+    class Parent: args = []
+    class Child(Parent): pass
+    class OnlyDead: pass
+    class UnusedChild(OnlyDead): pass
+    class Shadow: pass
+    class Attribute: pass
+    def handler(): pass
+    def abandoned(): pass
+    def obsolete():
+        OnlyDead()
+        handler()
+        return abandoned
+    def other():
+        class Shadow: pass
+        return Shadow
+    print(Parent.args, other(), unrelated.Attribute)
+    return handler
+if __name__ == '__main__': run()
+")]);
+    let (dc, _) = f.app();
+    for used in ["Parent", "handler", "other.Shadow"] {
+        assert_eq!(dc.level(f.node(&format!("app:run.{used}"))), level::LINKED, "{used}");
+    }
+    for dead in ["OnlyDead", "Child", "UnusedChild", "abandoned", "obsolete", "Shadow", "Attribute"] {
+        assert_eq!(dc.level(f.node(&format!("app:run.{dead}"))), 0, "{dead}");
+    }
+}
+
+#[test]
+fn subclass_syntax_does_not_hide_a_separate_read_or_count_as_one() {
+    for (head, base) in [("from lib import Parent as P", "P"), ("import lib as mod", "mod.Parent")] {
+        for (extra, level) in [("", 0), ("print(symbol.args)", level::LINKED)] {
+            let app = format!("{head}\nclass Child({base}): pass\ndef old(): {base}()\n{}\n", extra.replace("symbol", base));
+            let f = fx(&[("app.py", &app), ("lib.py", "class Parent: args = []\n")]);
+            let (dc, _) = f.app();
+            assert_eq!(dc.level(f.node("lib:Parent")), level, "{app}");
+        }
+    }
+}
+
+#[test]
+fn annotations_can_read_a_nested_base_without_invoking_it() {
+    for annotation in ["Parent", "\"list[Parent]\"", "\"Parent | None\"", "\"list['Parent']\"", "'list[\"Parent\"]'"] {
+        let text = format!("def run():\n    class Parent: pass\n    class Child(Parent): pass\n    def take(x: {annotation}): pass\nif __name__ == '__main__': run()\n");
+        let f = fx(&[("app.py", &text)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.why(f.node("app:run.Parent")), Why::Value, "{annotation}");
+        assert_eq!(dc.level(f.node("app:run.Child")), 0);
+    }
+}
+
+#[test]
+fn string_type_arguments_belong_to_typing_wrappers() {
+    for (site, used) in [
+        ("c('Base', data)", true),
+        ("t.cast('Base', data)", true),
+        ("Ref('Base')", true),
+        ("t.ForwardRef('Base')", true),
+        ("tool.cast('Base', data)", false),
+        ("def cast(*args): pass\ncast('Base', data)", false),
+        ("c = other\nc('Base', data)", false),
+        ("(lambda c: c('Base', data))(fn)", false),
+        ("[c('Base', data) for c in wrappers]", false),
+        ("c('Base' + suffix, data)", false),
+        ("Ref('invalid:Base')", false),
+        ("def take(x: 'Literal[\"metadata Base\"]'): pass", false),
+    ] {
+        let src = format!("import typing as t\nfrom typing import cast as c, ForwardRef as Ref\nclass Base: pass\nclass Child(Base): pass\n{site}\n");
+        let f = fx(&[("app.py", &src)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("app:Base")) == level::LINKED, used, "{site}");
+    }
+}
+
+#[test]
 fn aliased_callbacks_and_different_receivers() {
     for (call, read) in [("worker.cb", "alias"), ("alias", "worker.cb")] {
         let main = format!("import worker, other\nfrom worker import cb as alias\n\

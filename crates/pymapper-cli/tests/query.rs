@@ -287,6 +287,32 @@ fn impact_separates_values_from_call_sites_and_ignores_shadowed_names() {
 }
 
 #[test]
+fn impact_locates_quoted_and_direct_reads_of_a_local_class() {
+    let p = Project::new("local-value-sites");
+    p.file("app.py", "\
+from typing import Literal as L, Annotated as A, cast as c
+def outer():
+    class Item: pass
+    def check(arg: \"list[Item]\"): pass
+    def other(arg: L[\"Item\"]): pass
+    def meta(arg: A[int, \"Item\"]): pass
+    print(\"Item\")
+    def old(): Item()
+    x: 'list[\"Item\"]'
+    c('Item', data)
+    tool.cast('Item', data)
+    y: 'invalid:Item'
+    return Item.data
+if __name__ == '__main__': outer()
+");
+    let out = p.run(&["impact", "app:outer.Item", "--format", "json"]).stdout;
+    assert_eq!(out.matches("\"edge\":\"value\"").count(), 4, "{out}");
+    for loc in ["\"line\":4,\"col\":26", "\"line\":9,\"col\":15", "\"line\":10,\"col\":8", "\"line\":13,\"col\":12"] {
+        assert!(out.contains(loc), "{out}");
+    }
+}
+
+#[test]
 fn impact_counts_affected_code_tests_and_importers() {
     let p = sample("impact");
     let r = p.run(&["impact", "app.util:helper"]);
