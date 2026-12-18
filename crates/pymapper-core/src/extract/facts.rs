@@ -258,6 +258,8 @@ pub mod import_flags {
     pub const CONDITIONAL: u8 = 1 << 4;
     /// Explicit `lazy import` or `lazy from` (PEP 810).
     pub const LAZY: u8 = 1 << 5;
+    /// This name follows another imported name in the same statement.
+    pub const CONTINUATION: u8 = 1 << 6;
 }
 
 /// Call flags.

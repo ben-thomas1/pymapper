@@ -199,12 +199,10 @@ struct Analysis<'c, 'a> {
 /// What the import statement being scanned has reported.
 #[derive(Default)]
 struct Stmt {
-    /// Position of its module token.
-    pos: Option<(u32, u32)>,
     /// Distributions reported as PM601/PM604 (a namespace package's names may map to several).
     dists: Vec<Sym>,
-    /// A private module component reported as PM603.
-    private_module: bool,
+    /// Private modules reported as PM603.
+    private_modules: Vec<Sym>,
 }
 
 impl<'c, 'a> Analysis<'c, 'a> {
@@ -278,12 +276,12 @@ impl<'c, 'a> Analysis<'c, 'a> {
             let view = ix.file_view(f);
             // Test code sees the workspace root's development groups (a few byte compares).
             let test = eu != NONE && self.cx.decls.workspace(eu) != NONE && is_test_file(ix, f);
-            // Rows of one statement are consecutive and share the module token's position:
-            // `from m import (a,\n b)` reports PM601/PM604 (and a private module) once per
-            // distribution, at the module token, so a suppression on the statement's first
-            // line covers it. `self.stmt` holds what the current statement reported.
-            self.stmt.pos = None;
+            // A comma list can include several distributions and several modules of one.
             for row in ix.file_facts(f).imports.range() {
+                if st.flags[row] & import_flags::CONTINUATION == 0 {
+                    self.stmt.dists.clear();
+                    self.stmt.private_modules.clear();
+                }
                 if st.level[row] != 0 {
                     continue;
                 }
@@ -303,11 +301,6 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 };
                 self.stats.third_party_rows += 1;
                 let (mline, mcol) = view.import_module_pos(row);
-                if self.stmt.pos != Some((mline, mcol)) {
-                    self.stmt.pos = Some((mline, mcol));
-                    self.stmt.dists.clear();
-                    self.stmt.private_module = false;
-                }
                 let loc = Location::new(FileId(f), mline, mcol + 1);
                 if self.rules.private && third.known {
                     let name_loc = Location::new(FileId(f), st.line[row], st.col[row] + 1);
@@ -542,17 +535,19 @@ impl<'c, 'a> Analysis<'c, 'a> {
         let st = &ix.facts().imports;
         let name = if st.flags[row] & import_flags::STAR == 0 { st.name[row] } else { None };
         let (cut, loc) = match chain.iter().position(|&s| is_private(ix.str(s))) {
-            Some(_) if self.stmt.private_module => return,
-            Some(i) => {
-                self.stmt.private_module = true;
-                ((i + 1, None), module_loc)
-            }
+            Some(i) => ((i + 1, None), module_loc),
             None => match name {
                 Some(n) if is_private(ix.str(n)) => ((chain.len(), Some(n)), name_loc),
                 _ => return,
             },
         };
         let path = self.dotted(chain, cut.0, cut.1, names);
+        if cut.1.is_none() {
+            if self.stmt.private_modules.contains(&path) {
+                return;
+            }
+            self.stmt.private_modules.push(path);
+        }
         out.push(PRIVATE_IMPORT, loc, SymbolId::NONE, 100, &[self.name(path), self.name(third.display)]);
     }
 

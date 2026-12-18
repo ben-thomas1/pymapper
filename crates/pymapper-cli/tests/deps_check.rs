@@ -383,6 +383,23 @@ fn no_venv_maps_by_name_below_the_gate() {
 }
 
 #[test]
+fn comma_imports_report_once_per_distribution_and_statement() {
+    let p = project("comma");
+    p.file("app/__init__.py", "import numpy.a, os, orjson, numpy.b; import numpy.c\n");
+    let r = p.run(&["--select", "PM601"]);
+    r.expect_code(1);
+    assert_eq!(r.findings(), [
+        "app/__init__.py:1:8: PM601 `numpy.a` is provided by `numpy`, which is not a declared dependency",
+        "app/__init__.py:1:21: PM601 `orjson` is provided by `orjson`, which is not a declared dependency",
+        "app/__init__.py:1:45: PM601 `numpy.c` is provided by `numpy`, which is not a declared dependency",
+    ]);
+    p.file("app/__init__.py", "import requests._a, numpy._b, urllib3.a, urllib3.b\n");
+    let r = p.run(&["--select", "PM603,PM604"]);
+    assert_eq!(r.findings().iter().filter(|l| l.contains("PM603")).count(), 2);
+    assert_eq!(r.findings().iter().filter(|l| l.contains("PM604")).count(), 1);
+}
+
+#[test]
 fn multi_line_from_imports_report_once_per_statement() {
     let p = Project::new("multiline");
     p.file("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"requests\"]\n")

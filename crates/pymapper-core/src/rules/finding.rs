@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use super::{Rule, RuleDef};
+use super::{Pass, Rule, RuleDef};
 
 /// Index of a file in the global file table. [`FileId::NONE`] marks project-level findings that
 /// have no file.
@@ -367,11 +367,44 @@ impl Findings {
 
     /// Writes the message of a finding of this buffer.
     pub fn write_message(&self, f: &Finding, r: &dyn ArgResolver, out: &mut dyn fmt::Write) -> fmt::Result {
+        if f.rule.def().pass == Pass::Layers && !self.extra(f).is_empty() {
+            let args = self.args(f);
+            let label = match f.rule {
+                super::codes::FORBIDDEN_IMPORT => "forbidden module",
+                super::codes::LAYER_VIOLATION => "higher layer",
+                _ => "independent module",
+            };
+            write!(out, "{label} reached via ")?;
+            args[0].write(args, r, out)?;
+            for &hop in self.extra(f) {
+                out.write_str(" -> ")?;
+                if hop == Arg::Symbol(SymbolId::NONE) {
+                    out.write_str("...")?;
+                } else {
+                    hop.write(args, r, out)?;
+                }
+            }
+            out.write_str(" -> ")?;
+            args[1].write(args, r, out)?;
+            out.write_str(" (contract `")?;
+            args[2].write(args, r, out)?;
+            return out.write_str("`)");
+        }
         f.rule.def().write_message(self.args(f), r, out)
     }
 
     /// Writes the fix hint of a finding of this buffer ([`RuleDef::fix`]).
     pub fn write_fix(&self, f: &Finding, r: &dyn ArgResolver, out: &mut dyn fmt::Write) -> fmt::Result {
+        if f.rule.def().pass == Pass::Layers && let Some(&first) = self.extra(f).first() {
+            let args = self.args(f);
+            out.write_str("change the import of `")?;
+            first.write(args, r, out)?;
+            out.write_str("` in `")?;
+            args[0].write(args, r, out)?;
+            out.write_str("` or break the downstream path to `")?;
+            args[1].write(args, r, out)?;
+            return out.write_str("`");
+        }
         f.rule.def().write_fix(self.args(f), r, out)
     }
 }

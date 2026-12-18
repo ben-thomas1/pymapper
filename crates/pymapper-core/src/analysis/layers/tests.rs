@@ -124,7 +124,7 @@ fn transitive_layers_follow_unlisted_modules() {
     let (_, lines) = check(&f, &[c]);
     // db.models -> util (unlisted) -> api.views, reported at the import of util.
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(lines[0], "myapp/db/models.py:4:8: PM302 `myapp.db.models` imports higher layer `myapp.api.views` (contract `arch`)");
+    assert_eq!(lines[0], "myapp/db/models.py:4:8: PM302 higher layer reached via myapp.db.models -> myapp.util -> myapp.api.views (contract `arch`)");
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn partial_packages_keep_specific_direct_and_transitive_targets() {
         c.transitive = true;
         let (_, lines) = check(&f, std::slice::from_ref(&c));
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("`db.public.new`") && lines[1].contains("`db.public.old`"), "{lines:?}");
+        assert!(lines[0].contains("`db.public.new`") && lines[1].contains("app -> bridge -> db.public.old"), "{lines:?}");
         ignore(&mut c, &[("app", "db.public.new"), ("bridge", "db.public.old")]);
         assert!(check(&f, &[c]).1.is_empty());
     }
@@ -266,7 +266,7 @@ fn transitive_forbidden_reaches_external_names() {
     let (_, lines) = check(&f, &[c]);
     // core.b -> helper -> deep -> requests.sessions; `requestsfoo` is not `requests`.
     assert!(
-        lines.contains(&"myapp/core/b.py:2:19: PM303 `myapp.core.b` imports forbidden module `requests` (contract `pure`)".to_owned()),
+        lines.contains(&"myapp/core/b.py:2:19: PM303 forbidden module reached via myapp.core.b -> myapp.helper -> myapp.deep -> requests (contract `pure`)".to_owned()),
         "{lines:?}"
     );
     assert_eq!(lines.len(), 3, "{lines:?}");
@@ -295,9 +295,9 @@ fn independence_direct_and_transitive() {
     assert_eq!(
         lines,
         [
-            "plug/a/__init__.py:2:18: PM304 `plug.a` imports `plug.c`, which must stay independent (contract `plugins`)",
+            "plug/a/__init__.py:2:18: PM304 independent module reached via plug.a -> plug.shared -> plug.c (contract `plugins`)",
             "plug/a/sub.py:1:8: PM304 `plug.a.sub` imports `plug.b`, which must stay independent (contract `plugins`)",
-            "plug/c.py:1:18: PM304 `plug.c` imports `plug.a.sub`, which must stay independent (contract `plugins`)",
+            "plug/c.py:1:18: PM304 independent module reached via plug.c -> plug.shared -> plug.a.sub (contract `plugins`)",
         ]
     );
 }

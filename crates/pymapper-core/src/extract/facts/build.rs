@@ -159,6 +159,8 @@ struct Builder<'a, S: StrSink> {
     pending_bases: u32,
     /// Last closed `try` at block depth `.0`: its body's import rows.
     last_try: Option<(usize, u32, u32)>,
+    /// Keyword offset distinguishes comma lists from statements separated by semicolons.
+    last_import: u32,
     /// Two most recent chains (dedup of repeated chains by token position).
     cache: [ChainKey; 2],
     /// Slot of `cache` to overwrite next.
@@ -210,6 +212,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
         lambdas: 0,
         pending_bases: 0,
         last_try: None,
+        last_import: u32::MAX,
         cache: [ChainKey::default(); 2],
         cache_next: 0,
         main_line: 0,
@@ -601,6 +604,10 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let name = i.name.map(|t| self.sym(t));
         let alias = i.alias.map(|t| self.sym(t));
         let mut flags = 0;
+        if i.keyword.start == self.last_import {
+            flags |= import_flags::CONTINUATION;
+        }
+        self.last_import = i.keyword.start;
         if i.from {
             flags |= import_flags::FROM;
         }
