@@ -736,6 +736,16 @@ def f():  # noqa: E501  # pymapper: ignore
 }
 
 #[test]
+fn header_markers_coexist_with_line_suppressions() {
+    check_lines(
+        "# ruff: noqa: F401\n# Generated file. DO NOT EDIT\nimport os  # noqa\n",
+        "suppress",
+        "suppress L2 generated\nsuppress L1 file-noqa-F401\nsuppress L3 noqa-F401",
+    );
+    check_lines("# Generated file. DO NOT EDIT\nif __name__ == '__main__': pass\n", "suppress", "");
+}
+
+#[test]
 fn noqa_f401_is_recorded_on_its_line_and_import_continuations() {
     let src = "\
 import a  # noqa

@@ -234,6 +234,10 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             let _ = writeln!(out, "suppress L{} all", p.line[i]);
         } else if p.kind[i] == sup_kind::NOQA_F401 {
             let _ = writeln!(out, "suppress L{} noqa-F401", p.line[i]);
+        } else if p.kind[i] == sup_kind::FILE_NOQA_F401 {
+            let _ = writeln!(out, "suppress L{} file-noqa-F401", p.line[i]);
+        } else if p.kind[i] == sup_kind::GENERATED {
+            let _ = writeln!(out, "suppress L{} generated", p.line[i]);
         } else {
             let codes: Vec<String> = view.chain(p.codes[i]).iter().map(|&x| s(x)).collect();
             let _ = writeln!(out, "suppress L{} [{}]", p.line[i], codes.join(", "));

@@ -174,11 +174,14 @@ names = ["app.plugins.tools:*"]   # every definition of that module is an entry 
 A user entrypoint pattern (`decorators`, `bases`, `members`, `names`) that matches nothing in the project
 gets one warning after the dead-code pass, so a typo does not silently keep code "dead".
 
-Inline suppression: `# pymapper: ignore[PM401]` (or `ignore[PM4]`, or a bare
-`# pymapper: ignore`) on the reported line. Ruff's `# noqa` / `# noqa: F401` on an import line
-also suppresses PM405 (unused import); other `noqa` codes are ignored. Malformed codes
-(`ignore[E501]`, `ignore[pm405]`), unknown codes (`PM999`) and empty lists (`ignore[]`) get a
-`path:line` warning and suppress nothing.
+Put `# pymapper: ignore[PM401]`, `ignore[PM4]` or a bare `# pymapper: ignore` on
+the reported line. Malformed codes (`ignore[E501]`, `ignore[pm405]`), unknown
+codes (`PM999`) and empty lists (`ignore[]`) get a `path:line` warning and suppress nothing.
+
+`# noqa` and `# noqa: F401` on an import suppress PM405. A leading
+`# ruff: noqa: F401` or `# flake8: noqa` covers imports throughout the file.
+[Generated code](docs/cli.md#suppressions-per-file-ignores-baselines) still supplies
+evidence about the code it imports or calls.
 
 ## Rules
 

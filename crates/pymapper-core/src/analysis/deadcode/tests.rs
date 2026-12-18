@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::config::{Config, Preset};
-use crate::extract::facts::sup_kind;
 use crate::index::{Inputs, load};
 use crate::intern::Sym;
 use crate::resolve::{Attribution, resolve_calls, resolve_imports};
@@ -753,27 +752,7 @@ fn recursion_keeps_returned_closures_referenced() {
 
 /// Suppressions of the analysed files, from the facts.
 fn suppressions(ix: &Index) -> crate::rules::Suppressions {
-    let mut b = crate::rules::SuppressionsBuilder::new();
-    let st = &ix.facts().suppressions;
-    let mut entries = Vec::new();
-    for f in 0..ix.file_count() {
-        entries.clear();
-        let view = ix.file_view(f);
-        for r in ix.file_facts(f).suppressions.range() {
-            if st.kind[r] == sup_kind::NOQA_F401 {
-                entries.push(crate::rules::noqa_f401(st.line[r]));
-                continue;
-            }
-            if st.kind[r] == sup_kind::ALL {
-                crate::rules::parse_codes(st.line[r], None, &mut entries, |_| {});
-            }
-            for &s in view.chain(st.codes[r]) {
-                crate::rules::parse_codes(st.line[r], Some(ix.str(s)), &mut entries, |_| {});
-            }
-        }
-        b.push_file(rules::FileId(f), &entries);
-    }
-    b.build()
+    crate::rules::suppressions_builder(ix, |_, _, _, _| {}).build()
 }
 
 #[test]

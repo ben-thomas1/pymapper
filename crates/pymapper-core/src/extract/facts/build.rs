@@ -517,6 +517,13 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         // Decorators / bases never followed by their def (malformed input) are dropped.
         self.claim_header_rows(0, 0);
         let src = self.src;
+        let (generated, noqa) = crate::lex::file_directives(src);
+        if generated != 0 && self.file_flags & file_flags::MAIN_GUARD == 0 {
+            self.st.suppressions.push(generated, Run::EMPTY, sup_kind::GENERATED);
+        }
+        if noqa != 0 {
+            self.st.suppressions.push(noqa, Run::EMPTY, sup_kind::FILE_NOQA_F401);
+        }
         for (s, &line) in sups.iter().zip(sup_lines) {
             if s.noqa {
                 self.noqa(src, s, line);

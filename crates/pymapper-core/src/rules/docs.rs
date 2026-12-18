@@ -251,9 +251,16 @@ case (`pm101`, with a suggestion), codes that match no rule (`PM999`) and empty 
 (`ignore[]`); such codes suppress nothing, and the warnings never change the exit code. Only
 files in the reported paths are diagnosed.
 
-Ruff's `# noqa` is honoured for unused imports only: a bare `# noqa` or a `# noqa` listing F401
-(`# noqa: F401`, `# noqa:F401,E501`, any case) suppresses PM405 on its line, or on every name of
-a multi-line import when it is on the statement's first line. Other codes suppress nothing.
+Ruff's `# noqa` and `# noqa: F401` suppress PM405 on the import line, or on every name
+of a multi-line import when placed on the statement's first line. A standalone `# noqa`
+does not cover later lines. Before the first Python statement, a separate `# ruff: noqa`
+or `# flake8: noqa` comment covers PM405 throughout the file. A file-wide code list must
+be well formed and include F401, as in `# ruff: noqa: E501, F401`.
+
+Generated-file headers such as `# Generated file. DO NOT EDIT` and `# @generated` skip
+PM1xx, PM2xx, PM4xx and PM5xx findings by default. Their imports and calls still count.
+Name the file or a subdirectory explicitly to include generated code. Scripts with
+a shebang, executable permissions or a main guard remain included.
 
 ## Categories
 

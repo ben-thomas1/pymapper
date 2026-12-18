@@ -301,6 +301,59 @@ fn fixture_imports_are_checked_on_request_and_in_real_scripts() {
 }
 
 #[test]
+fn scoped_file_headers_only_suppress_unused_imports() {
+    let p = Project::new("file-noqa");
+    p.file("pymapper.toml", "mode = 'application'\n")
+        .file("a.py", "# ruff: noqa: E501, F401\nfrom lib import (\n    x,\n    y,\n)\ndef unused(a,b,c,d,e,f,g,h): pass\n")
+        .file("b.py", "# flake8: noqa\nimport z\n")
+        .file("c.py", "# noqa: F401\nimport math\nimport sys # noqa: F401\n")
+        .file("d.py", "# ruff: noqa: E501\nimport json\n")
+        .file("e.py", "# ruff: noqa: F401, oops\nimport os\n");
+    for _ in 0..2 {
+        let r = p.check(&["--select", "PM105,PM401,PM405"]);
+        assert_eq!(r.expect_code(1).codes(), ["PM105", "PM401", "PM405", "PM405", "PM405"], "{}", r.stdout);
+        assert!(r.stdout.contains("c.py:2:") && r.stdout.contains("d.py:2:") && r.stdout.contains("e.py:2:"));
+    }
+    p.check(&["--select", "PM405", "a.py"]).expect_code(0);
+}
+
+#[test]
+fn generated_files_supply_evidence_and_remain_inspectable() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new("generated");
+    p.file("pymapper.toml", "mode = 'application'\n")
+        .file("app.py", "import codegen.generated\n\ndef callback(): pass\nif __name__ == '__main__': print(codegen.generated)\n")
+        .file("codegen/__init__.py", "")
+        .file("codegen/generated.py", "# Generated file. DO NOT EDIT\nfrom app import callback\nimport os\ncallback()\n\
+            def unused(a,b,c,d,e,f,g,h): pass\n")
+        .file("scripts/build-it.py", "# Generated file. DO NOT EDIT\nimport os\nif __name__ == '__main__': pass\n")
+        .file("runner.py", "#!/usr/bin/env python3\n# @generated\nimport os\n");
+    let args = ["--select", "PM105,PM401,PM405"];
+    let r = p.check(&args);
+    assert_eq!(r.expect_code(1).codes(), ["PM405", "PM405"], "{}", r.stdout);
+    assert!(r.stdout.contains("scripts/build-it.py") && r.stdout.contains("runner.py"));
+    p.check(&["--select", "PM301"]).expect_code(1);
+    for path in ["codegen/generated.py", "codegen"] {
+        let r = p.check(&[args[0], args[1], path]);
+        assert_eq!(r.expect_code(1).codes(), ["PM405", "PM105", "PM401"], "{}", r.stdout);
+    }
+    // The cached marker records the header, not the file's permissions.
+    std::fs::set_permissions(p.path("codegen/generated.py"), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let r = p.check(&args);
+    assert!(r.stdout.contains("codegen/generated.py"), "{}", r.stdout);
+}
+
+#[test]
+fn generated_duplicate_does_not_flag_the_handwritten_copy() {
+    let p = Project::new("generated-duplicate");
+    p.file("pymapper.toml", "[thresholds]\ndupes-min-tokens=20\ndupes-min-lines=4\n")
+        .file("manual.py", COMPLEX)
+        .file("auto.py", &format!("# @generated\n{COMPLEX}"));
+    p.check(&["--select", "PM501"]).expect_code(0);
+    p.check(&["--select", "PM501", "auto.py"]).expect_code(1);
+}
+
+#[test]
 fn inline_suppressions_and_per_file_ignores() {
     let p = simple_project("suppress");
     let suppressed = COMPLEX.replacen("def tangled(a, b, c):", "def tangled(a, b, c):  # pymapper: ignore[PM101, PM102]", 1);
