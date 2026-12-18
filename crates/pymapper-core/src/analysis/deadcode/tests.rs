@@ -796,6 +796,62 @@ fn recursive_calls_inherit_evidence_from_a_decorated_entry() {
 }
 
 #[test]
+fn direct_method_access_only_explains_its_own_class() {
+    for (route, done, args, keep_other) in [
+        ("def route(self): self.done()", "def done(self): pass", "", false),
+        ("def route(self): return self.done", "def done(self): pass", "", false),
+        ("def route(self): return getattr(self, 'done')()", "def done(self): pass", "", false),
+        ("@classmethod\n    def route(cls): cls.done()", "@classmethod\n    def done(cls): pass", "", false),
+        ("def route(self): return self.done", "@property\n    def done(self): return 1", "", false),
+        ("def route(self): self.done()", "@overload\n    def done(self): ...\n    def done(self): pass", "", false),
+        ("@staticmethod\n    def route(self): self.done()", "def done(self): pass", "b", true),
+        ("def route(self, obj): self.done(); obj.done()", "def done(self): pass", "b", true),
+        ("def route(self, obj): self.done(); return obj.done", "def done(self): pass", "b", true),
+        ("def route(self): self.done(); return B().done", "def done(self): pass", "", true),
+        ("def route(self): return [self.done() for self in [B()]]", "def done(self): pass", "", true),
+    ] {
+        let src = format!("from typing import overload\nclass A:\n    {route}\n    {done}\nclass B:\n    def done(self): pass\nb=B()\nA().route({args})\n");
+        let f = fx(&[("app.py", &src)]);
+        let (dc, _) = f.app();
+        assert!(dc.level(f.node("app:A.done")) > 0, "{route}");
+        assert_eq!(dc.level(f.node("app:B.done")) > 0, keep_other, "{route}");
+    }
+}
+
+#[test]
+fn unbound_calls_and_mixins_can_change_the_receiver_across_files() {
+    let classes = "class A:\n    def route(self): self.done()\n    def done(self): pass\nclass B:\n    def done(self): pass\n";
+    for (use_, keep) in [
+        ("A().route(); B()", false),
+        ("a = A(); a.route(); B()", false),
+        ("A.route(B())", true),
+        ("cb = A.route; cb(B())", true),
+        ("def run(f, obj): f(obj)\nrun(A.route, B())", true),
+        ("class C(B, A): pass\nC().route()", true),
+    ] {
+        let app = format!("from models import A, B\n{use_}\n");
+        let f = fx(&[("models.py", classes), ("app.py", &app)]);
+        assert_eq!(f.app().0.level(f.node("models:B.done")) > 0, keep, "{use_}");
+    }
+}
+
+#[test]
+fn production_only_disregards_direct_and_indirect_test_consumers() {
+    let tests: Vec<_> = (0..9).map(|i| format!("tests/test_{i}.py")).collect();
+    let mut files = vec![
+        ("handlers.py", "class A:\n    def route(self): self.done()\n    def done(self): pass\nclass B:\n    def done(self): pass\n"),
+        ("app.py", "from handlers import A, B\nA().route(); B()\n"),
+        ("tests/test_dispatch.py", "import app\nfrom handlers import A, B\nA.route(B())\n"),
+    ];
+    files.extend(tests.iter().map(|p| (p.as_str(), "import handlers\n")));
+    let f = fx(&files);
+    let method = f.node("handlers:B.done");
+    assert!(f.app().0.level(method) > 0);
+    let opts = DeadCodeOptions { mode: Mode::Application, production_only: true, ..DeadCodeOptions::default() };
+    assert_eq!(f.run_with(&opts).0.level(method), 0);
+}
+
+#[test]
 fn resolved_method_does_not_explain_another_class() {
     // Explanations are per def: `threading`-like code where `self._restore()` resolves to the
     // class's own method must not hide the attribute reference to another class's method.

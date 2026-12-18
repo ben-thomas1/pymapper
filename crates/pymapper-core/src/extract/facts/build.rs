@@ -20,6 +20,9 @@ const B_MAIN: u8 = 1 << 2;
 const B_TRY_IE: u8 = 1 << 3;
 const B_EXPECT_EXCEPTION: u8 = 1 << 4;
 
+/// Retain one extra row to distinguish an oversized method list.
+const MAX_OWN_METHODS: usize = 128;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Handler {
     Other,
@@ -73,8 +76,10 @@ pub(super) struct Scratch {
     /// Name hash, scope and source offset. A following call event removes the callee.
     reads: Vec<(u32, Scope, u32)>,
     attributes: Vec<(u32, Scope, Option<Token>, u8)>,
-    /// Attribute spellings do not use a bare import of the same name.
-    member_hashes: Vec<u32>,
+    /// Attribute spelling and scope of a direct self/cls read (zero otherwise).
+    member_hashes: Vec<(u32, Scope)>,
+    methods: Vec<(u32, Scope)>,
+    shadowed_receiver: bool,
     import_names: Vec<(usize, u32, Token)>,
     /// Callees, class bases and function-local definitions whose reads need a lexical scope.
     /// Each value pairs the spelling with its last recorded bare-read scope.
@@ -301,6 +306,8 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     sc.reads.clear();
     sc.attributes.clear();
     sc.member_hashes.clear();
+    sc.methods.clear();
+    sc.shadowed_receiver = false;
     sc.import_names.clear();
     sc.callees.clear();
     sc.aliases.clear();
@@ -521,6 +528,35 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
         }
     }
 
+    /// Only narrow a spelling when two unrelated classes declare a method
+    /// and every occurrence is owned by one of them in a single caller.
+    fn own_methods(&mut self, start: usize) {
+        let sc = &mut self.sc;
+        if sc.shadowed_receiver || !(2..=MAX_OWN_METHODS).contains(&sc.methods.len()) || self.st.bases.len() != self.base.bases {
+            return;
+        }
+        let defs = &self.st.defs;
+        let row = |d: Scope| (self.base.defs + d) as usize;
+        let owner = |d| defs.parent[row(d)];
+        sc.methods.sort_unstable();
+        for group in sc.methods.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() == 2).take(8) {
+            let (h, a) = group[0];
+            let b = group[1].1;
+            if owner(a) == owner(b) || [a, b].iter().any(|&d| defs.decorators_len[row(owner(d))] != 0)
+                || self.st.evidence[start..].contains(&h)
+            {
+                continue;
+            }
+            let mut uses = sc.member_hashes.iter().filter(|&&(name, _)| name == h);
+            let Some(&(_, caller)) = uses.next() else { continue };
+            if caller != 0 && [owner(a), owner(b)].contains(&owner(caller)) && uses.all(|&(_, s)| s == caller)
+                && let Some(name) = defs.name[row(a)]
+            {
+                self.st.decls.push(caller, DECL_OWN_METHOD, name);
+            }
+        }
+    }
+
     fn finish_evidence(&mut self) {
         let src = self.src;
         // A call can use a qualified name while a read uses an import alias,
@@ -574,7 +610,8 @@ impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
                 }
             }
         }
-        for &h in &self.sc.member_hashes {
+        self.own_methods(start);
+        for &(h, _) in &self.sc.member_hashes {
             if self.sc.evidence.fresh(h) {
                 self.st.evidence.push(h);
             }
@@ -789,6 +826,11 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         }
         let nparams = (self.st.params.len() - self.base.params - pstart).min(u16::MAX as u32);
         let name = self.sym(def.name);
+        if FULL && self.sc.methods.len() <= MAX_OWN_METHODS && kind == DefKind::Function
+            && flags & (METHOD | DUNDER | OVERLOAD | TYPE_CHECKING) == METHOD
+        {
+            self.sc.methods.push((identifier_hash(self.text(def.name)), scope));
+        }
         if FULL && flags & NESTED != 0 {
             // A local definition cannot be reached by an unrelated spelling
             // in another scope, even when both definitions share a file.
@@ -1000,6 +1042,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
 
     fn comp_target(&mut self, name: Token, start: u32) {
         if !FULL { return; }
+        self.sc.shadowed_receiver |= matches!(self.text(name), b"self" | b"cls");
         // Later clauses must not retroactively mask reads in earlier iterables.
         if let Some((head, _, active)) = self.sc.comprehensions.last_mut() && *head == start {
             *active = true;
@@ -1272,6 +1315,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     fn assign(&mut self, a: &Assign<'_>) {
         // Import resolution consults module bindings, including re-exports.
         if !FULL && self.scope() != 0 { return; }
+        if FULL && let [name] = a.target && matches!(name.text(self.src), b"self" | b"cls") {
+            self.sc.shadowed_receiver = true;
+        }
         // Value first: it usually repeats the chain of the call event just seen.
         // An unpacked target gets one element of the value: its shape is unknown.
         let (value, value_chain) = match a.value {
@@ -1440,7 +1486,8 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
             self.namespace(owner, tok);
         }
         let h = identifier_hash(self.text(tok));
-        self.sc.member_hashes.push(h);
+        let caller = base.map_or(0, |t| self.member_caller(t));
+        self.sc.member_hashes.push((h, caller));
         self.last_read = (tok.start, DECL_ATTRIBUTE);
         self.sc.attributes.push((h, self.scope(), base, DECL_RECEIVER));
     }
@@ -1481,6 +1528,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     fn result_attribute(&mut self, tok: Token, callee: Token) {
         if !FULL { return; }
         self.attribute_of(tok, Some(callee));
+        self.sc.member_hashes.last_mut().expect("attribute").1 = 0;
         self.sc.attributes.last_mut().expect("attribute").3 = DECL_RESULT_RECEIVER;
         self.result = Some((tok.start, callee));
     }
@@ -1499,7 +1547,7 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
         if role == StringRole::Returned && !text.is_empty() && text.len() <= MAX_EVIDENCE_STR
             && text.iter().copied().all(is_ident_byte) && !text[0].is_ascii_digit()
         {
-            self.sc.member_hashes.push(evidence_hash(text));
+            self.sc.member_hashes.push((evidence_hash(text), 0));
             return;
         }
         // A literal read from an imported receiver has an owner. Recording
@@ -1511,15 +1559,21 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
                 && let Some(receiver) = ga.receiver
                 && matches!(src[(tok.start + tok.len) as usize..].trim_ascii_start().first(), Some(b',' | b')'))
                 && !text.is_empty() && text.iter().all(|&b| is_ident_byte(b))
-                && self.binding(identifier_hash(receiver.text(src))) == Binding::Visible
-                && self.sc.import_names.iter().any(|&(row, _, t)| self.st.imports.scope[row] == 0 && t.text(src) == receiver.text(src))
             {
-                let owner = self.sym(receiver);
-                let name = self.strs.sym(src, s, l);
-                self.st.decls.push(scope, DECL_RECEIVER, owner);
-                self.st.decls.push(scope, DECL_ATTRIBUTE, name);
-                self.ga[i].qualified = true;
-                return;
+                if !ga.constructed && self.member_caller(receiver) != 0 {
+                    self.sc.member_hashes.push((identifier_hash(text), scope));
+                    return;
+                }
+                if self.binding(identifier_hash(receiver.text(src))) == Binding::Visible
+                    && self.sc.import_names.iter().any(|&(row, _, t)| self.st.imports.scope[row] == 0 && t.text(src) == receiver.text(src))
+                {
+                    let owner = self.sym(receiver);
+                    let name = self.strs.sym(src, s, l);
+                    self.st.decls.push(scope, DECL_RECEIVER, owner);
+                    self.st.decls.push(scope, DECL_ATTRIBUTE, name);
+                    self.ga[i].qualified = true;
+                    return;
+                }
             }
         }
         let (ev, out) = (&mut self.sc.evidence, &mut self.st.evidence);
@@ -1582,6 +1636,15 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
 }
 
 impl<S: StrSink, const FULL: bool> Builder<'_, S, FULL> {
+    fn member_caller(&self, t: Token) -> Scope {
+        let name = self.text(t);
+        if self.lambdas == 0 && matches!(name, b"self" | b"cls") && self.binding(identifier_hash(name)) == Binding::Receiver(0) {
+            self.scope()
+        } else {
+            0
+        }
+    }
+
     /// Feeds a token to the open `getattr` / `hasattr` calls (see [`NameShape`]), innermost
     /// first, and ends those it closes.
     fn getattr_token(&mut self, t: Token) {

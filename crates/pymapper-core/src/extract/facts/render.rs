@@ -212,6 +212,7 @@ pub fn render<'s>(view: FileView<'_>, name: impl Fn(Sym) -> &'s [u8]) -> String 
             _ if d.kind[i] == super::DECL_GLOBAL_READ => "global_read",
             _ if d.kind[i] == super::DECL_CONSTANT_ATTRIBUTE => "constant_attribute",
             _ if d.kind[i] == super::DECL_CONSTANT_RECEIVER => "constant_receiver",
+            _ if d.kind[i] == super::DECL_OWN_METHOD => "own_method",
             _ if d.kind[i] == super::DECL_PASS_RECEIVER => "pass_receiver",
             _ if d.kind[i] == super::DECL_LOOKUP_KEY => "lookup_key",
             _ if d.kind[i] == super::DECL_LOOKUP_STEM => "lookup_stem",

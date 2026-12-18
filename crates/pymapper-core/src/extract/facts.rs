@@ -528,6 +528,8 @@ pub const DECL_PASS_RECEIVER: u8 = 25;
 /// A parameter is the attribute key, or its first component before an underscore.
 pub const DECL_LOOKUP_KEY: u8 = 26;
 pub const DECL_LOOKUP_STEM: u8 = 27;
+/// All local uses of this duplicated method name are through self/cls in `scope`.
+pub const DECL_OWN_METHOD: u8 = 28;
 /// Forwarded name template in one of the first eight positional arguments.
 /// The row names the callee and is followed by the known affixes.
 pub const DECL_PASS_KEY: u8 = 29;
