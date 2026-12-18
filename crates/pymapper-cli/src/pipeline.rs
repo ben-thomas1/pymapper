@@ -23,7 +23,6 @@ use pymapper_core::extract::config::ConfigEvidence;
 use pymapper_core::index::{self, Index, Inputs, LoadOptions};
 use pymapper_core::resolve::{Attribution, Imports, resolve_imports};
 use pymapper_core::roots::{self, ProjectUnits, RootOptions, Roots, Source};
-pub use pymapper_core::rules::suppressions_builder;
 use pymapper_core::timing;
 use pymapper_core::walk::{self, PathList, WalkOptions};
 

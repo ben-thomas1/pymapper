@@ -95,6 +95,7 @@ pub use winnow::{Fingerprint, FingerprintScratch, FingerprintVisitor, Fingerprin
 
 use std::fs::File;
 use std::io::Read;
+use std::path::PathBuf;
 
 use crate::analysis::testfiles;
 use crate::config::Config;
@@ -281,11 +282,18 @@ pub fn index_reader(index: &Index) -> impl Fn(u32, &mut Vec<u8>) -> bool + Sync 
 /// Stub files (`.pyi`: signatures only) and, unless `params.include_tests`, test code are left
 /// out: their fingerprints are dropped before matching. Copies are trimmed off `@overload`
 /// signatures and docstrings at their ends (see [`find_clones_masked`]).
-pub fn analyse(index: &Index, mut fps: Fingerprints, params: &DupesParams, out: &mut Findings) -> DupesReport {
+pub fn analyse(index: &Index, fps: Fingerprints, params: &DupesParams, out: &mut Findings) -> DupesReport {
+    analyse_with_paths(index, fps, params, &[], out)
+}
+
+/// Drop generated copies before matching so that their handwritten counterparts
+/// do not produce one-sided findings. Explicit paths include generated files.
+pub fn analyse_with_paths(index: &Index, mut fps: Fingerprints, params: &DupesParams, explicit: &[PathBuf], out: &mut Findings) -> DupesReport {
     let skip: Vec<bool> = (0..index.file_count())
         .map(|f| {
             index.file_path(f).as_os_str().as_encoded_bytes().ends_with(b".pyi")
                 || (!params.include_tests && testfiles::is_test_file(index, f))
+                || crate::rules::skip_generated(index, f, explicit)
         })
         .collect();
     fps.rows.retain(|fp| !skip.get(fp.file as usize).copied().unwrap_or(false));

@@ -795,9 +795,9 @@ soa! {
 }
 
 soa! {
-    /// `# pymapper: ignore[...]` comments, and `# noqa` comments that cover F401.
+    /// Line and file suppressions, including generated-code markers.
     Suppressions {
-        /// Line the directive applies to (it suppresses findings on that line).
+        /// Line of the suppression, generated marker or covered continuation.
         line: u32,
         /// File-relative run of `names`: the listed codes ([`sup_kind::CODES`] only).
         codes: Run,
@@ -816,6 +816,10 @@ pub mod sup_kind {
     /// Recorded on the directive's line and, when that line starts a multi-line import
     /// statement, on the line of each name the statement imports.
     pub const NOQA_F401: u8 = 2;
+    /// A leading ruff or flake8 directive covering F401 throughout the file.
+    pub const FILE_NOQA_F401: u8 = 3;
+    /// A generated-file header. Always the first row when present.
+    pub const GENERATED: u8 = 4;
 }
 
 /// Longest name chain stored (longer chains are cut, see the builder).

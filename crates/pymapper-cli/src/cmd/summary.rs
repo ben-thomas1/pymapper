@@ -42,7 +42,10 @@ const ORIGINS: [&str; 3] = ["first-party", "third-party", "stdlib"];
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let s = Session::open("summary", args.flags, args.paths, None)?;
     let q = s.query();
-    let opts = SummaryOptions { top: args.top, first_party_only: !args.all_origins, include_tests: args.include_tests };
+    let opts = SummaryOptions {
+        top: args.top, first_party_only: !args.all_origins,
+        include_tests: args.include_tests, include_generated: s.filtered(),
+    };
     let sum = timing::time("query", || q.summary_where(&opts, |f| s.file_in_scope(f)));
     let callers: Vec<_> = sum.most_called.iter().map(|r| q.caller_counts(r.node)).collect();
     let mut stdout = io::stdout().lock();

@@ -344,7 +344,7 @@ impl Setup {
             }
         }
         let suppressions = timing::time("suppressions", || {
-            let mut b = pipeline::suppressions_builder(ix, |f, line, code, kind| {
+            let mut b = rules::suppressions_for_paths(ix, &self.loaded.scope, |f, line, code, kind| {
                 if ix.file_origin(f) == Origin::FirstParty && in_scope.as_ref().is_none_or(|sc| sc[f as usize]) {
                     warn_bad_suppression(ix, root, f, line, code, kind);
                 }
@@ -920,7 +920,7 @@ fn analyse(
     }
     drop(owned);
     if let (Some(params), Some(fps)) = (DupesParams::from_engine(engine), fps) {
-        timing::time("dupes", || dupes::analyse(ix, fps, &params, &mut out));
+        timing::time("dupes", || dupes::analyse_with_paths(ix, fps, &params, scope, &mut out));
     }
     Ok((out, dead, modes))
 }

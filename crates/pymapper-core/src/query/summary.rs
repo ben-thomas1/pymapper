@@ -24,11 +24,13 @@ pub struct SummaryOptions {
     pub first_party_only: bool,
     /// Rank test code too.
     pub include_tests: bool,
+    /// Include generated files for an explicit path query.
+    pub include_generated: bool,
 }
 
 impl Default for SummaryOptions {
     fn default() -> Self {
-        SummaryOptions { top: 10, first_party_only: true, include_tests: false }
+        SummaryOptions { top: 10, first_party_only: true, include_tests: false, include_generated: false }
     }
 }
 
@@ -179,21 +181,22 @@ impl Query<'_> {
     pub fn summary_where(&self, opts: &SummaryOptions, keep: impl Fn(FileId) -> bool) -> Summary {
         let ix = self.ix;
         let mut s = Summary::default();
+        // Check file eligibility once, including permissions for generated markers.
+        let mut eligible = Vec::with_capacity(ix.file_count() as usize);
         for f in 0..ix.file_count() {
             let c = &mut s.origins[ix.file_origin(f) as usize];
             c.files += 1;
             c.lines += u64::from(ix.file_facts(f).lines);
+            eligible.push(opts.top > 0 && (!opts.first_party_only || ix.file_origin(f) == Origin::FirstParty)
+                && keep(f) && (opts.include_tests || !testfiles::is_test_file(ix, f))
+                && (opts.include_generated || !crate::rules::skip_generated(ix, f, &[])));
         }
         // Origin of every distribution node, sorted by node (distributions precede their
         // subtree in pre-order).
         let mut dists: Vec<(NodeId, Origin)> =
             ix.groups().iter().enumerate().map(|(g, gr)| (ix.group_node(g as u32), gr.origin)).collect();
         dists.sort_unstable_by_key(|d| d.0);
-        let rankable = |f: FileId| {
-            (!opts.first_party_only || ix.file_origin(f) == Origin::FirstParty)
-                && (opts.include_tests || !testfiles::is_test_file(ix, f))
-                && keep(f)
-        };
+        let rankable = |f: FileId| eligible[f as usize];
         let top = opts.top.min(ix.node_count() as usize);
         let mut called = TopK::new(top);
         let mut origin = Origin::FirstParty;

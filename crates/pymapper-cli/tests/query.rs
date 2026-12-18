@@ -643,6 +643,19 @@ fn summary_ranks_test_imports_only_when_requested() {
 }
 
 #[test]
+fn generated_modules_stay_in_the_graph_but_skip_the_default_rankings() {
+    let p = Project::new("generated-summary");
+    p.file("pyproject.toml", "[project]\nname='pkg'\n")
+        .file("app.py", "from generated import hook\nhook()\n")
+        .file("generated.py", "# Generated file. DO NOT EDIT\n\ndef hook(a=True):\n    if a: return 42\n");
+    p.run(&["summary"]).lacks("generated:hook").lacks("most imported generated");
+    let r = p.run(&["summary", "generated.py"]);
+    assert!(r.stdout.contains("generated:hook") && r.stdout.contains("most imported generated"), "{}", r.stdout);
+    let r = p.run(&["callers", "generated:hook"]);
+    assert!(r.stdout.contains("app.py"), "{}", r.stdout);
+}
+
+#[test]
 fn summary_counts_and_rankings() {
     let p = sample("summary");
     let r = p.run(&["summary"]);

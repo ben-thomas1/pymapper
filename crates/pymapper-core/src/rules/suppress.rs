@@ -13,6 +13,10 @@
 //!
 //! Ruff's `# noqa` is honoured for one rule only: a bare `# noqa` or one listing F401 (unused
 //! import) suppresses PM405 on its line ([`noqa_f401`]); other ruff codes suppress nothing.
+//! Header directives use the reserved line zero for file-wide selectors.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use crate::config::RuleSelector;
 use crate::extract::facts::sup_kind;
@@ -23,7 +27,7 @@ use super::{FileId, Rule};
 /// One suppression: findings on `line` whose rule matches `selector` are not reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SuppressionEntry {
-    /// 1-based line of the directive.
+    /// 1-based line of the directive, or zero for the entire file.
     pub line: u32,
     /// Suppressed rules.
     pub selector: RuleSelector,
@@ -115,7 +119,26 @@ struct FileSpan {
 /// Malformed codes suppress nothing; they, unknown codes and empty lists (`ignore[]`) are passed
 /// to `bad(file, line, code, kind)` (`code` is empty for an empty list), in file and line order.
 /// The caller may append pyproject suppressions above the index file ids before build.
-pub fn suppressions_builder(ix: &Index, mut bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
+pub fn suppressions_builder(ix: &Index, bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
+    suppressions_for_paths(ix, &[], bad)
+}
+
+/// Generated markers are the first suppression row. Only a marked file needs
+/// a permissions check. Executable scripts and explicit targets remain reviewable.
+pub(crate) fn skip_generated(ix: &Index, f: u32, explicit: &[PathBuf]) -> bool {
+    let run = ix.file_facts(f).suppressions;
+    if run.is_empty() || ix.facts().suppressions.kind[run.start as usize] != sup_kind::GENERATED {
+        return false;
+    }
+    let path = ix.file_path(f);
+    if explicit.iter().any(|p| !ix.project_root().starts_with(p) && path.starts_with(p)) {
+        return false;
+    }
+    !path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+/// Apply generated-file defaults outside explicitly requested files or subdirectories.
+pub fn suppressions_for_paths(ix: &Index, explicit: &[PathBuf], mut bad: impl FnMut(u32, u32, &[u8], BadCodeKind)) -> SuppressionsBuilder {
     let mut b = SuppressionsBuilder::new();
     let st = &ix.facts().suppressions;
     let mut entries = Vec::new();
@@ -128,6 +151,18 @@ pub fn suppressions_builder(ix: &Index, mut bad: impl FnMut(u32, u32, &[u8], Bad
         let view = ix.file_view(f);
         for r in range {
             let line = st.line[r];
+            if st.kind[r] == sup_kind::GENERATED {
+                if skip_generated(ix, f, explicit) {
+                    for value in [1, 2, 4, 5] {
+                        entries.push(SuppressionEntry { line: 0, selector: RuleSelector::Prefix { value, digits: 1 } });
+                    }
+                }
+                continue;
+            }
+            if st.kind[r] == sup_kind::FILE_NOQA_F401 {
+                entries.push(noqa_f401(0));
+                continue;
+            }
             if st.kind[r] == sup_kind::NOQA_F401 {
                 entries.push(noqa_f401(line));
                 continue;
@@ -246,6 +281,9 @@ impl Suppressions {
             return false;
         }
         let entries = self.for_file(file);
+        if entries.iter().take_while(|e| e.line == 0).any(|e| e.selector.matches(rule.0)) {
+            return true;
+        }
         let first = entries.partition_point(|e| e.line < line);
         entries[first..].iter().take_while(|e| e.line == line).any(|e| e.selector.matches(rule.0))
     }
