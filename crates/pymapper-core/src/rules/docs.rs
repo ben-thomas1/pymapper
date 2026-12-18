@@ -82,8 +82,8 @@ fn rule_section(out: &mut String, def: &RuleDef, defaults: &Thresholds) -> std::
     writeln!(out, "- Message: `{}`", message_shape(def))?;
     writeln!(out, "- Severity: {}", def.severity.as_str())?;
     writeln!(out, "- Default: {}", default_cell(def))?;
-    if let Some((issue, reason)) = def.limitation() {
-        writeln!(out, "- [Preview](../ISSUES.md#{issue}). {reason}")?;
+    if let Some((section, reason)) = def.limitation() {
+        writeln!(out, "- [Preview](limitations.md#{section}). {reason}")?;
     }
     writeln!(out, "- Cost: {}", def.cost.as_str())?;
     for &key in def.thresholds {
@@ -178,7 +178,7 @@ one hundred.
 
 `pymapper check` runs the stable rules marked **on**. Use `--all` for every stable rule,
 `--preview` to include default-enabled preview rules, or `--all --preview` for everything.
-Preview rules have known limitations. Each links to the relevant issue below.
+Each preview rule links to its [limitations](limitations.md) and verification guidance.
 
 Use `--select` to replace the default set, `--extend-select` to add rules, and `--ignore`
 to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`), code

@@ -208,10 +208,14 @@ to files already included in the project.
 ### Native callers
 
 Native extensions can call into Python without a Python call site. PM4
-recognises the CPython `sqlite3.Connection.iterdump()` callback when the
-standard wrapper imports `_sqlite3`. The callback and helpers reached only
-through it score at most 50 before coverage adjustments. Other modules and
-unrelated private functions keep their ordinary scores.
+recognises specific CPython callbacks for SQLite dumps, ctypes field
+layout, object reduction, module display, bootstrap imports and Android
+startup. Each needs a matching qualified name, signature and wrapper
+import. For example, `sqlite3.Connection.iterdump()` calls
+`sqlite3.dump:_iterdump`, and the wrapper must import `_sqlite3`.
+The callback and helpers reached only through it score at most 50 before
+coverage adjustments. Other modules and unrelated private functions keep
+their ordinary scores.
 
 Supply known files with repeated `--native-file FILE` or the TOML list
 `analysis.native-files`. Only PM4 reads these inputs. For example, use
@@ -245,6 +249,14 @@ children and `pkgutil.walk_packages(p.__path__)` includes subpackages.
 Literal `os.listdir`, `glob` and `Path.glob` scans use paths relative to the
 project unit. A directory listing alone supplies no evidence.
 
+Scans can be assigned before a loop. For a sibling plugin loader, the
+recognised pattern globs `*.py` beside `__file__`, strips the extension
+with `basename(path)[:-3]` and passes the resulting names to a relative
+`__import__(name, globals(), locals(), [], 1)`. This gives possible use to
+sibling modules without exempting nested packages or every definition in
+those modules. The scanner examines up to 512 bytes per expression and
+retains at most 32 saved scan results per file.
+
 For custom loaders declare the scanned trees explicitly. Paths use the
 project root. This marks modules and leaves unused helpers eligible for PM401.
 
@@ -262,6 +274,14 @@ example, `vars(handlers)["run"]` can keep `handlers.run` live while leaving
 provide weak evidence for other definitions named `run`. A separate
 `handlers.run()` call can likewise contribute its attribute spelling.
 Use `check --select deadcode --confidence 0` to inspect low scores.
+
+Computed `getattr` keys can restrict possible handlers by prefix, suffix
+or both. This includes simple f-strings, concatenation and `%s` templates.
+For example, `getattr(self, "load_%s_file" % kind)` can reach `load_csv_file`
+without protecting `load_cache` or a method on an unrelated class. A resolved
+helper can take the receiver as its first argument. A method can also pass a
+simple computed key to a lookup in another method. These matches provide
+evidence of possible use and create no synthetic Python calls.
 
 A loop over `vars(module).values()` can provide registration evidence when
 it calls the values or tests for subclasses of a loaded base. For decorators
@@ -339,7 +359,12 @@ Each file belongs to its nearest project unit. In auto mode, commands declared
 in `[project.scripts]` or `[project.gui-scripts]` select application mode unless
 the top-level package supplying the command also publishes a public API in its
 `__init__.py`. Public definitions, explicit exports and package re-exports
-provide that evidence. A library's command is still a live entry point.
+provide that evidence. A sibling command can also belong to a library.
+The unit must have a single explicitly exporting package. The sibling needs
+a main guard and a runtime call into that package, either directly or through
+its sole `main` function. A separate declared service or a conventional
+root launcher can still select application mode. A library's command remains
+a live entry point.
 
 Dead-code checks follow literal launch commands independently of this mode
 decision. Examples include `uvicorn app:serve`, `gunicorn pkg.web:create_app()`,
@@ -644,10 +669,11 @@ targets, `--edges likely` also follows inferred calls, and `--edges possible`
 (the default) includes guesses. `--no-overrides` excludes dispatch edges.
 
 Calls on freshly constructed objects and straight-line reassignments use
-the inferred receiver. Branches can leave several possible targets. The
-resolver handles simple assignments in both arms of an `if`. It can still
-include an earlier value inside a branch or after an early return.
-Receiver hints are bounded to eight alternatives. Dense expressions with
+the inferred receiver. For a simple `if` or `else` with a single assignment,
+the resolver distinguishes calls in each arm, skips paths with direct
+returns and retains alternative instances or class aliases at a join.
+Nested control flow, multiple assignments in a branch and `try` blocks can
+leave additional possible targets. Receiver hints are bounded to eight alternatives. Dense expressions with
 31 or more calls before an assignment on one line can remain unresolved.
 
 Simple class annotations on parameters can suggest possible targets.
@@ -704,4 +730,4 @@ the rankings.
 
 `check -e` or `check --exit-zero` returns 0 even with findings. Warnings
 about unreadable or excluded inputs can accompany a successful run. See the
-[known limitations](../ISSUES.md) for cases requiring additional verification.
+[known limitations](limitations.md) for cases requiring additional verification.

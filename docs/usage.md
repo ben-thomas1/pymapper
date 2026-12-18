@@ -59,10 +59,11 @@ pymapper -C tests/shop analyze cycles
 ```
 
 ```text
-repo/order_repo.py:1:26: import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo
+repo/order_repo.py:1:26: import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]
 1 import cycle
 ```
 
+Both imports execute at module scope. The witness shows the two import sites.
 This query exits 0 because the query succeeded. To make the cycle a diagnostic
 with exit code 1, run `pymapper -C tests/shop check --select cycles`.
 
@@ -102,8 +103,9 @@ pymapper -C tests/shop check --preview --select deadcode app.py
 ```text
 Dead code  1
   app.py
-    35:5   function  dead_endpoint  never used                                  [preview] PM401-e3b2
+    35:5   function  dead_endpoint  has no detected use                         [preview] PM401-e3b2
 
+Dead-code mode: application ([project.scripts] in pyproject.toml)
 1 finding in 1 file (1 file checked) · dead code 1
 2 more below confidence 80 (use --confidence 0 to show them)
 Filtered to app.py (1 of 23 first-party files); the whole project was analysed.
@@ -226,12 +228,16 @@ pymapper check --output-format json -o report.json
 pymapper check --statistics --output-format json
 ```
 
-A check returns 0 for clean, 1 for findings and 2 for an error. Include
+A check returns 0 when no reportable findings remain, 1 for findings and
+2 for an error. Inspect warnings and JSON `summary.incomplete` to distinguish
+a complete scan from a partial result. Include
 `--exit-zero` for an informational report. For a project with existing
 violations, [record a baseline](cli.md#suppressions-per-file-ignores-baselines)
 and check for new findings. Use the same rules and scope for both runs.
 
-For a local edit loop run `pymapper check --watch`. To measure a large
+For a local edit loop run `pymapper check --watch`. Editors can use
+[`pymapper server`](cli.md#editor-diagnostics) for diagnostics on save.
+See [Verifying a finding](review.md) before removing code. To measure a large
 project, compare `pymapper check --no-cache --stats` with two runs of
 `pymapper check --stats`. Check the file count, cache hits, phase timings
 and peak memory before comparing runs.

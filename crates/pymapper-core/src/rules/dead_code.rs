@@ -396,7 +396,9 @@ Fix: delete the import, or add the name to `__all__` if it is part of the module
 access (`globals()`, `vars()`, `getattr`, `__getattr__`), 30 for public imports when the module's \
 computed `__all__` is uncertain (`dynamic-exports`), 40 when another module star-imports it \
 (public names), 40 when another file mentions both the name and the module without importing it \
-(string references such as `mock.patch(\"pkg.mod.name\")`), 30 for an application-mode \
+(string references such as `mock.patch(\"pkg.mod.name\")`), 30 for a public name implicitly \
+re-exported by a library wrapper of the matching private stdlib extension (e.g. `ssl` and `_ssl`), \
+30 for an application-mode \
 `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for \
 its side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import."),
     },

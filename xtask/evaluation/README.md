@@ -212,9 +212,10 @@ the current checkout against the same inputs.
 
 The new [pandas checks](large/pandas/regressions.json) pair two unused methods
 with nearby real calls and dynamic lookups. The [CPython checks](large/cpython/regressions.json)
-exercise the fallback JSON encoder and the SQLite dump helper calls.
-The SQLite edges check the dump routine's callees. The clean control and
-four confidence checks cover the separate native callback and its propagation. [Requests](medium/requests/regressions.json),
+cover the fallback JSON encoder, SQLite dump helpers, ctypes field layout,
+object reduction and lazy import resolution. The SQLite edges check the dump
+routine's callees. The clean control and four confidence checks cover the
+separate native callback and its propagation. [Requests](medium/requests/regressions.json),
 [Pluggy](medium/pluggy/regressions.json) and [Pathspec](medium/pathspec/regressions.json)
 also check actual caller or callee sites. These additions use the existing
 edited trees without new patches.

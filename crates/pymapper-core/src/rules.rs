@@ -436,25 +436,18 @@ impl RuleDef {
         self.limitation().is_some()
     }
 
-    /// ISSUES.md fragment and short explanation for the CLI and rule reference.
+    /// Section in docs/limitations.md and a short explanation for the CLI.
     const fn limitation(&self) -> Option<(&'static str, &'static str)> {
-        let metrics = "f9-output-metric-and-query-defects";
-        let deps = "f10-deps-defects";
         Some(match self.code {
-            204 => (metrics, "Guessed call targets can inflate class coupling."),
-            301 => ("f4-import-cycles-mix-eager-deferred-and-type-only-edges",
-                    "A cycle can close through deferred imports and missing submodules."),
-            304 => ("f14-transitive-sibling-independence-violations-are-missed",
-                    "Transitive imports between independent siblings can escape detection."),
-            401..=404 => ("f3-functions-and-classes-used-as-values-are-not-references",
-                         "Inferred entry points, callbacks and dynamic imports can obscure live code."),
-            405 => ("f5-dynamic-loading-patterns-are-not-recognised",
-                    "Dynamic access and annotation references can hide import usage."),
-            406 => ("f25-module-constants-have-no-unused-rule",
-                    "Module constants may be read externally or through dynamic configuration."),
-            501 => (metrics, "Docstrings can inflate clone sizes and both copies can be reported."),
-            602 => (deps, "Runtime plugins and command-line tools can appear unused."),
-            604 => (deps, "Transitive dependencies through extras need further validation."),
+            204 => ("call-resolution", "The resolved call graph may omit runtime dependencies."),
+            301 => ("imports-and-architecture", "Import cycles depend on which paths execute during initialization."),
+            304 => ("imports-and-architecture", "Independence checks follow the imports visible in the selected project."),
+            401..=404 => ("dead-code", "External callers, registration and dynamic dispatch can obscure live code."),
+            405 => ("dynamic-imports", "Side effects, dynamic access and annotations can hide import usage."),
+            406 => ("module-constants", "Module constants may be read externally or through dynamic configuration."),
+            501 => ("duplicate-code", "Similarity is estimated from tokens. A group can contain more than two copies."),
+            602 => ("dependencies", "External launchers and plugin configuration can hide runtime use."),
+            604 => ("dependencies", "Proving a transitive dependency requires compatible installed metadata and active markers."),
             _ => return None,
         })
     }

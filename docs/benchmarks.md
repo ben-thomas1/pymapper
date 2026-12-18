@@ -485,12 +485,12 @@ before=$(cargo xtask facts-digest tests | cut -d' ' -f1)
 cargo xtask facts-digest tests --expect "$before"
 ```
 
-Version 1 uses FNV-1a over explicitly encoded little-endian numbers, length-prefixed
+Version 2 includes file-relative branch ranges and uses FNV-1a over explicitly encoded little-endian numbers, length-prefixed
 bytes and corpus-relative names. It covers the stored facts, rendered names, interned
 strings, metrics, both lexer modes and suppressions. Run on identical sources and
 architectures when comparing floating-point metrics. A fixed test vector guards the
 format. The historical results below used Rust's toolchain-dependent hasher and
-cannot be compared with v1.
+cannot be compared with v2. Use digests produced by the same format version.
 
 | corpus | files  | digest             |
 |--------|--------|--------------------|

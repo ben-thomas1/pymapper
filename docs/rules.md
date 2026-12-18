@@ -9,7 +9,7 @@ one hundred.
 
 `pymapper check` runs the stable rules marked **on**. Use `--all` for every stable rule,
 `--preview` to include default-enabled preview rules, or `--all --preview` for everything.
-Preview rules have known limitations. Each links to the relevant issue below.
+Each preview rule links to its [limitations](limitations.md) and verification guidance.
 
 Use `--select` to replace the default set, `--extend-select` to add rules, and `--ignore`
 to disable rules. Each accepts a group (`cycles`), rule name (`unused-function`), code
@@ -332,7 +332,7 @@ Class that is both complex (`max-class-wmc`) and uses many other classes (`max-c
 - Message: `class <symbol> is a god class (WMC <int> > <int>, uses <int> other classes > <int>)`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f9-output-metric-and-query-defects). Guessed call targets can inflate class coupling.
+- [Preview](limitations.md#call-resolution). The resolved call graph may omit runtime dependencies.
 - Cost: O(V+E)
 - Threshold: `thresholds.max-class-wmc` (reported above; default 47)
 - Threshold: `thresholds.max-class-fan-out` (reported above; default 5)
@@ -355,7 +355,7 @@ Modules that import each other, directly or indirectly.
 - Message: `import cycle (<int> [module | modules]): <symbol> -> <symbol> -> ...`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f4-import-cycles-mix-eager-deferred-and-type-only-edges). A cycle can close through deferred imports and missing submodules.
+- [Preview](limitations.md#imports-and-architecture). Import cycles depend on which paths execute during initialization.
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `remove a dependency in the cycle or move shared code into a lower-level module`
@@ -407,7 +407,7 @@ Import between modules of an `independence` contract.
 - Message: `<symbol> imports <symbol>, which must stay independent (contract <contract>)`
 - Severity: error
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f14-transitive-sibling-independence-violations-are-missed). Transitive imports between independent siblings can escape detection.
+- [Preview](limitations.md#imports-and-architecture). Independence checks follow the imports visible in the selected project.
 - Cost: O(V+E)
 - Confidence: always 100
 - Fix hint (`--llm`, JSON `fix`): `move the code <symbol> uses from <symbol> into a separate module both may import (contract <contract>)`
@@ -428,7 +428,7 @@ Module-level or nested function with no detected live use.
 - Message: `function <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a computed attribute lookup) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol | may be unused in production (resolved test caller excluded) | may be reachable through a native callback]`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
+- [Preview](limitations.md#dead-code). External callers, registration and dynamic dispatch can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 for open namespace access or a matching computed attribute on a module or class. Known prefixes and suffixes restrict matches to plausible receivers, including inherited methods. In application mode 30 when listed in `__all__` or re-exported. In library mode a public name omitted from a public module's `__all__` scores 70 because explicit imports still work. A public name in a private module scores 80. A public method outside the API scores 50 because callers may obtain instances. With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts by default. A resolved certain or likely call from a reachable test keeps the definition live. A name mentioned only in tests scores 10 or 50 with the reason `used-only-in-tests`. Use `--production-only` to disregard test evidence. Callees inherit the confidence of their callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `verify callers of <symbol> before removing it, or declare how it is used ([entrypoints], a preset, __all__)`
@@ -446,7 +446,7 @@ Class with no detected live use.
 - Message: `class <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a computed attribute lookup) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol | may be unused in production (resolved test caller excluded) | may be reachable through a native callback]`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
+- [Preview](limitations.md#dead-code). External callers, registration and dynamic dispatch can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 for open namespace access or a matching computed attribute on a module or class. Known prefixes and suffixes restrict matches to plausible receivers, including inherited methods. In application mode 30 when listed in `__all__` or re-exported. In library mode a public name omitted from a public module's `__all__` scores 70 because explicit imports still work. A public name in a private module scores 80. A public method outside the API scores 50 because callers may obtain instances. With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts by default. A resolved certain or likely call from a reachable test keeps the definition live. A name mentioned only in tests scores 10 or 50 with the reason `used-only-in-tests`. Use `--production-only` to disregard test evidence. Callees inherit the confidence of their callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `verify callers of <symbol> before removing it, or declare how it is used ([entrypoints], a preset, __all__)`
@@ -464,7 +464,7 @@ Method of a live class with no detected live call.
 - Message: `method <symbol> [has no detected use | is referenced only from potentially unused code | is only used by code that may be unused | has no resolved callers (name appears elsewhere) | has no resolved callers (name appears in its own file) | has no resolved callers (name appears in a file that imports it) | has only possible callers | has no resolved callers (an unknown decorator may register it) | has no resolved callers (may override a method of an unloaded base class) | has no resolved callers (dynamic attribute access may reach it) | has no resolved callers (matches a computed attribute lookup) | is exported without a detected use | has no detected use outside its declaration (public name outside the public API) | has no detected use (public method on an instance that may escape) | has no resolved callers (name appears in a config file) | has no resolved callers (named with its module in a config file) | has no resolved callers (name appears only in tests) | is referenced as a value in reachable code | inherits evidence of use from another symbol | may be unused in production (resolved test caller excluded) | may be reachable through a native callback]`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
+- [Preview](limitations.md#dead-code). External callers, registration and dynamic dispatch can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 minus how live the definition looks. 100 when nothing reaches it; 50 when reached only through a `possible` call (e.g. the unique-method fallback); 40 when it carries an unknown decorator that may register it; 50 for a method of a class with a base that is not loaded (it may override a framework method); 70 for open namespace access or a matching computed attribute on a module or class. Known prefixes and suffixes restrict matches to plausible receivers, including inherited methods. In application mode 30 when listed in `__all__` or re-exported. In library mode a public name omitted from a public module's `__all__` scores 70 because explicit imports still work. A public name in a private module scores 80. A public method outside the API scores 50 because callers may obtain instances. With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name is both called and passed as a value, the value reference carries the confidence of the scope that reads it, with a minimum score of 10. Recursion alone does not establish use. Every first-party `.py` file counts by default. A resolved certain or likely call from a reachable test keeps the definition live. A name mentioned only in tests scores 10 or 50 with the reason `used-only-in-tests`. Use `--production-only` to disregard test evidence. Callees inherit the confidence of their callers. With a coverage report (`analysis.coverage`, `--coverage`), code that ran is never reported (nor what it calls), and the doubt of code that never ran is divided by 3 (50 becomes 84, 80 becomes 94; reason `never-executed`). `check` reports findings at or above `min-confidence` (default 80).
 - Fix hint (`--llm`, JSON `fix`): `verify dispatch and framework hooks before removing <symbol>, or declare how it is used`
@@ -482,7 +482,7 @@ First-party module that nothing imports and that is not an entry point.
 - Message: `module <symbol> [has no detected importers | is imported only by potentially unused modules | is only imported by modules that may be unused | is not imported (name appears elsewhere) | is only reached through possible calls | is not imported (may be run as a script) | is not imported (name appears in a config file) | is not imported (name appears only in tests) | may be unused in production (test importer excluded) | may be imported by native code]`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f3-functions-and-classes-used-as-values-are-not-references). Inferred entry points, callbacks and dynamic imports can obscure live code.
+- [Preview](limitations.md#dead-code). External callers, registration and dynamic dispatch can obscure live code.
 - Cost: O(V+E)
 - Confidence: 100 when no live module imports it or calls into it; 50 when reached only through `possible` calls or when its name occurs in another file (for instance `importlib.import_module("pkg.plugins.x")`; `used-only-in-tests` when only test code names it); 40 for a module outside any regular package (it may be run as a script) and for modules imported only from such modules. With a coverage report, a module that was imported is never reported and the doubt of one that never was is divided by 3 (40 becomes 80; reason `never-executed`). Use `--production-only` to disregard test importers.
 - Fix hint (`--llm`, JSON `fix`): `check dynamic and external imports before removing module <symbol>, or declare it as an entry point`
@@ -500,9 +500,9 @@ Import that neither its module nor any importer of that module uses.
 - Message: `import <name> has no detected use`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f5-dynamic-loading-patterns-are-not-recognised). Dynamic access and annotation references can hide import usage.
+- [Preview](limitations.md#dynamic-imports). Side effects, dynamic access and annotations can hide import usage.
 - Cost: O(V+E)
-- Confidence: 100 when no module uses the name, minus: 30 when the importing module uses dynamic access (`globals()`, `vars()`, `getattr`, `__getattr__`), 30 for public imports when the module's computed `__all__` is uncertain (`dynamic-exports`), 40 when another module star-imports it (public names), 40 when another file mentions both the name and the module without importing it (string references such as `mock.patch("pkg.mod.name")`), 30 for an application-mode `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for its side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import.
+- Confidence: 100 when no module uses the name, minus: 30 when the importing module uses dynamic access (`globals()`, `vars()`, `getattr`, `__getattr__`), 30 for public imports when the module's computed `__all__` is uncertain (`dynamic-exports`), 40 when another module star-imports it (public names), 40 when another file mentions both the name and the module without importing it (string references such as `mock.patch("pkg.mod.name")`), 30 for a public name implicitly re-exported by a library wrapper of the matching private stdlib extension (e.g. `ssl` and `_ssl`), 30 for an application-mode `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for its side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import.
 - Fix hint (`--llm`, JSON `fix`): `delete the import of <name>, or add <name> to __all__ if it is part of the module's API`
 
 Unlike per-file linters, this also follows re-exports: an import counts as used when another module imports the name from here or accesses it as `module.name`. A shadowing parameter or simple reassignment, an unrelated attribute, a docstring or printed string does not count as a read. Quoted annotations and literal lookups can still supply evidence. Imports listed in `__all__` (including public names selected from `dir()`), the `import x as x` idiom, `__init__.py` re-exports in library mode, star imports, `__future__` imports and `try`/`except ImportError` fallbacks are kept. `--production-only` excludes test files as consumers. PM405 skips text snippets in `test-examples/` unless you request them directly. Scripts with a main guard, module-level call, shebang or executable permissions are still checked.
@@ -518,7 +518,7 @@ Module constant with no detected use.
 - Message: `constant <name> [has no detected use | may be part of a public library API | is omitted from __all__ but may be imported directly | may be accessed dynamically | may be used through a wildcard import | is named in configuration | is referenced only by tests | has no detected production use (test reference excluded)]`
 - Severity: warning
 - Default: off
-- [Preview](../ISSUES.md#f25-module-constants-have-no-unused-rule). Module constants may be read externally or through dynamic configuration.
+- [Preview](limitations.md#module-constants). Module constants may be read externally or through dynamic configuration.
 - Cost: O(V+E)
 - Confidence: 100 without a detected use in application mode. Public library names score 30, or 70 when omitted from a static __all__. Possible dynamic access, wildcard imports, bare configuration references and test-only references cap confidence at 50.
 - Fix hint (`--llm`, JSON `fix`): `check external and dynamic uses of <name> before changing the declaration`
@@ -539,7 +539,7 @@ Block of code with a similar token sequence elsewhere.
 - Message: `<int> code lines similar to <file>:<int>`
 - Severity: info
 - Default: off
-- [Preview](../ISSUES.md#f9-output-metric-and-query-defects). Docstrings can inflate clone sizes and both copies can be reported.
+- [Preview](limitations.md#duplicate-code). Similarity is estimated from tokens. A group can contain more than two copies.
 - Cost: expensive
 - Threshold: `thresholds.dupes-min-tokens` (parameter; default 50)
 - Threshold: `thresholds.dupes-min-lines` (parameter; default 6)
@@ -583,7 +583,7 @@ Declared dependency with no detected import or runtime use.
 - Message: `dependency <name> is declared but never imported`
 - Severity: warning
 - Default: with `--preview`
-- [Preview](../ISSUES.md#f10-deps-defects). Runtime plugins and command-line tools can appear unused.
+- [Preview](limitations.md#dependencies). External launchers and plugin configuration can hide runtime use.
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
 - Fix hint (`--llm`, JSON `fix`): `check runtime use of <name> before removing it or moving it to another group`
@@ -618,7 +618,7 @@ Import of a distribution installed only as a dependency of a dependency.
 - Message: `<name> is provided by <name>, installed only as a dependency of <name>`
 - Severity: warning
 - Default: off
-- [Preview](../ISSUES.md#f10-deps-defects). Transitive dependencies through extras need further validation.
+- [Preview](limitations.md#dependencies). Proving a transitive dependency requires compatible installed metadata and active markers.
 - Cost: O(n)
 - Confidence: 100 when the import name maps to a distribution through installed dist-info metadata (`top_level.txt`, `RECORD`), 90 through the built-in table of import names that differ from their distribution (`yaml` -> `PyYAML`), 60 for a guess from the name alone (below the default gate). An import with an `ImportError` fallback gets at most 50. A handler that directly raises keeps the original confidence.
 - Fix hint (`--llm`, JSON `fix`): `declare <name> (it provides <name>) directly; it is installed only as a dependency of <name>`

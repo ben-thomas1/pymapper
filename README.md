@@ -49,8 +49,9 @@ skips call resolution, dead-code evidence and duplicate matching. Dependency che
 installed metadata. To load third-party or standard library code too, pass
 `--include-deps` or `--include-stdlib`.
 
-Checks exit **0** for a clean run, **1** for findings and **2** for a usage or fatal
-error. `--output-format` accepts `human`, `concise`, `llm`, `json`, `github` and `sarif`.
+Checks normally exit **0** when no findings meet the threshold, **1** for
+findings and **2** for a usage or fatal error. Warnings and JSON
+`summary.incomplete` identify partial results. `--output-format` accepts `human`, `concise`, `llm`, `json`, `github` and `sarif`.
 Use `-o FILE` to write a report. See the [command reference](docs/cli.md) for
 baselines, filters, watch mode, [editor setup](docs/cli.md#editor-diagnostics) and CI options.
 
@@ -85,7 +86,8 @@ pymapper analyze deps --score
 
 The summary reports how many calls the analyser could resolve. A zero caller count
 can miss callbacks, dynamic dispatch and native callers. Check source and runtime
-evidence before deleting code. See [open correctness issues](ISSUES.md).
+evidence before deleting code. See [known limitations](docs/limitations.md)
+and [how to verify a finding](docs/review.md).
 
 ## Configuration
 
@@ -142,7 +144,7 @@ Every option, its default and its cost: `pymapper config --template`
 
 ### Choosing a dead-code mode
 
-- `library` protects public APIs. A public name omitted from a public module's
+- `library` protects public APIs. A public definition omitted from a public module's
   `__all__` can still be imported explicitly and scores at most 70 on that evidence.
 - `application` follows entry points, including scripts, main guards, tests and
   configured framework hooks.
