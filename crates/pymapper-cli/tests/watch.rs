@@ -254,6 +254,24 @@ fn watch_follows_new_replaced_renamed_and_removed_evidence() {
 }
 
 #[test]
+fn watch_updates_commands_and_runtime_dependencies() {
+    let p = Project::new("runtime");
+    p.file("pymapper.toml", "mode='application'\n[analysis]\nconfig-evidence=false\n")
+        .file("pyproject.toml", "[project]\nname='app'\ndependencies=['uvicorn']\n")
+        .file("app.py", "def serve(): pass\n");
+    let mut w = p.spawn(&["--select", "PM401,PM602", "--confidence", "0"]);
+    let c = w.cycle();
+    assert!(c.has("app:serve") && c.has("PM602"), "{:?}", c.out);
+    settle();
+    p.file("Dockerfile", "CMD uvicorn app:serve\n");
+    assert!(w.cycle().has("All checks passed"));
+    settle();
+    p.file("Dockerfile", "CMD echo uvicorn app:serve\n");
+    let c = w.cycle();
+    assert!(c.has("app:serve") && c.has("PM602"), "{:?}", c.out);
+}
+
+#[test]
 fn watch_follows_custom_config_and_external_reports() {
     let p = Project::new("policy");
     let reports = Project::new("reports");

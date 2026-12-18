@@ -81,6 +81,7 @@ pub struct ProjectWatch {
     settings: Option<PathBuf>,
     coverage: Option<PathBuf>,
     baseline: Option<PathBuf>,
+    commands: bool,
     globs: Vec<String>,
 }
 
@@ -94,13 +95,15 @@ impl ProjectWatch {
             }
         }
         trees.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
-        let dead = RuleEngine::new(config).should_run(Pass::DeadCode);
+        let engine = RuleEngine::new(config);
+        let dead = engine.should_run(Pass::DeadCode);
         let a = &config.analysis;
         let mut watch = Self {
             trees,
             settings: None,
             coverage: None,
             baseline: None,
+            commands: crate::roots::runtime::needed(&engine),
             globs: if dead && a.config_evidence && a.name_fallback { a.config_evidence_globs.clone() } else { Vec::new() },
         };
         watch.settings = project.config_file.as_ref().map(|(p, _)| watch.event_path(p));
@@ -207,11 +210,13 @@ fn classify_inner<'b>(
             }
             continue;
         }
-        if CONFIG_NAMES.contains(&name) || IGNORE_NAMES.contains(&name) {
+        let commands = project.is_some_and(|(w, _)| w.commands);
+        let metadata = CONFIG_NAMES.contains(&name) || commands && crate::roots::runtime::is_command_file(name);
+        if metadata || IGNORE_NAMES.contains(&name) {
             // Not inside directories the walk skips (a `pyproject.toml` installed in `.venv`).
             if hidden(&rel[..rel.len() - name.len()]) {
                 out.ignored += 1;
-            } else if CONFIG_NAMES.contains(&name) {
+            } else if metadata || commands {
                 out.reload = true;
             } else {
                 out.rewalk = true;

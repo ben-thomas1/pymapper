@@ -97,6 +97,7 @@ pub(super) fn to_toml(c: &Config) -> String {
     w.raw("name-fallback", a.name_fallback);
     w.raw("config-evidence", a.config_evidence);
     w.strs("config-evidence-globs", &a.config_evidence_globs);
+    w.strs("runtime-dependencies", &a.runtime_dependencies);
     w.raw("unique-method-fallback", a.unique_method_fallback);
     w.raw("type-checking-cycles", a.type_checking_cycles);
     w.raw("include-tests-in-metrics", a.include_tests_in_metrics);

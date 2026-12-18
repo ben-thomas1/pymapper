@@ -46,8 +46,8 @@ use crate::rules::{Arg, ArgResolver, FileId, Findings, Location, RuleEngine, Sym
 
 /// Confidence of an import with an ImportError fallback.
 const OPTIONAL_IMPORT_CONFIDENCE: u8 = 50;
-/// Confidence of PM602 for a distribution that installs no importable name.
-const NO_IMPORT_NAME_CONFIDENCE: u8 = 50;
+/// Confidence for a plausible plugin or distribution with no importable name.
+const RUNTIME_CONFIDENCE: u8 = 50;
 
 /// What the analysis reads.
 pub struct HygieneCtx<'a> {
@@ -57,6 +57,7 @@ pub struct HygieneCtx<'a> {
     pub units: &'a ProjectUnits,
     pub decls: &'a Declarations,
     pub venv: Option<&'a Venv>,
+    pub runtime_dependencies: &'a [String],
 }
 
 /// Which rules to report.
@@ -95,6 +96,8 @@ pub struct HygieneStats {
     pub undeclared_files: u32,
     /// `METADATA` files read for PM604.
     pub metadata_reads: u32,
+    /// Installed `entry_points.txt` files read for PM602.
+    pub entry_point_reads: u32,
 }
 
 /// Who provides an imported module.
@@ -685,6 +688,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
     fn unused(&mut self, names: &mut Interner, out: &mut Findings) {
         let (ix, dists, decls) = (self.cx.ix, self.cx.dists, self.cx.decls);
         let mut reported: FxHashSet<Sym> = FxHashSet::default();
+        let mut runtime = super::runtime::Usage::new(self.cx, names, &mut self.used);
         // A meta-package is used when what it pulls in is.
         for (&(u, r), &m) in &self.meta {
             if self.used.contains(&(u, r)) {
@@ -698,12 +702,21 @@ impl<'c, 'a> Analysis<'c, 'a> {
             }
             reported.clear();
             for dep in decls.deps(u) {
-                if dep.kind != DepKind::Main || self.used.contains(&(u, dep.norm)) || !reported.insert(dep.norm) {
+                if dep.kind != DepKind::Main || self.used.contains(&(u, dep.norm)) || runtime.explicit.contains(&dep.norm)
+                    || !reported.insert(dep.norm)
+                {
                     continue;
                 }
                 let (mapping, conf) = match dists.by_name(names.resolve(dep.norm)) {
-                    Some(d) if dists.top_level(d).len() == 0 => (Mapping::Metadata, NO_IMPORT_NAME_CONFIDENCE),
-                    Some(_) => (Mapping::Metadata, Mapping::Metadata.confidence()),
+                    Some(d) => {
+                        use super::runtime::Installed;
+                        let possible = match runtime.installed(dists, d, u) {
+                            Installed::Command => continue,
+                            Installed::Plugin => true,
+                            Installed::Other => dists.top_level(d).len() == 0,
+                        };
+                        (Mapping::Metadata, if possible { RUNTIME_CONFIDENCE } else { Mapping::Metadata.confidence() })
+                    }
                     None => {
                         // Not installed: look for imports of its probable names.
                         let mut used = false;
@@ -724,6 +737,7 @@ impl<'c, 'a> Analysis<'c, 'a> {
                 out.push_ext(UNUSED_DEPENDENCY, loc, 0, SymbolId::NONE, conf, &[self.name(dep.name)], &evidence);
             }
         }
+        self.stats.entry_point_reads = runtime.reads;
     }
 }
 

@@ -54,17 +54,17 @@ Fix: add the distribution to the project's dependencies.",
     RuleDef {
         code: codes::UNUSED_DEPENDENCY.0,
         name: "unused-dependency",
-        summary: "Declared dependency that no first-party module imports",
+        summary: "Declared dependency with no detected import or runtime use",
         message: "dependency `{0}` is declared but never imported",
         args: &[ArgKind::Name],
         explanation: "A distribution in `[project.dependencies]` (or poetry's main dependencies) \
 provides no module that the unit's first-party code imports. Optional and development groups are \
-not checked. A distribution that installs no importable name (a command-line tool, a \
-meta-package) is reported with confidence 50. Plugins, CLI tools and runtime-only extras are \
-legitimate exceptions; ignore them with `per-file-ignores` on `pyproject.toml` or an inline \
-suppression on the dependency line.\n\n\
-Fix: remove the dependency, or move it to the group that needs it.",
-        fix: "remove dependency `{0}`, or move it to the group that needs it",
+not checked. Literal commands in Makefiles, Dockerfiles, Compose files and Procfiles, plus \
+project entry points, can show runtime use. Installed plugin registrations and distributions \
+without importable names lower confidence to 50. Declare external runtime use in \
+`analysis.runtime-dependencies`.\n\n\
+Fix: check runtime use before removing a dependency or moving it to another group.",
+        fix: "check runtime use of `{0}` before removing it or moving it to another group",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Linear,

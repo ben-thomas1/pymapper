@@ -196,6 +196,14 @@ the top-level package supplying the command also publishes a public API in its
 `__init__.py`. Public definitions, explicit exports and package re-exports
 provide that evidence. A library's command is still a live entry point.
 
+Dead-code checks follow literal launch commands independently of this mode
+decision. Examples include `uvicorn app:serve`, `gunicorn pkg.web:create_app()`,
+`python -m jobs.worker` and `python jobs/task.py` in Docker, Compose, Make
+and Procfile commands. A computed attribute such as `app:$FACTORY` gives
+possible use within `app`. Unknown module names stay unresolved. This scan
+does not execute commands or expand variables. Complex shell scripts, YAML
+indirection and container paths can fall outside the supported forms.
+
 Standalone scripts and conventional launchers (`__main__`, `main`, `cli`,
 `app`, `run`) also suggest an application. Ordinary guards inside packages
 and demo guards beside other code remain live without deciding the mode.
@@ -317,6 +325,9 @@ using FSEvents on macOS or inotify on Linux. Saved edits update the index and
 resolution incrementally. Rules run again on the updated program. Changes to
 project configuration, including a custom `--config FILE`, cause a reload.
 After a failed reload, correct the file to retry. Stop with Ctrl-C.
+
+With dead-code checks or PM602 enabled, edits to runtime command files
+also trigger a reload.
 
 With dead-code checks enabled, adding, replacing or deleting a file matching
 `analysis.config-evidence-globs` refreshes the evidence. The same ignore and

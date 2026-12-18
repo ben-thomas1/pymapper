@@ -49,7 +49,10 @@ impl Hygiene {
                  create one or pass --venv for metadata-exact mapping"
             ));
         }
-        let cx = HygieneCtx { ix, imp: input.imp, dists: &roots.dists, units: input.units, decls: &decls, venv: roots.venv.as_ref() };
+        let cx = HygieneCtx {
+            ix, imp: input.imp, dists: &roots.dists, units: input.units, decls: &decls, venv: roots.venv.as_ref(),
+            runtime_dependencies: &setup.config().analysis.runtime_dependencies,
+        };
         let stats = timing::time("deps.hygiene", || deps::hygiene(&cx, rules, &mut names, findings));
         Hygiene { decls, names, stats }
     }

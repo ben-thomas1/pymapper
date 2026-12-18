@@ -38,6 +38,7 @@ mod modules;
 mod project;
 mod pth;
 mod pyvenv;
+pub(crate) mod runtime;
 mod setup;
 mod units;
 

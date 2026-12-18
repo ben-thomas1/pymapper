@@ -38,6 +38,7 @@ mod markers;
 mod names;
 mod report;
 mod requires;
+mod runtime;
 mod score;
 mod store;
 mod usage;

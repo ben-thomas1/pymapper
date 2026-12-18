@@ -178,6 +178,29 @@ A `pyproject.toml` takes `# pymapper: ignore[PM602]` comments on the line of a r
 `#` inside a TOML string is not a comment), and `per-file-ignores` patterns match it like any
 file (`"pyproject.toml" = ["PM602"]`, `"libs/*/pyproject.toml" = [...]`).
 
+### Runtime dependencies
+
+PM602 also checks project entry points and literal commands in Makefiles,
+Dockerfiles, Compose files and Procfiles. It matches commands to distribution
+names or installed `console_scripts` and `gui_scripts` aliases. An installed
+plugin registration alone caps confidence at 50 because another program may
+load the plugin. A command in a workspace member counts for that member's
+effective manifest.
+
+For services provisioned outside the project, list the distribution names
+in `pymapper.toml`. This applies to PM602 across the project. It leaves
+undeclared imports and individual symbol checks unchanged.
+
+```toml
+[analysis]
+runtime-dependencies = ["ipykernel", "my-kernel-provider"]
+```
+
+Pymapper reads installed `entry_points.txt` only for otherwise unused
+declared dependencies. Each scan considers up to 128 command files and 128
+installed candidates, with separate 2 MiB budgets and a 128 KiB limit per
+file. Check runtime use manually before removing a dependency.
+
 ### Mapping imports to distributions
 
 Only absolute imports are mapped (relative imports are first-party). For each import row:

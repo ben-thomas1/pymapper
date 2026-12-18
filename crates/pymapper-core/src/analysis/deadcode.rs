@@ -731,7 +731,8 @@ pub(crate) fn run(
     let library_units = modes.library_units();
     let base = if library_units > 0 { RootOptions::library() } else { RootOptions::application() };
     let ropts = RootOptions { entrypoints: opts.entrypoints, scripts: opts.scripts, modes: Some(&modes), ..base };
-    let roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
+    let mut roots = timing::time("deadcode.roots", || roots(ix, Some(imp), Some(calls), &ropts));
+    let dynamic = opts.units.map(|u| roots.commands(ix, imp, &modes, u)).unwrap_or_default();
     let (g, info) = timing::time("deadcode.graph", || {
         let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback);
         let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| analysed_file(ix, f));
@@ -744,6 +745,12 @@ pub(crate) fn run(
         for v in roots.iter() {
             lv.raise(v, level::LIVE, Why::Root);
         }
+        // `uvicorn app:$FACTORY` identifies the module, not the callable.
+        for &m in &dynamic {
+            for v in ix.children(m).filter(|&v| ix.kind(v).is_def()) {
+                lv.raise(v, level::EVIDENCE, Why::ConfigName);
+            }
+        }
         if let Some(c) = cov {
             for v in c.executed_nodes() {
                 if ix.kind(v).is_def() {
@@ -754,6 +761,12 @@ pub(crate) fn run(
         }
         lv.run(&g);
         let mut mp = ModuleProp::new(ix, imp, calls, &roots, &info.included);
+        if !dynamic.is_empty() {
+            for &m in &dynamic {
+                mp.raise(m, level::EVIDENCE, Why::ConfigName);
+            }
+            mp.lv.run(&mp.g);
+        }
         if let Some(c) = cov {
             for v in c.executed_nodes() {
                 if !ix.kind(v).is_def() && mp.raise(v, level::LIVE, Why::Executed) {

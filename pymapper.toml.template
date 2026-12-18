@@ -370,6 +370,11 @@
 #       cache directory (`config-evidence.pmc`). Measured: 14 ms cold / 0.7 ms warm for 315
 #       files (~3 MB) of a 478k-LOC monorepo; the probe itself is a few hundred microseconds.
 
+# PM602 treats these distribution names as runtime dependencies in every unit.
+# Use this for plugins or kernel providers loaded outside the project.
+# runtime-dependencies = []
+#   runtime-dependencies = ["ipykernel", "my-provider"]
+
 # Call resolution: link a call on an unknown receiver (`obj.method()`) to the only method with
 # that name in the program, with confidence "possible".
 # unique-method-fallback = true
