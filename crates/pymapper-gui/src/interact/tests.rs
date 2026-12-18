@@ -537,6 +537,9 @@ fn default_min_confidence_drives_slider_findings_and_badges() {
     let mut f = files();
     f[0].1 = PYPROJECT.replace("min-confidence = 0\n", "");
     assert!(!f[0].1.contains("min-confidence"));
+    // Exercise an explicit low-confidence case even when all call sites resolve.
+    let main = f.iter_mut().find(|(name, _)| name == "app/main.py").expect("main");
+    main.1.push_str("\n@register\ndef callback(): pass\n");
     let refs: Vec<(&str, &str)> = f.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let p = TempProject::new(&refs);
     let m = Arc::new(CodeMap::build(p.analysis(), MapParams::default()));

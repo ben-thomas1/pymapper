@@ -252,7 +252,7 @@ fn extract(src: &[u8]) {
         assert!((r.cyclomatic >= 1 || !function) && r.loc >= 1, "metrics row {i}: {r:?}");
         assert!(r.mi.is_finite() && (0.0..=100.0).contains(&r.mi), "maintainability index out of range");
     }
-    let by_spans = render(v, |s| spans.text(src, s));
+    let by_spans = render(v, |s| spans.key(src, s));
 
     let mut interner = Interner::new();
     st.clear();

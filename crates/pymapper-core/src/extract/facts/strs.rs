@@ -46,10 +46,12 @@ pub trait StrSink {
 /// Pre-interning sink: `Sym` index `i` is the `i`-th recorded span of the
 /// current file. Cleared on every [`StrSink::begin_file`], so it describes the
 /// last extracted file only; resolve with [`SpanStrs::text`] against that file's
-/// source. 8 bytes per recorded name, transient (not part of the facts).
+/// source. 8 bytes per recorded name plus rare normalized keys, all transient.
 #[derive(Default, Debug)]
 pub struct SpanStrs {
     spans: Vec<(u32, u32)>,
+    // Only identifiers whose semantic key differs from their source spelling.
+    normalized: Vec<(Sym, Vec<u8>)>,
 }
 
 impl SpanStrs {
@@ -70,6 +72,14 @@ impl SpanStrs {
         &src[s as usize..(s + l) as usize]
     }
 
+    /// Resolve the same semantic bytes as the interner, preserving literal strings.
+    pub fn key<'a>(&'a self, src: &'a [u8], sym: Sym) -> &'a [u8] {
+        match self.normalized.binary_search_by_key(&sym.index(), |(s, _)| s.index()) {
+            Ok(i) => &self.normalized[i].1,
+            Err(_) => self.text(src, sym),
+        }
+    }
+
     /// Number of spans recorded for the current file.
     pub fn len(&self) -> usize {
         self.spans.len()
@@ -82,6 +92,8 @@ impl SpanStrs {
     /// Heap bytes reserved.
     pub fn heap_bytes(&self) -> usize {
         self.spans.capacity() * 8
+            + self.normalized.capacity() * std::mem::size_of::<(Sym, Vec<u8>)>()
+            + self.normalized.iter().map(|(_, s)| s.capacity()).sum::<usize>()
     }
 }
 
@@ -89,6 +101,15 @@ impl StrSink for SpanStrs {
     #[inline]
     fn begin_file(&mut self, _src: &[u8]) {
         self.spans.clear();
+        self.normalized.clear();
+    }
+
+    fn ident(&mut self, src: &[u8], start: u32, len: u32) -> Sym {
+        let id = self.sym(src, start, len);
+        if let Cow::Owned(key) = identifier(self.text(src, id)) {
+            self.normalized.push((id, key));
+        }
+        id
     }
 
     #[inline]
@@ -109,5 +130,24 @@ impl StrSink for Interner {
     #[inline]
     fn sym(&mut self, src: &[u8], start: u32, len: u32) -> Sym {
         self.intern(&src[start as usize..(start + len) as usize])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalized_keys_preserve_spans_and_literal_text() {
+        let src = "Ａ".as_bytes();
+        let mut spans = SpanStrs::new();
+        let name = spans.ident(src, 0, 3);
+        let literal = spans.sym(src, 0, 3);
+        assert_eq!(spans.text(src, name), src);
+        assert_eq!(spans.key(src, name), b"A");
+        assert_eq!(spans.key(src, literal), src);
+        spans.begin_file(src);
+        let literal = spans.sym(src, 0, 3);
+        assert_eq!(spans.key(src, literal), src);
     }
 }
