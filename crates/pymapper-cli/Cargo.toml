@@ -15,6 +15,8 @@ path = "src/main.rs"
 pymapper-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+# JSON-RPC for the editor server. Analysis and check output stay on the streaming paths.
+serde_json.workspace = true
 # Worker pool size (--threads) and peak RSS for --stats (getrusage).
 libc.workspace = true
 rayon.workspace = true

@@ -2,7 +2,7 @@
 
 use std::process::{Command, Output};
 
-const SUBCOMMANDS: [&str; 6] = ["check", "rule", "explain", "analyze", "config", "version"];
+const SUBCOMMANDS: [&str; 7] = ["check", "server", "rule", "explain", "analyze", "config", "version"];
 
 fn pymapper(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pymapper"))

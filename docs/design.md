@@ -22,7 +22,15 @@
 
 ## Dependency policy (write our own by default)
 OWN: lexer, parser, interner, hasher (Fx-style), arena, walker, gitignore matcher, cache format (no serde), graph algorithms, HLL sketches, layout, file watching.
-ALLOWED: rayon, clap (CLI only), toml (config parsing only), unicode-normalization (NFKC for Python identifiers), thiserror (core lib errors), anyhow (binaries/xtask), libc (mmap / getrusage / FSEvents+inotify FFI), GUI: winit, wgpu, egui, egui-wgpu, egui-winit, glyphon, pollster. xtask may use ruff_python_parser/ruff_python_ast (git dep), serde_json, and dev conveniences. Anything else needs a very strong written justification in the PR summary and the reviewer must approve it explicitly.
+ALLOWED: rayon, clap and serde_json (CLI only), toml (config parsing only), unicode-normalization (NFKC for Python identifiers), thiserror (core lib errors), anyhow (binaries/xtask), libc (mmap / getrusage / FSEvents+inotify FFI), GUI: winit, wgpu, egui, egui-wgpu, egui-winit, glyphon, pollster. xtask may use ruff_python_parser/ruff_python_ast (git dep), serde_json, and dev conveniences. Anything else needs a very strong written justification in the PR summary and the reviewer must approve it explicitly.
+
+The editor server uses the workspace's existing `serde_json` version for
+[LSP 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+JSON-RPC messages. These include nested, client-defined capabilities, escaped
+file URIs and string or integer request IDs. A shared, well-tested codec avoids
+a second implementation of that protocol's value model. The dependency adds
+no packages to the lockfile. The analysis library and existing report writers
+retain their streaming paths. The CLI only invokes the codec for `server`.
 
 ## Toolchain
 Pinned STABLE Rust only (rust-toolchain.toml). No nightly, no #![feature]. SIMD via std::arch with scalar fallback and only where profiling justifies it.

@@ -90,7 +90,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
                 Wait::Stopped => anyhow::bail!("file watching stopped unexpectedly"),
             }
             let t0 = batch.first_event().unwrap_or_else(Instant::now);
-            let changes = paths.classify(&batch, session.program.index(), &session.meta.configs, report.as_deref());
+            let changes = session.classify(&paths, &batch, report.as_deref());
             if changes.reload {
                 break;
             }
@@ -117,7 +117,7 @@ pub fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     }
 }
 
-fn load_setup(cwd: &Path, overrides: &pymapper_core::config::Overrides, explicit: bool, baseline: Option<&Path>) -> anyhow::Result<Setup> {
+pub(super) fn load_setup(cwd: &Path, overrides: &pymapper_core::config::Overrides, explicit: bool, baseline: Option<&Path>) -> anyhow::Result<Setup> {
     let loaded = timing::time("config", || load_overrides(cwd, overrides))?;
     let setup = Setup::new(loaded, cwd, explicit, baseline, false)?;
     if DupesParams::from_engine(&setup.engine).is_some() {
@@ -142,7 +142,7 @@ fn wait_for_change(w: &Watcher, dir: &Path, batch: &mut Batch) -> anyhow::Result
 }
 
 /// The loaded program and what the checks need besides it.
-struct Session {
+pub(super) struct Session {
     program: Program,
     meta: Meta,
 }
@@ -158,7 +158,7 @@ struct Meta {
 }
 
 impl Session {
-    fn load(setup: &Setup, report: Option<&Path>) -> Session {
+    pub(super) fn load(setup: &Setup, report: Option<&Path>) -> Session {
         let mut u = pipeline::load_unresolved(&setup.loaded, Default::default());
         if let Some(path) = report && let Ok(path) = path.canonicalize() {
             let n = u.configs.len();
@@ -173,9 +173,13 @@ impl Session {
         Session { program, meta }
     }
 
-    fn check(&self, setup: &Setup, t0: Instant, output: &OutputArgs, retry: bool) -> anyhow::Result<Option<Done>> {
+    pub(super) fn classify<'a>(&self, paths: &ProjectWatch, batch: &'a Batch, report: Option<&Path>) -> watch::Changes<'a> {
+        paths.classify(batch, self.program.index(), &self.meta.configs, report)
+    }
+
+    pub(super) fn input(&self) -> Input<'_> {
         let m = &self.meta;
-        let input = Input {
+        Input {
             ix: self.program.index(),
             imp: self.program.imports(),
             calls: self.program.calls(),
@@ -183,7 +187,12 @@ impl Session {
             roots: Some(&m.roots),
             config_evidence: m.config_evidence.as_ref(),
             walk_errors: m.walk_errors,
-        };
+        }
+    }
+
+    fn check(&self, setup: &Setup, t0: Instant, output: &OutputArgs, retry: bool) -> anyhow::Result<Option<Done>> {
+        let m = &self.meta;
+        let input = self.input();
         // Coverage and contracts can become invalid after any edit, including
         // removal of a source file. Output I/O errors remain fatal.
         let done = match setup.check(&input, None, None, output) {
@@ -202,7 +211,7 @@ impl Session {
     }
 
     /// Returns None when no input changed after applying the walk's filters.
-    fn update(&mut self, setup: &mut Setup, changes: &watch::Changes<'_>, report: Option<&Path>) -> Option<(UpdateStats, usize)> {
+    pub(super) fn update(&mut self, setup: &mut Setup, changes: &watch::Changes<'_>, report: Option<&Path>) -> Option<(UpdateStats, usize)> {
         if changes.is_empty() {
             return None;
         }

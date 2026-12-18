@@ -84,6 +84,20 @@ impl Batch {
         Batch::default()
     }
 
+    /// File events supplied by an editor or another source of saved paths.
+    pub fn files<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
+        let mut batch = Self::new();
+        for path in paths {
+            batch.events += 1;
+            if !batch.store.push(&[path.as_os_str().as_encoded_bytes()], 0) {
+                batch.rescan = true;
+                break;
+            }
+        }
+        batch.store.sort_dedup();
+        batch
+    }
+
     /// Distinct paths reported.
     pub fn len(&self) -> usize {
         self.store.len()

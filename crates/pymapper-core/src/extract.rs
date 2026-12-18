@@ -28,6 +28,7 @@ mod metrics_tests;
 mod tests;
 
 pub use events::{NoopVisitor, Visitor};
+pub use lines::line_starts;
 pub use metrics::{MetricsScratch, MetricsTable, MetricsVisitor};
 pub use parser::{Parser, parse, parse_with_suppressions};
 pub use tee::Tee;

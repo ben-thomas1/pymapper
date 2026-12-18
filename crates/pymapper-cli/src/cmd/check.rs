@@ -20,6 +20,7 @@
 
 mod hygiene;
 pub(crate) mod plan;
+pub(crate) mod server;
 mod watch;
 
 use std::io::{self, IsTerminal, Write};
@@ -909,7 +910,8 @@ fn analyse(
         let native = if config.analysis.native_files.is_empty() {
             Vec::new()
         } else {
-            timing::time("native", || deadcode::native::read(ix, imp, &config.analysis.native_files))?
+            timing::time("native", || deadcode::native::read(ix, imp, &config.analysis.native_files))
+                .map_err(|error| anyhow::anyhow!("cannot read native evidence: {error}"))?
         };
         opts.native = &native;
         opts.explicit = scope;

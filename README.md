@@ -34,6 +34,7 @@ pymapper check --extend-select PM401 --ignore PM107
 pymapper check src --output-format json
 pymapper check --llm                         # compact report for agents
 pymapper check -w                            # recheck on saved edits
+pymapper server                              # editor diagnostics over LSP stdio
 pymapper check --statistics                  # counts by rule
 pymapper check --stats                       # phase timings and memory on stderr
 pymapper check --show-settings
@@ -51,7 +52,7 @@ installed metadata. To load third-party or standard library code too, pass
 Checks exit **0** for a clean run, **1** for findings and **2** for a usage or fatal
 error. `--output-format` accepts `human`, `concise`, `llm`, `json`, `github` and `sarif`.
 Use `-o FILE` to write a report. See the [command reference](docs/cli.md) for
-baselines, filters, watch mode and CI options.
+baselines, filters, watch mode, [editor setup](docs/cli.md#editor-diagnostics) and CI options.
 
 ### Try the demo
 

@@ -504,7 +504,7 @@ impl<'a> Report<'a> {
     }
 
     /// Message of a finding rendered into `buf` (cleared first).
-    pub(crate) fn message(&self, f: &Finding, buf: &mut String) {
+    pub fn message(&self, f: &Finding, buf: &mut String) {
         buf.clear();
         // Writing into a String cannot fail; resolvers only fail if the sink does.
         let _ = self.findings.write_message(f, self.ctx, buf);

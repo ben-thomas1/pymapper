@@ -16,7 +16,7 @@ use super::events::Pos;
 
 /// Appends to `out` the offset after every line end in `src` (see the module docs).
 /// Offsets fit `u32` because the lexer truncates sources to [`crate::lex::MAX_SOURCE_LEN`].
-pub(crate) fn line_starts(src: &[u8], out: &mut Vec<u32>) {
+pub fn line_starts(src: &[u8], out: &mut Vec<u32>) {
     debug_assert!(src.len() <= crate::lex::MAX_SOURCE_LEN);
     let from = out.len();
     if lf_starts(src, out) {

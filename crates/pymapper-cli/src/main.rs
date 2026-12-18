@@ -92,6 +92,8 @@ enum Command {
     /// Check a Python project for problems.
     #[command(after_help = "Examples:\n  pymapper check --all --preview\n  pymapper check --select cycles --select deadcode\n  pymapper check src --output-format json")]
     Check(Box<cmd::check::Args>),
+    /// Publish saved-project diagnostics to an editor over LSP on stdin/stdout.
+    Server(Box<cmd::config::AnalysisArgs>),
     /// Explain a rule or list all available rules.
     Rule(cmd::rule::Args),
     /// Explain a finding or symbol in the current project.
@@ -157,6 +159,7 @@ fn verbose() -> bool {
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let g = cli.globals;
     if g.silent {
+        ensure!(!matches!(cli.command, Command::Server(_)), "server requires stdout for editor messages");
         use std::os::fd::AsRawFd;
         let sink = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
         for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
@@ -183,6 +186,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     SETTINGS.set(Settings { overrides, changed_dir, quiet: g.quiet || g.silent, verbose: g.verbose }).ok().expect("one invocation");
     match cli.command {
         Command::Check(args) => cmd::check::run(*args),
+        Command::Server(args) => cmd::check::server::run(*args),
         Command::Explain(args) => cmd::explain::run(*args),
         Command::Rule(args) => cmd::rule::run(args),
         Command::Config(args) => cmd::config::run(args),

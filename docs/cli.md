@@ -7,6 +7,7 @@ or `pymapper help analyze callers` for help with a nested command. The
 | Command | Result |
 |---|---|
 | `pymapper check [PATH]...` | Diagnostics from selected rules |
+| `pymapper server` | [Saved-file diagnostics for editors](#editor-diagnostics) over standard input and output |
 | `pymapper rule PM401`, `pymapper rule unused-function` | What a rule checks and its limitations |
 | `pymapper rule --all` | All rules with their names, groups and stability |
 | `pymapper explain TARGET [PATH]...` | Evidence for a specific finding or symbol |
@@ -466,13 +467,42 @@ also trigger a reload.
 With dead-code checks enabled, adding, replacing or deleting a file matching
 `analysis.config-evidence-globs` refreshes the evidence. The same ignore and
 exclusion rules apply as in a fresh check. The report written with `-o` is
-excluded to avoid feedback. Configured baselines and active coverage reports
+excluded to avoid feedback. Configured baselines, native evidence files and active coverage reports
 are watched even outside the project. Keep their parent directories in place.
 
 Watch mode skips PM501 and rejects duplication as the sole check. Third-party
 sources and the standard library are outside the watch scope. Restart after
 changing worker count, installing dependencies or moving an external report
 directory. Unconfigured files outside the input trees are ignored.
+
+## Editor diagnostics
+
+Configure an editor's language client to launch `pymapper server` over
+standard input and output, one process per local workspace. For example,
+use this argument list for the stable defaults plus unused imports.
+
+```json
+["pymapper", "server", "--extend-select", "PM405"]
+```
+
+The server publishes project diagnostics after initialization and follows
+saved changes with the incremental checker used by `check --watch`. It uses
+the editor's workspace root unless you supply `-C`. The same project settings,
+analysis flags, suppressions, confidence threshold and configured baseline
+apply. Logs go to standard error. Leave standard output for the protocol.
+
+The client must send `textDocument/didSave`. Changes to other files, including
+renames and deletions, can be sent via `workspace/didChangeWatchedFiles`.
+A `workspace/didChangeConfiguration` notification reloads the project.
+A save can update findings in other modules. The server sends empty lists
+to clear resolved diagnostics. It reports errors through `window/showMessage`
+and retries on the next update.
+
+Pymapper implements saved-workspace diagnostics using the
+[Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+Positions count UTF-16 code units. Unsaved edits, code actions, navigation
+and virtual notebook diagnostics are outside this version. Notebook cells
+still supply references to Python code. The watch limitation on PM501 applies.
 
 ## Explaining findings
 
