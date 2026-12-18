@@ -202,6 +202,10 @@ fn inline_suppressions_and_per_file_ignores() {
     r.expect_code(0);
     assert!(r.stdout.contains("suppressed") || r.codes().is_empty(), "{}", r.stdout);
 
+    add_tangled(&p, &suppressed.replace("[PM101, PM102]", " [PM101]"));
+    let r = p.check(&["--select", "PM101,PM102"]);
+    assert_eq!(r.expect_code(1).codes(), ["PM102"]);
+
     add_tangled(&p, COMPLEX);
     p.file("tests/test_x.py", &COMPLEX.replace("tangled", "test_tangled"));
     // Test code is out of the metric rules by default.
@@ -892,7 +896,7 @@ fn malformed_suppressions_are_reported() {
     p.file(
         "app/util.py",
         "import os  # pymapper: ignore[pm405]\nimport re  # pymapper: ignore[E501]\nimport io  # pymapper: ignore[]\n\
-         import sys  # pymapper: ignore[PM999, PM405]\n\n\ndef helper():\n    return 1\n",
+         import sys  # pymapper: ignore [PM999, PM405]\n\n\ndef helper():\n    return 1\n",
     );
     let r = p.check(&["--no-cache"]);
     r.expect_code(1);
