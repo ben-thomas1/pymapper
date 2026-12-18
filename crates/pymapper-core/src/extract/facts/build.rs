@@ -258,7 +258,7 @@ pub(super) fn extract<S: StrSink, V: Visitor>(src: &[u8], st: &mut FactStore, st
 impl<S: StrSink> Builder<'_, S> {
     #[inline]
     fn sym(&mut self, t: Token) -> Sym {
-        self.strs.sym(self.src, t.start, t.len)
+        self.strs.ident(self.src, t.start, t.len)
     }
 
     #[inline]
@@ -297,7 +297,7 @@ impl<S: StrSink> Builder<'_, S> {
     /// need their enclosing scope in the index.
     #[inline(always)]
     fn evidence(&mut self, tok: Token, kind: u8) -> u32 {
-        let h = evidence_hash(self.text(tok));
+        let h = identifier_hash(self.text(tok));
         if self.sc.evidence.fresh(h) {
             self.st.evidence.push(h);
         }
@@ -398,7 +398,7 @@ impl<S: StrSink> Builder<'_, S> {
         for &(h, scope, base) in &self.sc.attributes {
             if let Some(&(name, _)) = self.sc.callees.get(&h) {
                 if let Some(t) = base {
-                    let receiver = self.strs.sym(src, t.start, t.len);
+                    let receiver = self.strs.ident(src, t.start, t.len);
                     self.st.decls.push(scope, DECL_RECEIVER, receiver);
                 }
                 self.st.decls.push(scope, DECL_ATTRIBUTE, name);
@@ -670,7 +670,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         let name = i.name.map(|t| self.sym(t));
         let alias = i.alias.map(|t| self.sym(t));
         if let (Some(n), Some(a), Some(nt), Some(at)) = (name, alias, i.name, i.alias) {
-            self.sc.aliases.push([(evidence_hash(nt.text(self.src)), n), (evidence_hash(at.text(self.src)), a)]);
+            self.sc.aliases.push([(identifier_hash(nt.text(self.src)), n), (identifier_hash(at.text(self.src)), a)]);
         }
         let mut flags = 0;
         if i.keyword.start == self.last_import {
@@ -777,7 +777,7 @@ impl<S: StrSink> Visitor for Builder<'_, S> {
         };
         match classify_string(text) {
             StrShape::Path => path_pushes(text, &mut push),
-            StrShape::TypeExpr => type_expr_idents(text, |seg| push(evidence_hash(seg))),
+            StrShape::TypeExpr => type_expr_idents(text, |seg| push(identifier_hash(seg))),
             StrShape::Other => {}
         }
     }

@@ -1,6 +1,26 @@
 //! String sinks: how facts get their [`Sym`]s.
 
+use std::borrow::Cow;
+
+use unicode_normalization::{UnicodeNormalization, is_nfkc};
+
 use crate::intern::{Interner, Sym};
+
+/// Python compares source identifiers in NFKC. File paths, runtime strings and source
+/// spans retain their original bytes. Preserve undecodable bytes in the recovering parser.
+#[inline]
+pub(crate) fn identifier(bytes: &[u8]) -> Cow<'_, [u8]> {
+    if bytes.is_ascii() { Cow::Borrowed(bytes) } else { non_ascii(bytes) }
+}
+
+#[cold]
+fn non_ascii(bytes: &[u8]) -> Cow<'_, [u8]> {
+    if let Ok(text) = std::str::from_utf8(bytes) && !is_nfkc(text) {
+        Cow::Owned(text.nfkc().collect::<String>().into_bytes())
+    } else {
+        Cow::Borrowed(bytes)
+    }
+}
 
 /// Hands out a [`Sym`] for a byte span of the source being extracted.
 ///
@@ -15,6 +35,12 @@ pub trait StrSink {
 
     /// The id for `src[start..start + len]`.
     fn sym(&mut self, src: &[u8], start: u32, len: u32) -> Sym;
+
+    /// A name token. Span sinks keep its spelling, semantic sinks use its normalized key.
+    #[inline]
+    fn ident(&mut self, src: &[u8], start: u32, len: u32) -> Sym {
+        self.sym(src, start, len)
+    }
 }
 
 /// Pre-interning sink: `Sym` index `i` is the `i`-th recorded span of the
@@ -75,6 +101,11 @@ impl StrSink for SpanStrs {
 
 /// Interning sink: ids are this interner's; the source may be dropped after extraction.
 impl StrSink for Interner {
+    #[inline]
+    fn ident(&mut self, src: &[u8], start: u32, len: u32) -> Sym {
+        self.intern(&identifier(&src[start as usize..(start + len) as usize]))
+    }
+
     #[inline]
     fn sym(&mut self, src: &[u8], start: u32, len: u32) -> Sym {
         self.intern(&src[start as usize..(start + len) as usize])

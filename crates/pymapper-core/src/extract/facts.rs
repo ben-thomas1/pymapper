@@ -104,6 +104,7 @@ mod tests;
 
 pub use render::render;
 pub use strs::{SpanStrs, StrSink};
+pub(crate) use strs::identifier;
 
 use super::events::{AssignKind, DeclKind, DiagKind, ParamKind, Receiver};
 use super::splice::{Splice, splice_col};
@@ -1246,6 +1247,12 @@ impl<'a> FileView<'a> {
     pub fn has_evidence(&self, name: &[u8]) -> bool {
         self.evidence().binary_search(&evidence_hash(name)).is_ok()
     }
+}
+
+/// Name tokens compare by their Python identifier key. Runtime strings remain literal.
+#[inline]
+fn identifier_hash(name: &[u8]) -> u32 {
+    evidence_hash(&identifier(name))
 }
 
 /// Hash of a name for the evidence table: the high 32 bits of [`crate::intern::hash_bytes`].

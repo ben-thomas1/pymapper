@@ -471,6 +471,21 @@ fn cache_is_written_reused_and_optional() {
 }
 
 #[test]
+fn equivalent_unicode_identifiers_match_without_moving_source_locations() {
+    let p = Project::new("nfkc");
+    p.file("lib.py", "def café():return 1\ndef Kelvin():return 2\n");
+    p.file("app.py", "from lib import cafe\u{301}, Kelvin\ndef helper():pass\nif __name__=='__main__':\n    ｈｅｌｐｅｒ()\n    print(café(),Kelvin())\n");
+    for flag in [&["-n"][..], &[], &[]] {
+        let mut args = vec!["--select", "PM401,PM405"];
+        args.extend_from_slice(flag);
+        p.check(&args).expect_code(0);
+    }
+    p.file("app.py", "from lib import cafe\u{301}, Kelvin\nprint(café())\n");
+    let run = p.check(&["--select", "PM405"]);
+    assert!(run.expect_code(1).stdout.contains("app.py:1:25: PM405"), "{}", run.stdout);
+}
+
+#[test]
 fn sarif_uses_characters_and_json_keeps_byte_columns() {
     let p = Project::new("columns");
     p.file("app.py", "π = 0; import math\r\nx = '🍊'; import json\n");

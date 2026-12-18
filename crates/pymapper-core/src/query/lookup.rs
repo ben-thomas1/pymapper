@@ -231,6 +231,8 @@ impl Query<'_> {
         if q.is_empty() || opts.limit == 0 {
             return out;
         }
+        let normal = crate::extract::facts::identifier(q);
+        let q = normal.as_ref();
         if let Some(v) = ix.find(q) {
             out.push(Match { node: v, kind: MatchKind::Exact, score: 0 });
         } else if !q.contains(&b':')

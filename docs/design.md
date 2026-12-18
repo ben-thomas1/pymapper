@@ -22,7 +22,7 @@
 
 ## Dependency policy (write our own by default)
 OWN: lexer, parser, interner, hasher (Fx-style), arena, walker, gitignore matcher, cache format (no serde), graph algorithms, HLL sketches, layout, file watching.
-ALLOWED: rayon, clap (CLI only), toml (config parsing only), thiserror (core lib errors), anyhow (binaries/xtask), libc (mmap / getrusage / FSEvents+inotify FFI), GUI: winit, wgpu, egui, egui-wgpu, egui-winit, glyphon, pollster. xtask may use ruff_python_parser/ruff_python_ast (git dep), serde_json, and dev conveniences. Anything else needs a very strong written justification in the PR summary and the reviewer must approve it explicitly.
+ALLOWED: rayon, clap (CLI only), toml (config parsing only), unicode-normalization (NFKC for Python identifiers), thiserror (core lib errors), anyhow (binaries/xtask), libc (mmap / getrusage / FSEvents+inotify FFI), GUI: winit, wgpu, egui, egui-wgpu, egui-winit, glyphon, pollster. xtask may use ruff_python_parser/ruff_python_ast (git dep), serde_json, and dev conveniences. Anything else needs a very strong written justification in the PR summary and the reviewer must approve it explicitly.
 
 ## Toolchain
 Pinned STABLE Rust only (rust-toolchain.toml). No nightly, no #![feature]. SIMD via std::arch with scalar fallback and only where profiling justifies it.
@@ -37,10 +37,15 @@ Pinned STABLE Rust only (rust-toolchain.toml). No nightly, no #![feature]. SIMD 
 - Report time and peak RSS for hot-path changes with `cargo xtask bench` on the shared tests, stdlib and venv corpora (see [benchmarks](benchmarks.md)).
 
 ## Front end
-- Pull lexer over &[u8] (never requires UTF-8; non-UTF-8 bytes in identifiers allowed, no NFKC). Token = {kind: u8, start: u32, len: u32} (12 bytes). INDENT/DEDENT stack, implicit bracket joining, backslash continuation, BOM, all string prefixes incl. t-strings (3.14), triple quotes, PEP 701 f/t-string nesting via inline mode stack, all numeric forms, longest-match operators. Records "# pymapper: ignore[CODE,...]" comments and ruff-style "# noqa[: CODES]" (only F401 is honoured, as PM405). Cheap checkpoint/restore (pos, bracket depth, fstring mode stack; indent stack is invariant within a logical line).
+- Pull lexer over &[u8] (never requires UTF-8; raw spelling and byte spans preserved, recoverable non-UTF-8). Token = {kind: u8, start: u32, len: u32} (12 bytes). INDENT/DEDENT stack, implicit bracket joining, backslash continuation, BOM, all string prefixes incl. t-strings (3.14), triple quotes, PEP 701 f/t-string nesting via inline mode stack, all numeric forms, longest-match operators. Records "# pymapper: ignore[CODE,...]" comments and ruff-style "# noqa[: CODES]" (only F401 is honoured, as PM405). Cheap checkpoint/restore (pos, bracket depth, fstring mode stack; indent stack is invariant within a logical line).
 - The parser uses a four-slot token ring for lookahead, with lexer checkpoints for unbounded scans such as the `match` soft keyword. Recursive descent handles statements and blocks. The expression scanner tracks brackets, context and postfix chains (`a.b.c()`, `self.x()`, `super().m()`, unknown receivers after a subscript or call). Errors produce diagnostics and parsing resumes at the next statement. The grammar target is Python 3.15, including unpacking in comprehensions. Python 2 and notebooks remain unsupported. Stubs supply symbol shapes.
 - Python 3.15's `lazy` is a soft keyword only before `import` or `from` at the start of a simple statement. Explicit lazy imports have a flag in the existing fact row. Resolution combines this with local imports for the graph's lazy flag. Runtime lazy-loading overrides are outside the static analysis.
 - FileFacts (SoA, per-thread arena): defs (kind, name, parent, line/byte span, decorators, bases, params, flags async/property/static/classmethod/overload/private, metrics), imports (scope, dotted module, name, alias, level, line, flags star/TYPE_CHECKING/try-ImportError/conditional), calls (scope, name chain slice, receiver kind, line/col), bindings (x = Foo(...) hints, module-level names, __all__ contents, global/nonlocal), evidence hashes (attribute names, identifier-like string literals), <module> pseudo-scope, __main__ guard flag, suppressions, diagnostics.
+
+Semantic name keys use Unicode NFKC, as required by Python. The core reuses the
+workspace's locked `unicode-normalization` crate. Maintaining compatibility tables
+and canonical ordering in this project would duplicate the Unicode database.
+ASCII keys are borrowed and bypass the normalizer. Runtime strings retain their spelling.
 
 ## Metric definitions
 - McCabe: EXACTLY ruff C901 / PyCQA mccabe: statement-only. +1 per if, elif, for, while, except handler, try-else, nested def (nested def body counted into parent), +1 per match case minus 1 if last case is irrefutable and unguarded. NOT counted: boolean ops, ternaries, comprehensions, with, assert. Function base is 1. Each nested function also gets its own score.

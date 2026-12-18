@@ -22,11 +22,11 @@
 use std::path::Path;
 
 use pymapper_core::extract::facts::{
-    self as cf, DefKind as CoreKind, FactStore, FileView, SpanStrs, base_flags, dec_flags, def_flags, import_flags,
+    self as cf, DefKind as CoreKind, FactStore, FileView, base_flags, dec_flags, def_flags, import_flags,
 };
 use pymapper_core::extract::events::Receiver;
 use pymapper_core::extract::{MetricsScratch, MetricsTable, MetricsVisitor};
-use pymapper_core::intern::Sym;
+use pymapper_core::intern::{Interner, Sym};
 use pymapper_core::lex::{Lexer, Token, TokenKind};
 
 use super::facts::{Call, Def, DefKind, Extractor, FactSource, FileFacts, Import, LineIndex, MODULE_SCOPE, Skip, Str, normalise_expr};
@@ -48,7 +48,6 @@ impl FactSource for Ours {
 #[derive(Default)]
 pub struct OursExtractor {
     store: FactStore,
-    spans: SpanStrs,
     scratch: MetricsScratch,
     metrics: MetricsTable,
     /// Scratch for one decorator line / class argument list.
@@ -60,9 +59,12 @@ impl Extractor for OursExtractor {
         self.store.clear();
         self.metrics.clear();
         let m = MetricsVisitor::new(src, &mut self.scratch, &mut self.metrics);
-        let (ff, _) = cf::extract_with(src, &mut self.store, &mut self.spans, m);
+        // Exercise the same identifier keys as the index. Raw byte spans deliberately
+        // retain the original spelling, including compatibility characters.
+        let mut names = Interner::new();
+        let (ff, _) = cf::extract_with(src, &mut self.store, &mut names, m);
         let v = self.store.file(&ff);
-        let cx = Cx { src, v, spans: &self.spans };
+        let cx = Cx { src, v, names: &names };
         cx.defs(&self.metrics, &mut self.toks, out);
         cx.imports(out);
         cx.calls(out);
@@ -74,7 +76,7 @@ impl Extractor for OursExtractor {
 struct Cx<'a> {
     src: &'a [u8],
     v: FileView<'a>,
-    spans: &'a SpanStrs,
+    names: &'a Interner,
 }
 
 /// Core scope (file-relative def row, 0 = `<module>`) -> model scope (def index without the
@@ -87,7 +89,7 @@ fn scope(s: u32) -> u32 {
 impl<'a> Cx<'a> {
     #[inline]
     fn text(&self, s: Sym) -> &'a [u8] {
-        self.spans.text(self.src, s)
+        self.names.resolve(s)
     }
 
     /// Appends `chain` joined by `.`.
