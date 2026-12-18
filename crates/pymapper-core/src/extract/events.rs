@@ -343,6 +343,20 @@ pub struct Diagnostic {
     pub pos: Pos,
 }
 
+/// What a literal can mean in its enclosing expression.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StringRole {
+    #[default]
+    Unknown,
+    Annotation,
+    /// Literal Python supplied to an evaluator.
+    Code,
+    /// Standalone string or displayed text.
+    Literal,
+    /// A literal in an assignment to `__all__`.
+    Export,
+}
+
 /// Receiver of parser events. All methods default to no-ops.
 #[allow(unused_variables)]
 pub trait Visitor {
@@ -386,6 +400,15 @@ pub trait Visitor {
     #[inline(always)]
     fn lambda_enter(&mut self, tok: Token) {}
     #[inline(always)]
+    fn lambda_param(&mut self, name: Token) {}
+    #[inline(always)]
+    fn lambda_body(&mut self) {}
+    /// A simple comprehension target, bound for the result and filters.
+    #[inline(always)]
+    fn comp_target(&mut self, name: Token, start: u32) {}
+    #[inline(always)]
+    fn comp_end(&mut self, start: u32) {}
+    #[inline(always)]
     fn lambda_exit(&mut self, end: u32) {}
 
     #[inline(always)]
@@ -406,6 +429,11 @@ pub trait Visitor {
     /// Identifier used in an expression (not after `.`; not def/param names).
     #[inline(always)]
     fn name(&mut self, tok: Token) {}
+    /// A bare assignment target, including an annotated declaration.
+    #[inline(always)]
+    fn target_name(&mut self, tok: Token) {
+        self.name(tok);
+    }
     /// Attribute name after `.`.
     #[inline(always)]
     fn attribute(&mut self, tok: Token) {}
@@ -417,6 +445,11 @@ pub trait Visitor {
     /// Plain (non-f/t) string literal.
     #[inline(always)]
     fn string(&mut self, tok: Token) {}
+
+    #[inline(always)]
+    fn string_in(&mut self, tok: Token, role: StringRole) {
+        self.string(tok);
+    }
 
     #[inline(always)]
     fn diagnostic(&mut self, diag: &Diagnostic) {}

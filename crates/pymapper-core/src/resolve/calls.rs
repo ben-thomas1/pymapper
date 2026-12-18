@@ -692,6 +692,10 @@ pub(super) fn file_calls(cx: &Cx<'_>, methods: &MethodIndex, sc: &mut FileScratc
     }
     let loc = &sc.loc;
     for row in ff.calls.range() {
+        if st.calls.flags[row] & call_flags::LAMBDA_PARAMETER != 0 {
+            out.info.push(pack(Confidence::Unresolved, Reason::Parameter));
+            continue;
+        }
         let scope = st.calls.scope[row];
         let mut sink = Sink { src: ix.def_node(f, scope), site: row as u32, out: &mut out.edges };
         let lambda = st.calls.flags[row] & call_flags::LAMBDA != 0;

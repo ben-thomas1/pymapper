@@ -8,7 +8,7 @@
 //! (plain name, single call, string list, ...). Statement keywords inside an
 //! open bracket trigger unclosed-bracket recovery.
 
-use super::events::{Assign, AssignKind, BoolOp, BranchKind, Call, DiagKind, Receiver, Value, Visitor};
+use super::events::{Assign, AssignKind, BoolOp, BranchKind, Call, DiagKind, Receiver, StringRole, Value, Visitor};
 use super::parser::Parser;
 use super::typing::Binding;
 use crate::lex::{Token, TokenKind as K};
@@ -16,7 +16,7 @@ use crate::lex::{Token, TokenKind as K};
 /// Stop conditions for [`Parser::expr`], checked at bracket depth 0 (relative
 /// to where the scan started). NEWLINE, EOF, `;`, INDENT/DEDENT, an unmatched
 /// closing bracket and statement-only keywords always stop.
-pub(super) type Stop = u8;
+pub(super) type Stop = u16;
 /// `:` (compound header, annotation). Lambda colons are not stops.
 pub(super) const S_COLON: Stop = 1;
 /// `=` and augmented assignment operators.
@@ -31,6 +31,11 @@ pub(super) const S_IN: Stop = 16;
 pub(super) const S_IF: Stop = 32;
 /// Collect an if-condition or parenthesised decorator in the reusable target buffer.
 pub(super) const S_CAPTURE: Stop = 64;
+/// Quoted forward references in a type position.
+pub(super) const S_TYPE: Stop = 128;
+/// Standalone literal.
+const S_LITERAL: Stop = 256;
+const S_EXPORT: Stop = 512;
 
 /// Shape of a scanned expression (see [`Parser::expr`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,6 +93,7 @@ fn is_close(k: K) -> bool {
 /// One open bracket (or the expression's top level) on the context stack.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Level {
+    strings: StringRole,
     /// Call argument list.
     call: bool,
     /// Argument list of a call of the bare name `super`.
@@ -214,7 +220,16 @@ impl<V: Visitor> Parser<'_, V> {
     pub(super) fn expr(&mut self, stop: Stop) -> Shape {
         let base = self.levels.len();
         let capture = self.pattern || stop & S_CAPTURE != 0;
-        self.levels.push(Level::default());
+        let strings = if stop & S_TYPE != 0 {
+            StringRole::Annotation
+        } else if stop & S_LITERAL != 0 {
+            StringRole::Literal
+        } else if stop & S_EXPORT != 0 {
+            StringRole::Export
+        } else {
+            StringRole::Unknown
+        };
+        self.levels.push(Level { strings, ..Level::default() });
         self.shape.clear();
         self.strings.clear();
         let mut s = Scan {
@@ -261,7 +276,7 @@ impl<V: Visitor> Parser<'_, V> {
             if k == K::Name && s.post != Post::Dot && self.keyword_arg_at(&mut s, t) {
                 continue;
             }
-            self.scan_token(&mut s, t);
+            self.scan_token(&mut s, t, stop);
             s.prev = k;
             self.bump();
         }
@@ -270,6 +285,9 @@ impl<V: Visitor> Parser<'_, V> {
             if let Some(l) = self.levels.pop() {
                 // Malformed input can leave lambdas without their `:`.
                 self.exit_lambdas(l.active + l.lambdas);
+                if l.comp {
+                    self.v.comp_end(l.expr_start);
+                }
             }
         }
         if self.collect {
@@ -330,7 +348,7 @@ impl<V: Visitor> Parser<'_, V> {
     /// Updates the bracket stack, postfix chain and boolean runs for `t` and
     /// emits the corresponding events.
     #[inline]
-    fn scan_token(&mut self, s: &mut Scan, t: Token) {
+    fn scan_token(&mut self, s: &mut Scan, t: Token, stop: Stop) {
         let post = s.post;
         s.post = Post::Operand;
         match t.kind {
@@ -346,7 +364,17 @@ impl<V: Visitor> Parser<'_, V> {
                     let l = self.top();
                     let param = l.lambdas > 0 && matches!(s.prev, K::Lambda | K::Comma | K::Star | K::DoubleStar);
                     // `!r` conversion in an f-string replacement field is not a name.
-                    if !param && s.prev != K::Exclamation {
+                    if param {
+                        self.v.lambda_param(t);
+                    } else if s.prev == K::For && self.kind(1) == K::In {
+                        let start = self.top().expr_start;
+                        self.v.comp_target(t, start);
+                    } else if self.collect && s.prev == K::Newline
+                        && ((stop & S_IN != 0 && self.kind(1) == K::In)
+                            || (stop & S_ASSIGN != 0 && matches!(self.kind(1), K::Equal | K::Colon)))
+                    {
+                        self.v.target_name(t);
+                    } else if s.prev != K::Exclamation {
                         self.v.name(t);
                     }
                     self.chain.clear();
@@ -394,7 +422,19 @@ impl<V: Visitor> Parser<'_, V> {
                 }
                 s.impure += call as u32;
                 let (next_start, expr_start) = if call { (0, s.chain_start) } else { (self.peek(1).start, t.start) };
+                let strings = if call {
+                    match self.chain.last().map(|n| n.text(self.src)) {
+                        Some(b"print") if s.chain_base == ChainBase::Plain && self.chain.len() == 1
+                            && self.typing.lookup(b"print") == Binding::Print => StringRole::Literal,
+                        Some(b"cast" | b"ForwardRef") => StringRole::Annotation,
+                        Some(b"eval" | b"exec" | b"compile") => StringRole::Code,
+                        _ => StringRole::Unknown,
+                    }
+                } else {
+                    self.top().strings
+                };
                 self.levels.push(Level {
+                    strings,
                     call,
                     super_call,
                     impure: call,
@@ -409,13 +449,21 @@ impl<V: Visitor> Parser<'_, V> {
                 s.impure += impure as u32;
                 let subscript = matches!(post, Post::Names | Post::Atom) && t.kind == K::LSqb;
                 let expr_start = if subscript { s.chain_start } else { t.start };
-                self.levels.push(Level { impure, expr_start, ..Level::default() });
+                // A subscript inside print() can still look up a name dynamically.
+                let strings = match self.top().strings {
+                    StringRole::Literal if subscript => StringRole::Unknown,
+                    kind => kind,
+                };
+                self.levels.push(Level { impure, expr_start, strings, ..Level::default() });
             }
             K::RPar | K::RSqb | K::RBrace => {
                 // depth > 0 here: the caller stops at an unmatched closer.
                 s.post = Post::Atom;
                 if let Some(l) = self.levels.pop() {
                     self.exit_lambdas(l.active + l.lambdas);
+                    if l.comp {
+                        self.v.comp_end(l.expr_start);
+                    }
                     s.impure -= l.impure as u32;
                     if l.group && t.kind == K::RPar && s.chain_start == l.next_start && matches!(post, Post::Names | Post::Atom) {
                         // `(expr)`: transparent, keeps the chain state of `expr`.
@@ -427,7 +475,8 @@ impl<V: Visitor> Parser<'_, V> {
                 }
             }
             K::String => {
-                self.v.string(t);
+                let role = self.top().strings;
+                self.v.string_in(t, role);
                 s.chain_start = t.start;
                 s.chain_base = ChainBase::Unknown;
                 s.post = Post::Atom;
@@ -458,6 +507,7 @@ impl<V: Visitor> Parser<'_, V> {
                 if l.lambdas > 0 {
                     l.lambdas -= 1;
                     l.active += 1;
+                    self.v.lambda_body();
                 } else {
                     l.bool_last = 0;
                 }
@@ -664,27 +714,29 @@ impl<V: Visitor> Parser<'_, V> {
         }
         self.tgt.clear();
         self.tgt_recs.clear();
-        self.scan_group(S_ASSIGN | S_COLON);
+        let standalone = if matches!(first.kind, K::String | K::LPar) { S_LITERAL } else { 0 };
+        self.scan_group(S_ASSIGN | S_COLON | standalone);
+        let export = if self.def_depth == 0 && first.text(self.src) == b"__all__" { S_EXPORT } else { 0 };
         let k = self.kind(0);
         if k == K::Colon {
             let n = if self.tgt_recs.len() == 1 && !self.tgt_recs[0].unpacked { 1 } else { 0 };
             let colon = self.bump();
-            self.expr(S_ASSIGN);
+            self.expr(S_ASSIGN | S_TYPE);
             let (op, shape) = match self.eat(K::Equal) {
-                Some(eq) => (eq, self.expr(0)),
+                Some(eq) => (eq, self.expr(export)),
                 None => (colon, Shape::Empty),
             };
             self.emit_assigns(0, n, AssignKind::Annotated, op, shape);
         } else if is_augassign(k) {
             let n = if self.tgt_recs.len() == 1 && !self.tgt_recs[0].unpacked { 1 } else { 0 };
             let op = self.bump();
-            let shape = self.expr(0);
+            let shape = self.expr(export);
             self.emit_assigns(0, n, AssignKind::Augmented, op, shape);
         } else if k == K::Equal {
             let (op, value_start, shape) = loop {
                 let op = self.bump();
                 let value_start = self.tgt_recs.len();
-                let shape = self.scan_group(S_ASSIGN);
+                let shape = self.scan_group(S_ASSIGN | export);
                 if !self.at(K::Equal) {
                     break (op, value_start, shape);
                 }

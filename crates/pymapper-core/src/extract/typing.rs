@@ -1,4 +1,4 @@
-//! Sparse bindings for typing guards and decorators. Keep the conventional
+//! Sparse bindings for typing guards, decorators and the builtin print. Keep the conventional
 //! spellings in standalone fragments until an import or local binding says otherwise.
 
 use crate::lex::{Token, TokenKind as K};
@@ -8,6 +8,7 @@ pub(super) enum Binding {
     Module,
     Flag,
     Overload,
+    Print,
     Other,
 }
 
@@ -61,6 +62,7 @@ impl<'src> Typing<'src> {
             }
         }
         match name {
+            b"print" => Binding::Print,
             b"typing" | b"typing_extensions" => Binding::Module,
             _ => member(name),
         }

@@ -67,6 +67,26 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.lambda_enter(tok);
     }
     #[inline(always)]
+    fn lambda_param(&mut self, name: Token) {
+        self.0.lambda_param(name);
+        self.1.lambda_param(name);
+    }
+    #[inline(always)]
+    fn lambda_body(&mut self) {
+        self.0.lambda_body();
+        self.1.lambda_body();
+    }
+    #[inline(always)]
+    fn comp_target(&mut self, name: Token, start: u32) {
+        self.0.comp_target(name, start);
+        self.1.comp_target(name, start);
+    }
+    #[inline(always)]
+    fn comp_end(&mut self, start: u32) {
+        self.0.comp_end(start);
+        self.1.comp_end(start);
+    }
+    #[inline(always)]
     fn lambda_exit(&mut self, end: u32) {
         self.0.lambda_exit(end);
         self.1.lambda_exit(end);
@@ -102,6 +122,11 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
         self.1.name(tok);
     }
     #[inline(always)]
+    fn target_name(&mut self, tok: Token) {
+        self.0.target_name(tok);
+        self.1.target_name(tok);
+    }
+    #[inline(always)]
     fn attribute(&mut self, tok: Token) {
         self.0.attribute(tok);
         self.1.attribute(tok);
@@ -115,6 +140,11 @@ impl<A: Visitor, B: Visitor> Visitor for Tee<A, B> {
     fn string(&mut self, tok: Token) {
         self.0.string(tok);
         self.1.string(tok);
+    }
+    #[inline(always)]
+    fn string_in(&mut self, tok: Token, role: super::events::StringRole) {
+        self.0.string_in(tok, role);
+        self.1.string_in(tok, role);
     }
     #[inline(always)]
     fn diagnostic(&mut self, diag: &Diagnostic) {

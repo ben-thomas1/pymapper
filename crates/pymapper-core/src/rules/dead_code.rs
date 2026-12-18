@@ -177,6 +177,8 @@ pub mod reason {
     pub const NEVER_EXECUTED: u32 = 1 << 25;
     /// Read as a value in reachable code despite another call from unreachable code.
     pub const VALUE_REFERENCE: u32 = 1 << 26;
+    /// Module-level public name which a computed `__all__` may export.
+    pub const DYNAMIC_EXPORTS: u32 = 1 << 27;
 
     /// Names of the bits, lowest first (as rendered in output).
     pub const NAMES: &[&str] = &[
@@ -207,6 +209,7 @@ pub mod reason {
         "used-only-in-tests",
         "never-executed",
         "value-reference",
+        "dynamic-exports",
     ];
 }
 
@@ -299,8 +302,10 @@ Fix: delete the module, or declare it as an entry point.",
         message: "`{0}` is imported but never used",
         args: &[ArgKind::Name],
         explanation: "Unlike per-file linters, this also follows re-exports: an import counts as used \
-when another module imports the name from here or accesses it as `module.name`. Imports listed \
-in `__all__`, the `import x as x` idiom, `__init__.py` re-exports in library mode, star \
+when another module imports the name from here or accesses it as `module.name`. A shadowing \
+parameter or simple reassignment, an unrelated attribute, a docstring or printed string does \
+not count as a read. Quoted annotations and literal lookups can still supply evidence. Imports listed \
+in `__all__` (including public names selected from `dir()`), the `import x as x` idiom, `__init__.py` re-exports in library mode, star \
 imports, `__future__` imports and `try`/`except ImportError` fallbacks are kept.\n\n\
 Fix: delete the import, or add the name to `__all__` if it is part of the module's API.",
         fix: "delete the import of `{0}`, or add `{0}` to `__all__` if it is part of the module's API",
@@ -312,11 +317,11 @@ Fix: delete the import, or add the name to `__all__` if it is part of the module
         thresholds: &[],
         confidence: ConfidenceModel::Scored(
             "100 when no module uses the name, minus: 30 when the importing module uses dynamic \
-access (`globals()`, `vars()`, `getattr`, `__getattr__`), 40 when another module star-imports it \
+access (`globals()`, `vars()`, `getattr`, `__getattr__`), 30 for public imports when the module's \
+computed `__all__` is uncertain (`dynamic-exports`), 40 when another module star-imports it \
 (public names), 40 when another file mentions both the name and the module without importing it \
 (string references such as `mock.patch(\"pkg.mod.name\")`), 30 for an application-mode \
 `__init__.py` re-export, 20 in an `__init__.py` (20 more for a submodule import, often made for \
-its side effects), 50 under `if TYPE_CHECKING:` (mostly used in quoted annotations, which name \
-evidence sees only when the whole string is a dotted name), 10 for another conditional import."),
+its side effects), 50 under `if TYPE_CHECKING:`, 10 for another conditional import."),
     },
 ];

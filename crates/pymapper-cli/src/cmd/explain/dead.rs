@@ -37,7 +37,7 @@ pub fn reason_text(name: &str) -> &'static str {
         "getattr-prefix" => "its name starts with the constant prefix of a dynamic getattr",
         "unknown-decorator" => "it carries a decorator that may register it",
         "external-base" => "a method of a class whose base is not loaded (may override a framework method)",
-        "exported" => "listed in __all__ or re-exported (application mode)",
+        "exported" => "listed in __all__ or re-exported",
         "library-public-not-in-all" => "a public name outside the public API (library mode)",
         "library-api-method" => "a public method of a class outside the public API (library mode)",
         "config-reference" => "named in a config file (YAML, TOML, JSON, ...)",
@@ -53,6 +53,7 @@ pub fn reason_text(name: &str) -> &'static str {
         "used-only-in-tests" => "its name occurs only in test code (test-only API)",
         "never-executed" => "the coverage report shows its code never ran",
         "value-reference" => "reachable code also reads the name as a value (for example a callback)",
+        "dynamic-exports" => "the module computes __all__ and may export this import",
         _ => "",
     }
 }

@@ -2,7 +2,7 @@
 
 use super::evidence::import_hit;
 use super::seeds::FileInfo;
-use crate::extract::facts::{evidence_hash, import_flags};
+use crate::extract::facts::{file_flags, import_flags};
 use crate::index::{FileId, Index, NONE, NodeKind};
 use crate::intern::Sym;
 use crate::reach::{BitSet, FileModes};
@@ -26,14 +26,14 @@ pub(super) struct ImportCand {
 /// Confidence lost for each circumstance (see the module docs of `deadcode`).
 pub(super) mod penalty {
     pub const DYNAMIC: u8 = 30;
+    pub const DYNAMIC_EXPORTS: u8 = 30;
     pub const STAR_IMPORTED: u8 = 40;
     pub const ELSEWHERE: u8 = 40;
     pub const INIT_EXPORT: u8 = 30;
     pub const INIT: u8 = 20;
     pub const INIT_SUBMODULE: u8 = 20;
     pub const CONDITIONAL: u8 = 10;
-    /// Under `if TYPE_CHECKING:`: such names are mostly used in quoted annotations, and name
-    /// evidence only sees a string that is a plain dotted name (`"Foo"`, not `"Dict[str, Foo]"`).
+    /// Type-only imports can have uses in annotations beyond the supported shapes.
     pub const TYPE_ONLY: u8 = 50;
 }
 
@@ -66,7 +66,8 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
             continue;
         }
         let view = ix.file_view(f);
-        let ev = view.evidence();
+        let ff = ix.file_facts(f);
+        let unknown_exports = ff.has(file_flags::ALL_DYNAMIC) && !ff.has(file_flags::ALL_PUBLIC);
         let init = ix.kind(ix.file_node(f)) == NodeKind::Package;
         let library = modes.library(f);
         for row in ix.file_facts(f).imports.range() {
@@ -92,12 +93,22 @@ pub(super) fn candidates(ix: &Index, imp: &Imports, info: &FileInfo, modes: &Fil
                 pen += penalty::INIT_EXPORT;
                 why |= reason::INIT_REEXPORT;
             }
-            if reexported.contains(row as u32) || ev.binary_search(&evidence_hash(ix.str(name))).is_ok() {
+            if reexported.contains(row as u32) || flags & import_flags::NAME_USE != 0 {
+                continue;
+            }
+            // A class-body import is also available as self.name or Class.name.
+            if st.scope[row] != 0 && ix.kind(ix.def_node(f, st.scope[row])) == NodeKind::Class
+                && view.has_evidence(ix.str(name))
+            {
                 continue;
             }
             if info.dynamic[f as usize] {
                 pen += penalty::DYNAMIC;
                 why |= reason::MODULE_DYNAMIC_ACCESS;
+            }
+            if unknown_exports && st.scope[row] == 0 && !ix.str(name).starts_with(b"_") {
+                pen += penalty::DYNAMIC_EXPORTS;
+                why |= reason::DYNAMIC_EXPORTS;
             }
             if starred.contains(f) && !ix.str(name).starts_with(b"_") {
                 pen += penalty::STAR_IMPORTED;

@@ -164,6 +164,125 @@ fn quoted_types_use_imports() {
     assert_eq!(imports[0].reasons, reason::TYPE_CHECKING_IMPORT | reason::NO_REFERENCES);
 }
 
+#[test]
+fn annotations_survive_a_dead_constructor_call() {
+    let f = fx(&[("app.py", "from typing import TypedDict, Unpack, cast\n\
+        class Record: pass\nclass Options(TypedDict): pass\nclass Result: pass\n\
+        def obsolete(): Record(); Options(); Result()\n\
+        def process(rows: 'list[Record]', **kw: 'Unpack[Options]'):\n    return cast('Result', rows[0])\n\
+        if __name__ == '__main__': process([None])\n")]);
+    let (dc, _) = f.app();
+    for name in ["app:Record", "app:Options", "app:Result"] {
+        assert_eq!(dc.level(f.node(name)), level::LINKED, "{name}");
+    }
+    assert_eq!(dc.level(f.node("app:obsolete")), 0);
+    let f = fx(&[
+        ("types.py", "class Record: pass\n"),
+        ("app.py", "import types as t\ndef old(): return t.Record()\nitems: 'list[t.Record]' = []\n"),
+    ]);
+    assert_eq!(f.app().0.level(f.node("types:Record")), level::LINKED);
+}
+
+#[test]
+fn computed_exports_distinguish_public_names_from_unexported_imports() {
+    for value in ["[s for s in dir() if not s.startswith('_')]", "[name for name in globals() if not name.startswith(\"_\")]"] {
+        let src = format!("from math import sqrt, pi as _tau\n__all__ = {value}\nfrom math import sin\n");
+        let f = fx(&[("app.py", &src)]);
+        let (_, rows) = collect(&f, &app_opts());
+        assert!(find(&rows, "app:sqrt").is_none(), "{rows:?}");
+        assert!(find(&rows, "app:_tau").is_some());
+        assert!(find(&rows, "app:sin").is_some());
+    }
+    for (value, expected) in [("[]", 100), ("make_exports()", 70)] {
+        let f = fx(&[("app.py", &format!("from math import sqrt\n__all__ = {value}\n"))]);
+        let (_, rows) = collect(&f, &app_opts());
+        assert_eq!(find(&rows, "app:sqrt").map(|r| r.conf), Some(expected));
+    }
+}
+
+#[test]
+fn inert_literals_do_not_count_as_reads() {
+    let f = fx(&[("app.py", "import math, os, sys\ndef old(): pass\n\
+        def run():\n    ('old')\n    print('math', 'old')\n    print(getattr(obj, 'os'))\n    register('sys')\n\
+        if __name__ == '__main__': run()\n")]);
+    let (dc, rows) = collect(&f, &app_opts());
+    assert_eq!(dc.level(f.node("app:old")), level::DEAD);
+    assert!(find(&rows, "app:math").is_some());
+    assert!(find(&rows, "app:os").is_none());
+    assert!(find(&rows, "app:sys").is_none());
+}
+
+#[test]
+fn shadowed_bindings_do_not_count_as_reads() {
+    let f = fx(&[
+        ("app.py", "import math as m, os, sys\nfrom typing import Any\n\
+            def external(): pass\ndef callback(): pass\n\
+            def f(m, callback): return (m, callback(1))\n\
+            def g(sys=sys): return sys\n\
+            def h(arg: 'list[Any]'): return arg\n\
+            os = 1\nif __name__ == '__main__': print(os, f(1, abs), g(), h([]))\n"),
+        ("other.py", "external = 1\nprint(external)\n"),
+    ]);
+    let (dc, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:m", "app:os"]);
+    assert_eq!(dc.level(f.node("app:callback")), level::DEAD);
+    assert_eq!(dc.level(f.node("app:external")), level::DEAD);
+}
+
+#[test]
+fn imports_used_as_attributes_or_reexported_stay_live() {
+    let f = fx(&[
+        ("_internal.py", "__all__ = ['public']\ndef public(): pass\ndef leftover(): pass\n"),
+        ("pkg/__init__.py", "from .api import feature\n__all__ = ['feature']\n"),
+        ("pkg/api.py", "from .impl import run as feature\nfrom .impl import _callback\n"),
+        ("pkg/impl.py", "def run(): pass\ndef _callback(): pass\n"),
+        ("app.py", "import pkg.api\nfrom math import sin\n\
+            class Sample:\n    from math import sqrt as root, cos\n    def check(self): return self.root(4)\n\
+            def use(x): return x.sin(1) + pkg.api._callback()\n"),
+    ]);
+    let (dc, rows) = collect(&f, &DeadCodeOptions { mode: Mode::Library, ..DeadCodeOptions::default() });
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:sin", "app:cos"]);
+    assert_eq!(dc.level(f.node("_internal:public")), level::EXPORTED);
+    assert_eq!(dc.level(f.node("_internal:leftover")), level::LIBRARY_PUBLIC);
+    assert_eq!(dc.level(f.node("pkg.impl:run")), level::LIVE);
+}
+
+#[test]
+fn lambda_parameters_shadow_only_inside_the_body() {
+    let f = fx(&[("app.py", "from math import sqrt, sin\ndef callback(): pass\n\
+        first = lambda sqrt: sqrt(1)\nsecond = lambda sin=sin: sin(1)\nthird = lambda callback: callback()\n")]);
+    let (dc, rows) = collect(&f, &app_opts());
+    assert!(find(&rows, "app:sqrt").is_some());
+    assert!(find(&rows, "app:sin").is_none());
+    assert_eq!(dc.level(f.node("app:callback")), level::DEAD);
+}
+
+#[test]
+fn loop_bindings_do_not_hide_reads_of_the_iterable_or_after_the_loop() {
+    let f = fx(&[("app.py", "import a, b, c, d, e, f, g\n\
+        for a in range(5): print(a)\n\
+        items = [b for b in range(5)]\n\
+        keys = {c.name for c in objects if c.visible}\n\
+        for d in d.values(): print(d)\n\
+        values = [e for e in e.values()]\n\
+        for f in items: print(f)\nprint(f)\n\
+        nested = [x for x in g.values() for g in items]\n\
+        for h in items:\n    import helper as h\n    h.run()\n")]);
+    let (_, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:a", "app:b", "app:c"]);
+}
+
+#[test]
+fn literal_python_keeps_real_names_without_treating_prose_as_code() {
+    let f = fx(&[("app.py", "import math, json, os\nprint(eval('math.sqrt(9)'))\nexec('json.dumps(1)')\nprint('os.getcwd()')\n")]);
+    let (_, rows) = collect(&f, &app_opts());
+    let imports: Vec<_> = rows.iter().filter(|r| r.rule == "PM405").map(|r| r.qid.as_str()).collect();
+    assert_eq!(imports, ["app:os"]);
+}
+
 const EXT: &[(&str, &str)] = &[(
     "ext/__init__.py",
     "class TypeDecorator:\n    def process_bind_param(self, v, d):\n        return v\n    def other(self):\n        pass\n\n\
@@ -353,7 +472,7 @@ fn reasons_and_wording_match_the_evidence() {
             "class Store:\n    def frobnicate(self):\n        deep()\n\ndef deep():\n    pass\n\n\
              def named():\n    inner()\n\ndef inner():\n    pass\n\nStore\n",
         ),
-        ("other.py", "named = 1\n"),
+        ("other.py", "print(obj.named)\n"),
     ]);
     let (_, rows) = collect(&f, &app_opts());
     let get = |q: &str| find(&rows, q).unwrap_or_else(|| panic!("{q} not reported: {rows:?}")).clone();

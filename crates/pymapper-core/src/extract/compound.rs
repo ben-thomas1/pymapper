@@ -4,7 +4,7 @@
 //! (the header is evaluated outside the clause body).
 
 use super::events::{Block, BlockKind, DiagKind, IfCond, Visitor};
-use super::expr::{S_AS, S_CAPTURE, S_COLON, S_COMMA, S_IN, Shape};
+use super::expr::{S_AS, S_CAPTURE, S_COLON, S_COMMA, S_IN, Shape, Stop};
 use super::parser::Parser;
 use super::typing::{Binding, Typing, atom, reference};
 use crate::lex::{Token, TokenKind as K};
@@ -168,7 +168,7 @@ impl<V: Visitor> Parser<'_, V> {
     }
 
     /// `item [as target], ...` up to a token that is not `,`.
-    fn with_items(&mut self, stop: u8) {
+    fn with_items(&mut self, stop: Stop) {
         loop {
             self.expr(stop);
             if let Some(as_kw) = self.eat(K::As) {

@@ -355,7 +355,6 @@ fn file_seeds(
     sc.marks.resize(n, 0);
     sc.marks[0] = PUBLIC;
     let mut has_dups = false;
-    let exports_static = ff.has(file_flags::ALL_DEFINED) && !ff.has(file_flags::ALL_DYNAMIC);
     for d in 1..n {
         let row = base + d;
         let v = m + d as u32;
@@ -432,8 +431,10 @@ fn file_seeds(
             if in_class && kind == DefKind::Function && flags & (def_flags::PRIVATE | def_flags::DUNDER) == 0 {
                 put(seed, Why::ApiMethod);
             }
-        } else if parent == 0
-            && exports_static
+        }
+        // Explicit exports remain evidence in private library modules, where
+        // the module path alone supplies no public-API roots.
+        if parent == 0 && ff.has(file_flags::ALL_DEFINED)
             && let Some(s) = defs.name[row]
             && imp.in_all(f, s)
         {

@@ -69,21 +69,21 @@ fn empty_file_has_only_the_module_scope() {
 
 #[test]
 fn line_count_variants() {
-    assert_eq!(header("x = 1"), "file lines=1 evidence=1");
-    assert_eq!(header("x = 1\n"), "file lines=1 evidence=1");
-    assert_eq!(header("x = 1\n\n"), "file lines=2 evidence=1");
-    assert_eq!(header("x = 1\r\ny = 2\r\n"), "file lines=2 evidence=2");
-    assert_eq!(header("x = 1\ry = 2\rz"), "file lines=3 evidence=3");
-    assert_eq!(header("\u{feff}x = 1\n"), "file lines=1 evidence=1");
-    assert_eq!(header("s = '''a\nb\nc'''"), "file lines=3 evidence=1");
+    assert_eq!(header("x = 1"), "file lines=1 evidence=0");
+    assert_eq!(header("x = 1\n"), "file lines=1 evidence=0");
+    assert_eq!(header("x = 1\n\n"), "file lines=2 evidence=0");
+    assert_eq!(header("x = 1\r\ny = 2\r\n"), "file lines=2 evidence=0");
+    assert_eq!(header("x = 1\ry = 2\rz"), "file lines=3 evidence=1");
+    assert_eq!(header("\u{feff}x = 1\n"), "file lines=1 evidence=0");
+    assert_eq!(header("s = '''a\nb\nc'''"), "file lines=3 evidence=0");
 }
 
 #[test]
 fn defs_nested_with_spans_and_parents() {
     check(
         "def f(a, b=1, *args, c, d: int = 2, **kw) -> int:\n    def g():\n        pass\n    return g\n\nclass C:\n    x = 1\n    def m(self, /, y):\n        pass\n",
-        // evidence: `int`, `g`, `x` (param names are not evidence).
-        "file lines=9 evidence=3
+        // evidence: `int`, `g`. Parameters and assignment targets are local.
+        "file lines=9 evidence=2
          module 0:<module> L1-9 b0-145
          def 1:f in=0 L1-4 b0-88 @1:4 (a, b=, *args, kw:c, kw:d:=, **kw) [returns]
          def 2:g in=1 L2-3 b54-75 @2:8 () [nested]
@@ -567,14 +567,14 @@ class C:
 #[test]
 fn dunder_all_static() {
     let src = "__all__ = ['a', \"b\"]\n__all__ += ('c',)\nif x:\n    __all__ += [r'd']\n";
-    assert_eq!(header(src), "file lines=4 evidence=6 [all_defined]");
+    assert_eq!(header(src), "file lines=4 evidence=1 [all_defined]");
     check_lines(src, "all", "all [a, b, c, d]");
     // Reassignment replaces.
     check_lines("__all__ = ['a']\n__all__ = ['b', '''c''']\n", "all", "all [b, c]");
     // Annotated.
     check_lines("__all__: list[str] = ['a']\n", "all", "all [a]");
     // Empty.
-    assert_eq!(header("__all__ = []\n"), "file lines=1 evidence=1 [all_defined]");
+    assert_eq!(header("__all__ = []\n"), "file lines=1 evidence=0 [all_defined]");
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn dunder_all_dynamic() {
         assert!(h.contains("all_dynamic"), "{src:?}: {h}");
     }
     // `__all__` in a function or class is not the module's.
-    assert_eq!(header("def f():\n    __all__ = ['x']\n"), "file lines=2 evidence=2");
+    assert_eq!(header("def f():\n    __all__ = ['x']\n"), "file lines=2 evidence=1");
     assert_eq!(lines("class C:\n    __all__ = ['x']\n", "all"), "");
     // Mutation without assignment: dynamic but not defined.
     assert_eq!(header("__all__.append('x')\n"), "file lines=1 evidence=3 [all_dynamic]");
@@ -662,11 +662,11 @@ w = '''triple_name'''
 def defined_only(param_only): pass
 ";
     with_view(src, |v| {
-        for yes in ["handler_ref", "registry", "obj", "method_attr", "getattr", "string_name", "pkg", "mod", "dotted_fn", "pkg.mod", "pkg.mod.dotted_fn", "bytes_name", "triple_name"] {
+        for yes in ["registry", "obj", "method_attr", "getattr", "string_name", "pkg", "mod", "dotted_fn", "pkg.mod", "pkg.mod.dotted_fn", "bytes_name", "triple_name"] {
             assert!(v.has_evidence(yes.as_bytes()), "{yes}");
         }
         // Def and param names are definitions, not references; f-strings are not plain strings.
-        for no in ["defined_only", "param_only", "not an identifier", "1digit", "fstr_name", "mod.dotted_fn"] {
+        for no in ["handler_ref", "defined_only", "param_only", "not an identifier", "1digit", "fstr_name", "mod.dotted_fn"] {
             assert!(!v.has_evidence(no.as_bytes()), "{no}");
         }
         let ev = v.evidence();
@@ -838,9 +838,9 @@ fn store_reuse_after_clear_is_identical() {
 fn file_b_exact() {
     check(
         FILE_B,
-        // evidence: G, h, x, k, get, 'key', 'py2' (the rest of the Python 2 line is still scanned
+        // evidence: h, get, 'key', 'py2' (the rest of the Python 2 line is still scanned
         // after its diagnostic).
-        "file lines=5 evidence=7
+        "file lines=5 evidence=4
          module 0:<module> L1-5 b0-89
          def 1:g in=0 L1-4 b0-76 @1:4 (x, *a, **k)
          call 1:g L3:8 h()

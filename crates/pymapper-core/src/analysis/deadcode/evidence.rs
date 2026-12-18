@@ -322,8 +322,7 @@ pub(super) fn scan(
     let is_test = |f: FileId| sources[f as usize] == source::TEST;
     let name_hash = |d: NodeId| evidence_hash(ix.name(d));
     let has = |f: FileId, h: u32| ix.file_view(f).evidence().binary_search(&h).is_ok();
-    // Occurrences in the def's own file. Its own `__all__` entry counts too: evidence cannot
-    // tell that string from a reference such as `TABLE = {"q": decode_q}`.
+    // A static `__all__` entry contributes export evidence separately.
     for (i, &d) in c.defs.iter().enumerate() {
         let Some(fd) = ix.file(d) else { continue };
         if sources[fd as usize] >= source::CODE && has(fd, name_hash(d)) && !explained.contains(i as u32, fd) {
