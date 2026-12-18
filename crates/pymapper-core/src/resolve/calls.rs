@@ -308,6 +308,11 @@ pub struct ResolvedCalls {
 }
 
 impl ResolvedCalls {
+    /// Whether a bare method name leaves the owner ambiguous.
+    pub(crate) fn shared_method(&self, name: Sym) -> bool {
+        self.methods.candidates(name).len() > 1
+    }
+
     /// Every edge, files in FileId order; per file: call edges in call row order, then
     /// decorator edges, then override edges.
     #[inline]
@@ -319,6 +324,86 @@ impl ResolvedCalls {
     #[inline]
     pub fn file_edges(&self, f: FileId) -> &[CallEdge] {
         &self.edges[self.edge_start[f as usize] as usize..self.edge_start[f as usize + 1] as usize]
+    }
+
+    /// Reads of names that are also called in the file. Reuse lexical lookup
+    /// for bare names (including aliases and shadowing). A member read can
+    /// refer to a matching attribute called elsewhere in this file.
+    pub(crate) fn value_reads(&self, ix: &Index, imp: &Imports) -> Vec<(NodeId, NodeId)> {
+        use crate::extract::facts::{DECL_ATTRIBUTE, DECL_RECEIVER, DECL_VALUE};
+        let tables = Tables::new(ix);
+        let cx = Cx { ix, imp, classes: &self.classes, tables: &tables, names: Names::new(ix) };
+        let mut loc = Locals::default();
+        let mut members = Vec::new();
+        let mut out = Vec::new();
+        let d = &ix.facts().decls;
+        for f in 0..ix.file_count() {
+            let ff = ix.file_facts(f);
+            if ff.decls.len == 0 || ix.file_origin(f) != crate::roots::Origin::FirstParty {
+                continue;
+            }
+            let mut indexed = false;
+            for r in ff.decls.range() {
+                let scope = d.scope[r];
+                let src = ix.def_node(f, scope);
+                let name = d.name[r];
+                match d.kind[r] {
+                    DECL_VALUE => {
+                        if scope != 0 && !loc.is_for(f) {
+                            loc.build(ix, f);
+                        }
+                        if let Val::Def(dst) = cx.name(&loc, f, scope, name, 0).val {
+                            out.push((src, dst));
+                        }
+                    }
+                    DECL_ATTRIBUTE => {
+                        if r > ff.decls.start as usize && d.kind[r - 1] == DECL_RECEIVER {
+                            if scope != 0 && !loc.is_for(f) {
+                                loc.build(ix, f);
+                            }
+                            let base = d.name[r - 1];
+                            let owner = match ix.str(base) {
+                                b"self" | b"cls" => cx.self_class(f, scope),
+                                _ => None,
+                            };
+                            let target = if let Some(c) = owner {
+                                cx.class_attr(&loc, c, name, Some(base) == cx.names.self_, 0, 0)
+                            } else {
+                                cx.chain(&loc, f, scope, &[base, name], 0)
+                            };
+                            match target.val {
+                                Val::Def(dst) => {
+                                    out.push((src, dst));
+                                    continue;
+                                }
+                                Val::Unknown(Reason::Parameter | Reason::Variable | Reason::UnknownReceiver) => {}
+                                _ => continue,
+                            }
+                        }
+                        if !indexed {
+                            members.clear();
+                            for e in self.file_edges(f) {
+                                if e.reason != Reason::Override && e.reason != Reason::Decorator {
+                                    members.push((ix.name_sym(e.dst), e.dst));
+                                }
+                            }
+                            members.sort_unstable();
+                            members.dedup();
+                            indexed = true;
+                        }
+                        let i = members.partition_point(|&(n, _)| n < name);
+                        for &(n, dst) in &members[i..] {
+                            if n != name {
+                                break;
+                            }
+                            out.push((src, dst));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
     }
 
     /// Outcome of call row `row` (store-absolute): the confidence of its best edge (or

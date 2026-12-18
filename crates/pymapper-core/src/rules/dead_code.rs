@@ -31,7 +31,9 @@ of a base class does (name-based dispatch); in application mode 30 when \
 listed in `__all__` or re-exported; in library mode 80 for a public name outside the public API \
 and 50 for a public method of a class that is not part of it (its instances may reach callers). \
 With `analysis.name-fallback`, 10 when the name occurs in its own file or in a file that imports \
-it or its module, 50 when it occurs anywhere else (attribute, identifier, string); every \
+it or its module, 50 when it occurs anywhere else (attribute, identifier, string). If a name \
+is both called and passed as a value, the value reference carries the confidence of the scope \
+that reads it, with a minimum score of 10. Recursion alone does not establish use. Every \
 first-party `.py` file counts, importable or not (tests in hyphenated directories). When only test \
 code mentions the name, the same 10 or 50 with the reason `used-only-in-tests` (test-only API is \
 not dead). Callees inherit the confidence of such callers. With a coverage report \
@@ -69,6 +71,8 @@ const USE: &[&str] = &[
     "has no resolved callers (name appears in a config file)",
     "has no resolved callers (named with its module in a config file)",
     "has no resolved callers (name appears only in tests)",
+    "is referenced as a value in reachable code",
+    "inherits evidence of use from another symbol",
 ];
 /// Wordings of PM404, indexed by the `IMP_*` phrase constants.
 const IMPORTED: &[&str] = &[
@@ -104,6 +108,8 @@ pub const USE_CONFIG_NAME: u32 = 14;
 pub const USE_CONFIG_LINKED: u32 = 15;
 /// Phrase argument: its name occurs only in test code.
 pub const USE_TESTS: u32 = 16;
+pub const USE_VALUE: u32 = 17;
+pub const USE_INHERITED: u32 = 18;
 
 /// PM404 phrases (see [`IMPORTED`]).
 pub const IMP_NEVER: u32 = 0;
@@ -169,6 +175,8 @@ pub mod reason {
     pub const USED_ONLY_IN_TESTS: u32 = 1 << 24;
     /// The coverage report (`analysis.coverage`) shows that its code never ran.
     pub const NEVER_EXECUTED: u32 = 1 << 25;
+    /// Read as a value in reachable code despite another call from unreachable code.
+    pub const VALUE_REFERENCE: u32 = 1 << 26;
 
     /// Names of the bits, lowest first (as rendered in output).
     pub const NAMES: &[&str] = &[
@@ -198,6 +206,7 @@ pub mod reason {
         "external-override",
         "used-only-in-tests",
         "never-executed",
+        "value-reference",
     ];
 }
 

@@ -1,18 +1,18 @@
 //! Widest-path propagation of liveness levels (bucket queue) and the def-level step rules.
 
 use super::{Why, level};
-use crate::graph::{CallFilter, Graph, call_graph};
+use crate::graph::Graph;
 use crate::index::{Index, NodeId, NodeKind};
 use crate::intern::FxHashMap;
-use crate::resolve::{Classes, Confidence, Reason, ResolvedCalls};
+use crate::resolve::{Confidence, Imports, Reason, ResolvedCalls};
 
 /// Levels 0..=100 and why, per node of some graph, with the pending queue.
 pub(super) struct Levels {
     pub level: Vec<u8>,
     pub why: Vec<u8>,
-    /// The [`Why`] of the step that capped the node's best path (the seed or the evidence it
-    /// started from, or the weakest step on it): what its confidence is due to.
-    pub origin: Vec<u8>,
+    /// The node that supplied the seed or weakest step on the best path.
+    /// Direct evidence points to the node itself.
+    pub origin: Vec<u32>,
     /// One stack per level; a node is pushed each time its level rises.
     queue: Vec<Vec<u32>>,
     pub expansions: u64,
@@ -28,7 +28,7 @@ impl Levels {
         Levels {
             level: vec![0; n as usize],
             why: vec![Why::Dead as u8; n as usize],
-            origin: vec![Why::Dead as u8; n as usize],
+            origin: (0..n).collect(),
             queue: (0..=level::LIVE).map(|_| Vec::new()).collect(),
             expansions: 0,
         }
@@ -38,12 +38,12 @@ impl Levels {
     /// also its origin (a seed).
     #[inline]
     pub fn raise(&mut self, v: u32, l: u8, why: Why) {
-        self.raise_with(v, l, why, why as u8);
+        self.raise_with(v, l, why, v);
     }
 
     /// Raises `v` to `l` with an explicit origin.
     #[inline]
-    pub fn raise_with(&mut self, v: u32, l: u8, why: Why, origin: u8) {
+    pub fn raise_with(&mut self, v: u32, l: u8, why: Why, origin: u32) {
         let cur = &mut self.level[v as usize];
         if l > *cur {
             *cur = l;
@@ -56,9 +56,9 @@ impl Levels {
     /// A step from a source at level `l` with origin `origin`, capped at `cap`: the target
     /// gets `min(l, cap)`, and the cap becomes its origin when it is the binding constraint.
     #[inline]
-    pub fn step(&mut self, v: u32, l: u8, cap: u8, why: Why, origin: u8) {
+    pub fn step(&mut self, v: u32, l: u8, cap: u8, why: Why, origin: u32) {
         if cap < l {
-            self.raise_with(v, cap, why, why as u8);
+            self.raise(v, cap, why);
         } else {
             self.raise_with(v, l, why, origin);
         }
@@ -87,11 +87,17 @@ impl Levels {
     }
 }
 
+// Parallel edges take the minimum label: a known call is stronger than a
+// value reference, which in turn is stronger than a speculative call.
+pub(super) const CALL: u8 = 0;
+const READ: u8 = 1;
+const POSSIBLE: u8 = 2;
+
 /// The def-level graph: calls, overrides, members, siblings and child seeds.
 pub(super) struct DefGraph<'a> {
     pub ix: &'a Index,
-    pub classes: &'a Classes,
-    /// Call (and decorator) edges without override edges; label = best [`Confidence`].
+    pub resolved: &'a ResolvedCalls,
+    /// Calls, decorators and mixed value references. The strongest edge wins.
     pub calls: Graph,
     /// Override edges: base method -> overriding method.
     pub over: Graph,
@@ -103,14 +109,20 @@ pub(super) struct DefGraph<'a> {
 
 impl<'a> DefGraph<'a> {
     /// The call and override graphs of `calls` (seeds and siblings are filled by `seeds`).
-    pub fn new(ix: &'a Index, calls: &'a ResolvedCalls) -> DefGraph<'a> {
+    pub fn new(ix: &'a Index, calls: &'a ResolvedCalls, imp: &Imports, fallback: bool) -> DefGraph<'a> {
         let n = ix.node_count();
-        let cg = call_graph(ix, calls, CallFilter::default().without(Reason::Override));
+        let reads = if fallback { calls.value_reads(ix, imp) } else { Vec::new() };
         let edges = calls.edges();
+        let cg = Graph::build_labelled(n, || {
+            let calls = edges.iter().filter(|e| e.reason != Reason::Override).map(|e| {
+                (e.src, e.dst, if e.conf <= Confidence::Likely { CALL } else { POSSIBLE })
+            });
+            calls.chain(reads.iter().map(|&(s, d)| (s, d, READ)))
+        });
         let over = Graph::build(n, || edges.iter().filter(|e| e.reason == Reason::Override).map(|e| (e.src, e.dst)));
         DefGraph {
             ix,
-            classes: calls.classes(),
+            resolved: calls,
             calls: cg,
             over,
             seed: vec![0; n as usize],
@@ -131,10 +143,10 @@ impl Expand for DefGraph<'_> {
         let fwd = self.calls.forward();
         let labels = fwd.neighbour_labels(v);
         for (i, &w) in fwd.neighbours(v).iter().enumerate() {
-            if labels[i] <= Confidence::Likely as u8 {
-                lv.step(w, l, level::LIVE, Why::Call, o);
-            } else {
-                lv.step(w, l, level::POSSIBLE, Why::PossibleCall, o);
+            match labels[i] {
+                CALL => lv.step(w, l, level::LIVE, Why::Call, o),
+                READ => lv.step(w, l, level::LINKED, Why::Value, o),
+                _ => lv.step(w, l, level::POSSIBLE, Why::PossibleCall, o),
             }
         }
         let kind = ix.kind(v);
@@ -149,9 +161,10 @@ impl Expand for DefGraph<'_> {
         }
         match kind {
             NodeKind::Class => {
-                if let Some(c) = self.classes.id(ix, v) {
-                    for &b in self.classes.bases(c) {
-                        lv.step(self.classes.node(b), l, level::LIVE, Why::Subclass, o);
+                let classes = self.resolved.classes();
+                if let Some(c) = classes.id(ix, v) {
+                    for &b in classes.bases(c) {
+                        lv.step(classes.node(b), l, level::LIVE, Why::Subclass, o);
                     }
                 }
                 // Methods overriding a live base method are live as far as the class is.
@@ -186,8 +199,17 @@ impl Expand for DefGraph<'_> {
         if kind.is_def()
             && let Some(p) = ix.parent(v)
             && ix.kind(p) == NodeKind::Class
+            && lv.level[p as usize] < l
         {
-            lv.step(p, l, level::LIVE, Why::Method, o);
+            // A bare method name shared by unrelated classes cannot identify its owner.
+            let weak = matches!(
+                Why::from_u8(lv.why[o as usize]),
+                Why::LinkedSame | Why::Linked | Why::Evidence | Why::TestLinked | Why::TestEvidence | Why::Value
+            );
+            // Check the source even for a helper reached through that method.
+            if !weak || ix.parent(o) != Some(p) || !self.resolved.shared_method(ix.name_sym(o)) {
+                lv.step(p, l, level::LIVE, Why::Method, o);
+            }
         }
         if let Some(&t) = self.siblings.get(&v) {
             lv.step(t, l, level::LIVE, Why::Sibling, o);

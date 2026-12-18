@@ -96,7 +96,7 @@ impl Locals {
             }
         }
         for row in ff.decls.range() {
-            if st.decls.kind[row] == crate::extract::facts::DECL_GETATTR_PREFIX {
+            if st.decls.kind[row] >= crate::extract::facts::DECL_GETATTR_PREFIX {
                 continue;
             }
             let kind = match decl_kind(st.decls.kind[row]) {

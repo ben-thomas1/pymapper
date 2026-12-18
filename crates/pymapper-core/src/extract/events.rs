@@ -407,6 +407,11 @@ pub trait Visitor {
     /// Attribute name after `.`.
     #[inline(always)]
     fn attribute(&mut self, tok: Token) {}
+
+    /// As [`Visitor::attribute`], with the base when it is a single name.
+    fn attribute_of(&mut self, tok: Token, base: Option<Token>) {
+        self.attribute(tok);
+    }
     /// Plain (non-f/t) string literal.
     #[inline(always)]
     fn string(&mut self, tok: Token) {}

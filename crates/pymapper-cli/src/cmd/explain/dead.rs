@@ -4,6 +4,9 @@
 
 use std::path::Path;
 
+use pymapper_core::analysis::deadcode::Why;
+use pymapper_core::extract::config::{MAX_CONFIG_BYTES, config_tokens, is_tool_output};
+use pymapper_core::extract::facts::evidence_hash;
 use pymapper_core::index::{NodeId, NodeKind};
 use pymapper_core::reach::root_kind;
 use pymapper_core::resolve::Confidence;
@@ -49,6 +52,7 @@ pub fn reason_text(name: &str) -> &'static str {
         "external-override" => "overrides a method of a third-party or stdlib base class",
         "used-only-in-tests" => "its name occurs only in test code (test-only API)",
         "never-executed" => "the coverage report shows its code never ran",
+        "value-reference" => "reachable code also reads the name as a value (for example a callback)",
         _ => "",
     }
 }
@@ -91,9 +95,20 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
         }
     }
     doc.section("Evidence");
+    let owner = cx.dead.filter(|_| !module).map_or(v, |dc| dc.origin_node(v));
+    if owner != v {
+        doc.line(&format!("evidence inherited from {} at {}", ix.qid_string(owner), cx.def_at(doc, owner)));
+    }
     for name in reason_names(f) {
         let text = reason_text(name);
-        doc.line(&if text.is_empty() { name.to_owned() } else { format!("{name}: {text}") });
+        if owner != v && !matches!(name, "only-used-by-unused-code" | "never-executed") {
+            doc.line(&format!("{name} on {}: {text}", ix.qid_string(owner)));
+        } else {
+            doc.line(&if text.is_empty() { name.to_owned() } else { format!("{name}: {text}") });
+        }
+    }
+    if f.reasons & reason::CONFIG_REFERENCE != 0 {
+        config_reference(cx, doc, owner);
     }
     if let Some(dc) = cx.dead {
         let (level, why) = if module {
@@ -143,6 +158,38 @@ pub fn explain(cx: &Cx<'_>, doc: &mut Doc, sources: &mut Sources, pos: usize) {
     }
 }
 
+/// Locate a config hit only on request. Avoid echoing potentially sensitive settings.
+fn config_reference(cx: &Cx<'_>, doc: &mut Doc, owner: NodeId) {
+    let name = evidence_hash(cx.ix.name(owner));
+    let linked = cx.dead.is_some_and(|dc| dc.why(owner) == Why::ConfigLinked);
+    let module = cx.ix.file(owner).map(|f| evidence_hash(cx.ix.str(cx.ix.file_module(f))));
+    let mut hashes = Vec::new();
+    for path in cx.configs.iter() {
+        if !path.metadata().is_ok_and(|m| m.len() <= MAX_CONFIG_BYTES) {
+            continue;
+        }
+        let Ok(src) = std::fs::read(path) else { continue };
+        if is_tool_output(path, &src) {
+            continue;
+        }
+        let mut hit = None;
+        let mut matched = !linked;
+        for (i, line) in src.split(|&b| b == b'\n').enumerate() {
+            hashes.clear();
+            config_tokens(line, &mut hashes);
+            if hit.is_none() && hashes.contains(&name) {
+                hit = Some(i + 1);
+            }
+            matched |= module.is_some_and(|m| hashes.contains(&m));
+            if let Some(line) = hit && matched {
+                doc.line(&format!("configuration reference at {}:{line}", doc.rel(path)));
+                return;
+            }
+        }
+    }
+    doc.line("configuration reference could not be located in the current files");
+}
+
 /// Direct callers of `v`, each with its confidence, site and own liveness.
 fn callers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
     let list: Vec<(NodeId, Confidence, bool)> = cx.q.direct_callers(v).collect();
@@ -167,6 +214,9 @@ fn callers(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
 /// Whether node `c` is live, in doubt or reported unused (with the finding's id).
 fn liveness(cx: &Cx<'_>, c: NodeId) -> String {
     if let Some(p) = cx.finding_on(c, |g| (401..=404).contains(&g.rule.code())) {
+        if cx.items[p].confidence < cx.min_confidence {
+            return format!("below the gate ({}, confidence {})", cx.ids[p], cx.items[p].confidence);
+        }
         return format!("itself unused ({}, confidence {})", cx.ids[p], cx.items[p].confidence);
     }
     match cx.dead {

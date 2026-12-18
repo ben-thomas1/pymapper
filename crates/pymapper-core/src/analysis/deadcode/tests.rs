@@ -426,6 +426,72 @@ fn name_fallback_levels() {
 }
 
 #[test]
+fn value_reads_survive_a_dead_call_but_only_in_reachable_scopes() {
+    let f = fx(&[
+        ("lib.py", "def schedule(): pass\n"),
+        ("app.py", "from lib import schedule as enq\n\n\
+         def helper(x): return x + 1\ndef increment(x): return helper(x)\n\
+         def discarded(): pass\ndef untouched(): pass\n\
+         def obsolete():\n    enq()\n    increment(0)\n    discarded()\n    register(discarded)\n    untouched()\n\
+         def run(untouched):\n    register(enq)\n    register(untouched)\n    untouched(1)\n    return list(map(increment, [1]))\n\
+         if __name__ == '__main__': run(print)\n"),
+    ]);
+    let (dc, _) = f.app();
+    for target in ["app:increment", "app:helper", "lib:schedule"] {
+        assert_eq!(dc.level(f.node(target)), level::LINKED, "{target}");
+    }
+    for target in ["app:obsolete", "app:discarded", "app:untouched"] {
+        assert_eq!(dc.level(f.node(target)), 0, "{target}");
+    }
+}
+
+#[test]
+fn aliased_callbacks_and_different_receivers() {
+    for (call, read) in [("worker.cb", "alias"), ("alias", "worker.cb")] {
+        let main = format!("import worker, other\nfrom worker import cb as alias\n\
+            def obsolete(): {call}(); other.cb()\n\
+            if __name__ == '__main__': register({read})\n");
+        let f = fx(&[("app.py", &main), ("worker.py", "def cb(): pass\n"), ("other.py", "def cb(): pass\n")]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("worker:cb")), level::LINKED);
+        assert_eq!(dc.level(f.node("other:cb")), 0);
+    }
+}
+
+#[test]
+fn attribute_read_survives_a_dead_call() {
+    for (read, expected) in [
+        ("C().work", level::LINKED),
+        ("getattr(item, 'work')", level::LINKED),
+        ("hasattr(item, 'work')", level::LINKED),
+        ("'work'", 0),
+    ] {
+        let src = format!("from functools import cached_property\n\
+            class C:\n    @cached_property\n    def work(self): return 1\n    def obsolete(self): return self.work()\n\
+            if __name__ == '__main__': item = C(); print({read})\n");
+        let f = fx(&[("app.py", &src)]);
+        let (dc, _) = f.app();
+        assert_eq!(dc.level(f.node("app:C.work")), expected, "{read}");
+        assert_eq!(dc.level(f.node("app:C.obsolete")), 0);
+    }
+}
+
+#[test]
+fn method_name_alone_does_not_revive_an_unreferenced_class() {
+    let f = fx(&[
+        ("app.py", "class Active:\n    def write(self): pass\n\
+         class Retired:\n    def write(self): return self._encode()\n    def _encode(self): return 1\n\
+         def choose(): return Active\n\
+         if __name__ == '__main__': choose()().write()\n"),
+        ("other.py", "class Unrelated:\n    def write(self): pass\n"),
+    ]);
+    let (dc, _) = f.app();
+    assert_eq!(dc.level(f.node("app:Active")), level::LINKED);
+    assert_eq!(dc.level(f.node("app:Retired")), 0);
+    assert_eq!(dc.level(f.node("other:Unrelated")), 0);
+}
+
+#[test]
 fn same_name_siblings_share_liveness() {
     let f = fx(&[(
         "app.py",
@@ -639,7 +705,7 @@ fn shop_dead_code_at_the_default_gate() {
 }
 
 #[test]
-fn recursive_calls_keep_name_evidence_under_a_decorated_entry() {
+fn recursive_calls_inherit_evidence_from_a_decorated_entry() {
     let f = fx(&[
         ("app.py", "from cycles import ping\nfrom decorators import log_calls\n@log_calls\ndef main():\n    ping()\n"),
         ("decorators.py", "def log_calls(fn): return fn\n"),
@@ -647,7 +713,9 @@ fn recursive_calls_keep_name_evidence_under_a_decorated_entry() {
     ]);
     let (dc, _) = f.app();
     assert_eq!(dc.confidence(f.node("app:main")), 40);
-    assert_eq!(dc.confidence(f.node("cycles:ping")), 10);
+    // Recursion itself contributes no evidence beyond the decorated caller.
+    assert_eq!(dc.confidence(f.node("cycles:ping")), 40);
+    assert_eq!(dc.confidence(f.node("cycles:pong")), 40);
 }
 
 #[test]
@@ -672,13 +740,15 @@ fn recursion_keeps_returned_closures_referenced() {
         "app.py",
         "def make():\n    def walk(n):\n        return walk(n - 1) if n else 0\n    return walk\n\n\
          def fact(n):\n    return n * fact(n - 1)\n\n\
+         def a(): b()\ndef b(): a()\n\
          if __name__ == '__main__':\n    make()\n",
     )]);
     let (dc, _) = f.app();
     // A closure that calls itself and is returned: the recursion does not explain `return walk`.
     assert_eq!(dc.level(f.node("app:make.walk")), level::LINKED);
-    // The price: a dead recursive function also looks referenced.
-    assert_eq!(dc.level(f.node("app:fact")), level::LINKED);
+    for name in ["app:fact", "app:a", "app:b"] {
+        assert_eq!(dc.level(f.node(name)), 0, "{name}");
+    }
 }
 
 /// Suppressions of the analysed files, from the facts.
