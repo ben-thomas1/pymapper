@@ -53,13 +53,14 @@
 //!   │               line,col u32                                               18 B/row
 //!   ├── bindings    scope u32 | target Sym+u8 | kind u8 | flags+value u8 |
 //!   │               value_chain Sym+u8 | line u32                              20 B/row
+//!   ├── branches    binding u32 | arm_end,resume u32                           12 B/row
 //!   ├── decls       scope u32 | kind u8 | name Sym                              9 B/row
 //!   ├── names       Sym           chains of 2+ names                            4 B/row
 //!   ├── exports     Sym           `__all__` contents                            4 B/row
 //!   ├── evidence    u32           sorted unique name hashes per file            4 B/row
 //!   ├── diags       kind u8 | line,col u32                                      9 B/row
 //!   └── suppressions line u32 | codes Run | kind u8                            13 B/row
-//!   FileFacts (one per file): a Run per table + line count + flags + guard line 116 B
+//!   FileFacts (one per file): a Run per table + line counts + flags + guard line 128 B
 //! ```
 //!
 //! Chains are also deduplicated by token position: `from m.n import a, b` stores
@@ -823,6 +824,20 @@ impl Bindings {
 }
 
 soa! {
+    /// Visibility of a simple assignment in an if/else arm. All rows are
+    /// file-relative. Calls before `arm_end` see just this assignment once
+    /// bound, calls in the alternate arm cannot see it, and at `resume` it
+    /// becomes one possibility at the join. A direct return has no join.
+    Branches {
+        /// Strictly increasing binding rows.
+        binding: u32,
+        arm_end: u32,
+        /// First call after the alternate arm, or `u32::MAX` for a return.
+        resume: u32,
+    }
+}
+
+soa! {
     /// `global` / `nonlocal` names, constant `getattr` prefixes and mixed call/value uses.
     Decls {
         scope: Scope,
@@ -912,6 +927,7 @@ pub struct FactStore {
     pub imports: Imports,
     pub calls: Calls,
     pub bindings: Bindings,
+    pub branches: Branches,
     pub decls: Decls,
     /// Name chains referenced by runs in the tables above.
     pub names: Vec<Sym>,
@@ -936,6 +952,7 @@ pub struct TableBases {
     pub imports: u32,
     pub calls: u32,
     pub bindings: u32,
+    pub branches: u32,
     pub decls: u32,
     pub names: u32,
     pub exports: u32,
@@ -954,6 +971,7 @@ pub struct FileFacts {
     pub imports: Run,
     pub calls: Run,
     pub bindings: Run,
+    pub branches: Run,
     pub decls: Run,
     pub names: Run,
     pub exports: Run,
@@ -1005,6 +1023,7 @@ impl FactStore {
             imports: self.imports.len(),
             calls: self.calls.len(),
             bindings: self.bindings.len(),
+            branches: self.branches.len(),
             decls: self.decls.len(),
             names: len32(self.names.len()),
             exports: len32(self.exports.len()),
@@ -1024,6 +1043,7 @@ impl FactStore {
         self.imports.reserve_exact(n.imports as usize);
         self.calls.reserve_exact(n.calls as usize);
         self.bindings.reserve_exact(n.bindings as usize);
+        self.branches.reserve_exact(n.branches as usize);
         self.decls.reserve_exact(n.decls as usize);
         self.names.reserve_exact(n.names as usize);
         self.exports.reserve_exact(n.exports as usize);
@@ -1041,6 +1061,7 @@ impl FactStore {
         self.imports.clear();
         self.calls.clear();
         self.bindings.clear();
+        self.branches.clear();
         self.decls.clear();
         self.names.clear();
         self.exports.clear();
@@ -1061,6 +1082,7 @@ impl FactStore {
             imports: self.imports.append(&mut other.imports),
             calls: self.calls.append(&mut other.calls),
             bindings: self.bindings.append(&mut other.bindings),
+            branches: self.branches.append(&mut other.branches),
             decls: self.decls.append(&mut other.decls),
             names: len32(self.names.len()),
             exports: len32(self.exports.len()),
@@ -1093,6 +1115,7 @@ impl FactStore {
             imports: _,
             calls: _,
             bindings: _,
+            branches: _,
             decls: _,
             names: _,
             exports: _,
@@ -1117,6 +1140,7 @@ impl FactStore {
         table!(imports, self.imports.splice(plan, &src.imports));
         table!(calls, self.calls.splice(plan, &src.calls));
         table!(bindings, self.bindings.splice(plan, &src.bindings));
+        table!(branches, self.branches.splice(plan, &src.branches));
         table!(decls, self.decls.splice(plan, &src.decls));
         table!(names, splice_col(&mut self.names, plan, &src.names));
         table!(exports, splice_col(&mut self.exports, plan, &src.exports));
@@ -1136,6 +1160,7 @@ impl FactStore {
         self.imports.shrink_to_fit();
         self.calls.shrink_to_fit();
         self.bindings.shrink_to_fit();
+        self.branches.shrink_to_fit();
         self.decls.shrink_to_fit();
         self.names.shrink_to_fit();
         self.exports.shrink_to_fit();
@@ -1153,6 +1178,7 @@ impl FactStore {
             + self.imports.row_bytes()
             + self.calls.row_bytes()
             + self.bindings.row_bytes()
+            + self.branches.row_bytes()
             + self.decls.row_bytes()
             + (self.names.len() + self.exports.len() + self.evidence.len()) * 4
             + self.diags.row_bytes()
@@ -1168,6 +1194,7 @@ impl FactStore {
             + self.imports.heap_bytes()
             + self.calls.heap_bytes()
             + self.bindings.heap_bytes()
+            + self.branches.heap_bytes()
             + self.decls.heap_bytes()
             + (self.names.capacity() + self.exports.capacity() + self.evidence.capacity()) * 4
             + self.diags.heap_bytes()
@@ -1242,6 +1269,7 @@ impl FileFacts {
         self.imports = self.imports.shift(b.imports);
         self.calls = self.calls.shift(b.calls);
         self.bindings = self.bindings.shift(b.bindings);
+        self.branches = self.branches.shift(b.branches);
         self.decls = self.decls.shift(b.decls);
         self.names = self.names.shift(b.names);
         self.exports = self.exports.shift(b.exports);

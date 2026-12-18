@@ -6,7 +6,7 @@
 //!   STR_BYTES        u8     -
 //!   PATH_OFFS        u32    files + 1     paths relative to the segment base (or absolute)
 //!   PATH_BYTES       u8     -
-//!   FILE_HDR         u32    files * 31    FileFacts (13 segment-absolute runs, lines, flags),
+//!   FILE_HDR         u32    files * 33    FileFacts (14 segment-absolute runs, lines, flags),
 //!                                         first metrics row, docstring lines, main guard line
 //!   FILE_STAMP       u64    files * 3     size, revision, content hash
 //!   FP_KEY           u32    3             optional: duplication fingerprints were taken
@@ -42,7 +42,7 @@ pub(crate) const FP_KEY: u32 = 6;
 pub(crate) const FP_OFFS: u32 = 7;
 pub(crate) const FP_ROWS: u32 = 8;
 /// `u32`s per file in `FILE_HDR`.
-const HDR: usize = 31;
+const HDR: usize = 33;
 
 /// What the loader knows about a source file when it was cached: enough to tell, without
 /// reading it, that it is unchanged (size + filesystem revision), and failing that, by content.
@@ -152,6 +152,9 @@ macro_rules! fact_columns {
             88: decls.scope @ decls => P,
             89: decls.kind @ decls => P,
             90: decls.name @ decls => S,
+            91: branches.binding @ branches => P,
+            92: branches.arm_end @ branches => P,
+            93: branches.resume @ branches => P,
             96: names @ names => S,
             97: exports @ exports => S,
             98: evidence @ evidence => P,
@@ -190,8 +193,8 @@ macro_rules! metric_columns {
 /// be silently dropped by the cache and leave copied tables ragged.
 #[allow(dead_code)]
 fn every_column_is_listed(s: &FactStore, m: &MetricsTable) {
-    const _: () = assert!(HDR == 13 * 2 + 5, "FILE_HDR: 13 runs, lines, flags, metrics row, docstring lines, main guard line");
-    use crate::extract::facts::{Bases, Bindings, Calls, Decls, Decorators, Defs, Diags, Imports, Params, Suppressions};
+    const _: () = assert!(HDR == 14 * 2 + 5, "FILE_HDR: 14 runs, lines, flags, metrics row, docstring lines, main guard line");
+    use crate::extract::facts::{Bases, Bindings, Branches, Calls, Decls, Decorators, Defs, Diags, Imports, Params, Suppressions};
     let FactStore {
         defs:
             Defs {
@@ -218,6 +221,7 @@ fn every_column_is_listed(s: &FactStore, m: &MetricsTable) {
         bindings:
             Bindings { scope: _, target: _, target_len: _, kind: _, flags: _, value_chain: _, value_len: _, line: _ },
         decls: Decls { scope: _, kind: _, name: _ },
+        branches: Branches { binding: _, arm_end: _, resume: _ },
         names: _,
         exports: _,
         evidence: _,
@@ -234,6 +238,7 @@ fn every_column_is_listed(s: &FactStore, m: &MetricsTable) {
         imports: _,
         calls: _,
         bindings: _,
+        branches: _,
         decls: _,
         names: _,
         exports: _,
@@ -250,6 +255,7 @@ fn every_column_is_listed(s: &FactStore, m: &MetricsTable) {
         imports: _,
         calls: _,
         bindings: _,
+        branches: _,
         decls: _,
         names: _,
         exports: _,
@@ -306,6 +312,7 @@ macro_rules! for_runs {
         $m!(imports);
         $m!(calls);
         $m!(bindings);
+        $m!(branches);
         $m!(decls);
         $m!(names);
         $m!(exports);
@@ -884,6 +891,18 @@ impl Segment {
             if !ok {
                 return bad("chain");
             }
+        }
+        let mut prev = None;
+        for i in ff.branches.range() {
+            let binding = self.typed(91, |s| &s.branches.binding)[i];
+            let end = self.typed(92, |s| &s.branches.arm_end)[i];
+            let resume = self.typed(93, |s| &s.branches.resume)[i];
+            if prev.is_some_and(|p| binding <= p) || binding >= ff.bindings.len
+                || end > ff.calls.len || end > resume || (resume != u32::MAX && resume > ff.calls.len)
+            {
+                return bad("branch");
+            }
+            prev = Some(binding);
         }
         let r = ff.suppressions.range();
         let (cs, cl) = (&self.col::<u32>(113)[r.clone()], &self.col::<u32>(run_len_id(113))[r]);

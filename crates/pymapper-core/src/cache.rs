@@ -96,7 +96,7 @@ const RACY_NS: u64 = 2_000_000_000;
 /// Hash of everything that must match for a segment to be readable by this build: container
 /// version, [`FACTS_VERSION`], crate version and the row layout of every table.
 pub fn schema() -> u64 {
-    use crate::extract::facts::{Bases, Bindings, Calls, Decls, Decorators, Defs, Diags, Imports, Params, Suppressions};
+    use crate::extract::facts::{Bases, Bindings, Branches, Calls, Decls, Decorators, Defs, Diags, Imports, Params, Suppressions};
     let mut h = FxHasher::default();
     let parts = [
         format::FORMAT_VERSION as usize,
@@ -108,6 +108,7 @@ pub fn schema() -> u64 {
         Imports::ROW_BYTES,
         Calls::ROW_BYTES,
         Bindings::ROW_BYTES,
+        Branches::ROW_BYTES,
         Decls::ROW_BYTES,
         Diags::ROW_BYTES,
         Suppressions::ROW_BYTES,

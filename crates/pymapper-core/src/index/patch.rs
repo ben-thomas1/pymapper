@@ -51,6 +51,7 @@ fn rebase(ff: &FileFacts, at: &mut TableBases) -> FileFacts {
         imports: _,
         calls: _,
         bindings: _,
+        branches: _,
         decls: _,
         names: _,
         exports: _,
@@ -69,7 +70,7 @@ fn rebase(ff: &FileFacts, at: &mut TableBases) -> FileFacts {
             at.$t += ff.$t.len;
         )+};
     }
-    runs!(defs, decorators, bases, params, imports, calls, bindings, decls, names, exports, evidence, diags, suppressions);
+    runs!(defs, decorators, bases, params, imports, calls, bindings, branches, decls, names, exports, evidence, diags, suppressions);
     out
 }
 
@@ -79,7 +80,7 @@ fn empty_at(at: &TableBases) -> FileFacts {
     macro_rules! runs {
         ($($t:ident),+) => {$( out.$t = Run { start: at.$t, len: 0 }; )+};
     }
-    runs!(defs, decorators, bases, params, imports, calls, bindings, decls, names, exports, evidence, diags, suppressions);
+    runs!(defs, decorators, bases, params, imports, calls, bindings, branches, decls, names, exports, evidence, diags, suppressions);
     out
 }
 
@@ -89,7 +90,7 @@ fn starts(ff: &FileFacts) -> TableBases {
     macro_rules! runs {
         ($($t:ident),+) => {$( b.$t = ff.$t.start; )+};
     }
-    runs!(defs, decorators, bases, params, imports, calls, bindings, decls, names, exports, evidence, diags, suppressions);
+    runs!(defs, decorators, bases, params, imports, calls, bindings, branches, decls, names, exports, evidence, diags, suppressions);
     b
 }
 

@@ -20,14 +20,14 @@ pub struct Args {
     /// Also print one digest per file to locate changes.
     #[arg(long)]
     pub files: bool,
-    /// Fail if the digests differ. Supply one v1-HEX value per input in order.
+    /// Fail if the digests differ. Supply one v2-HEX value per input in order.
     #[arg(long)]
     pub expect: Vec<String>,
 }
 
 // FNV-1a 64. Lengths and integers use little-endian encoding, including
 // symbol ids (0 means absent). Bump the version when changing the encoding.
-const VERSION: &str = "v1";
+const VERSION: &str = "v2";
 
 struct Digest(u64);
 
@@ -54,6 +54,7 @@ impl Digest {
 
 pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
     ensure!(args.expect.is_empty() || args.expect.len() == args.dirs.len(), "supply one --expect per input");
+    ensure!(args.expect.iter().all(|s| s.split_once('-').is_some_and(|(v, _)| v == VERSION)), "expected a {VERSION}-HEX digest");
     let mut ok = true;
     for (i, dir) in args.dirs.iter().enumerate() {
         let w = walk(&[dir], &WalkOptions::everything());
@@ -106,7 +107,7 @@ fn source_digest(src: &[u8]) -> u64 {
     let sym = |v: Option<Sym>| v.map_or(0, Sym::to_raw);
     words!(ff.lines, ff.flags, ff.doc_lines, ff.main_line);
     for r in [ff.defs, ff.decorators, ff.bases, ff.params, ff.imports, ff.calls, ff.bindings,
-              ff.decls, ff.names, ff.exports, ff.evidence, ff.diags, ff.suppressions] {
+              ff.branches, ff.decls, ff.names, ff.exports, ff.evidence, ff.diags, ff.suppressions] {
         words!(r.start, r.len);
     }
     let d = &st.defs;
@@ -139,6 +140,9 @@ fn source_digest(src: &[u8]) -> u64 {
     for i in ff.bindings.range() {
         words!(b.scope[i], b.target[i].to_raw(), b.target_len[i], b.kind[i], b.flags[i],
                b.value_chain[i].to_raw(), b.value_len[i], b.line[i]);
+    }
+    for i in ff.branches.range() {
+        words!(st.branches.binding[i], st.branches.arm_end[i], st.branches.resume[i]);
     }
     for i in ff.decls.range() {
         words!(st.decls.scope[i], st.decls.kind[i], st.decls.name[i].to_raw());
@@ -191,7 +195,7 @@ mod tests {
     fn digest_is_deterministic_and_sees_every_layer() {
         let src = b"import os\n\ndef f(x):  # pymapper: ignore[PM401]\n    \"\"\"Doc.\"\"\"\n    return os.path.join(x, 'a.b')\n";
         let d = source_digest(src);
-        assert_eq!(d, 0x44c9_7a76_1440_fac2, "v1 digest changed");
+        assert_eq!(d, 0x182f_3822_ada7_e802, "v2 digest changed");
         assert_eq!(d, source_digest(src));
         // A fact change (call name), a position-only change, a metrics-only change (operand
         // count) and a trivia-only change (comment text) all change the digest.

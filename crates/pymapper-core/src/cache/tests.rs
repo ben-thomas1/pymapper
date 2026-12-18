@@ -109,6 +109,9 @@ class Widget(Base, metaclass=Meta):
 
 def make(a, /, b, *, c=1):
     w = Widget(a)
+    if not b:
+        w = Widget(c)
+        return w.size()
     w.size()
     return [x for x in b if x]  # pymapper: ignore[PM101, PM102]
 
@@ -434,6 +437,8 @@ fn segment_validation_rejects_bad_references() {
     assert!(matches!(patch(18, 1, u32::MAX), Err(CacheError::Corrupt(_))), "name id out of range");
     assert!(matches!(patch(19, 1, 1000), Err(CacheError::Corrupt(_))), "parent outside the file");
     assert!(matches!(patch(56, 0, 1000), Err(CacheError::Corrupt(_))), "import scope outside the file");
+    assert!(matches!(patch(91, 0, 1000), Err(CacheError::Corrupt(_))), "branch binding outside the file");
+    assert!(matches!(patch(93, 0, 0), Err(CacheError::Corrupt(_))), "branch resumes before its end");
     assert!(matches!(patch(segment::STR_OFFS, 1, u32::MAX), Err(CacheError::Corrupt(_))), "string offsets");
     assert!(matches!(patch(segment::FILE_HDR, 1, 0), Err(CacheError::Corrupt(_))), "file without defs");
     assert!(matches!(patch(segment::FILE_HDR, 0, u32::MAX), Err(CacheError::Corrupt(_))), "run overflow");
@@ -582,6 +587,7 @@ fn checks_and_queries_cache_their_own_facts() {
     let t = sample_project("plans");
     let cache = Cache::new(t.path().join("c"));
     let full = plain_load(inputs(t.path()));
+    assert!(!full.facts().branches.is_empty());
     let opts = LoadOptions { imports_only: true, ..LoadOptions::default() };
     for expected in [(0, 7), (7, 0)] {
         let (slim, s, _) = cached_with(t.path(), &cache, &opts);
@@ -591,6 +597,7 @@ fn checks_and_queries_cache_their_own_facts() {
         for f in 0..full.file_count() {
             let ff = slim.file_facts(f);
             assert_eq!(ff.calls.len, 0);
+            assert_eq!(ff.branches.len, 0);
             assert_eq!(ff.evidence.len, 0);
             assert_eq!(ff.imports.len, full.file_facts(f).imports.len);
         }

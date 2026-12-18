@@ -130,7 +130,7 @@ fn main() {
 
     // Retained facts.
     let mut loc = 0u64;
-    let mut rows = [0u64; 13];
+    let mut rows = [0u64; 14];
     let mut row_bytes = 0usize;
     let mut heap = 0usize;
     let mut intern_heap = 0usize;
@@ -158,6 +158,7 @@ fn main() {
             (st.evidence.len(), 10),
             (st.diags.len() as usize, 11),
             (st.suppressions.len() as usize, 12),
+            (st.branches.len() as usize, 13),
         ];
         for (n, i) in t {
             rows[i] += n as u64;
@@ -178,15 +179,16 @@ fn main() {
         4,
         Diags::ROW_BYTES,
         Suppressions::ROW_BYTES,
+        Branches::ROW_BYTES,
     ];
     let names = [
         "defs", "decorators", "bases", "params", "imports", "calls", "bindings", "decls", "names", "exports",
-        "evidence", "diags", "suppressions",
+        "evidence", "diags", "suppressions", "branches",
     ];
     let loc_f = loc.max(1) as f64;
     println!("LOC: {loc}");
     println!("{:<13} {:>10} {:>10} {:>8}", "table", "rows", "rows/kLOC", "B/LOC");
-    for i in 0..13 {
+    for i in 0..rows.len() {
         println!(
             "{:<13} {:>10} {:>10.1} {:>8.2}",
             names[i],

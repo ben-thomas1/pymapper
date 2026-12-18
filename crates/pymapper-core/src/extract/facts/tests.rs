@@ -49,10 +49,11 @@ fn row_sizes_match_the_documented_layout() {
     assert_eq!(Imports::ROW_BYTES, 32);
     assert_eq!(Calls::ROW_BYTES, 18);
     assert_eq!(Bindings::ROW_BYTES, 20);
+    assert_eq!(Branches::ROW_BYTES, 12);
     assert_eq!(Decls::ROW_BYTES, 9);
     assert_eq!(Diags::ROW_BYTES, 9);
     assert_eq!(Suppressions::ROW_BYTES, 13);
-    assert_eq!(std::mem::size_of::<FileFacts>(), 120);
+    assert_eq!(std::mem::size_of::<FileFacts>(), 128);
     assert_eq!(std::mem::size_of::<Option<Sym>>(), 4);
 }
 

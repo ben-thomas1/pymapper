@@ -997,6 +997,20 @@ fn base_class_change_seen_only_through_the_mro() {
 }
 
 #[test]
+fn conditional_receivers_follow_edits_and_table_shifts() {
+    let t = TempDir::new("branch");
+    t.write("models.py", "class A:\n    def read(self): pass\nclass B:\n    def read(self): pass\n");
+    let src = "from models import A, B\ndef run(flag):\n    x = A()\n    if flag: x = B(); return\n    x.read()\n";
+    let first = t.write("a.py", src);
+    t.write("b.py", src);
+    let mut p = full(t.path());
+    t.write("a.py", &src.replace("return", "pass"));
+    step_matches(&t, &mut p, std::slice::from_ref(&first), "return becomes a join");
+    t.write("a.py", "from models import A\nx = A()\n");
+    step_matches(&t, &mut p, &[first], "remove the first branch row");
+}
+
+#[test]
 fn construction_hint_of_an_imported_variable() {
     let t = TempDir::new("hint");
     t.write("foo.py", "class Foo:\n    def m(self):\n        pass\n");
