@@ -300,7 +300,7 @@ impl<'src> Lexer<'src> {
     }
 
     /// Returns the next token.
-    #[inline]
+    #[inline(always)]
     pub fn next_token(&mut self) -> Token {
         loop {
             // One combined test keeps the common path (a plain token mid-line) short.
