@@ -1174,6 +1174,60 @@ fn a_library_can_ship_a_cli_and_a_demo_without_losing_its_api() {
 }
 
 #[test]
+fn sibling_launcher_respects_the_public_package_and_unit_boundary() {
+    let p = Project::new("sibling-launcher");
+    let wrapper = "def main():\n    from solver.commands import _start as invoke\n    invoke()\n\
+                   if __name__ == '__main__': main()\n";
+    p.file("pyproject.toml", "[project]\nname='solver'\n")
+        .file("solver/__init__.py", "from .api import solve\n__all__=['solve']\n")
+        .file("solver/api.py", "def solve(): pass\ndef secondary(): pass\ndef _stale(): pass\n")
+        .file("solver/commands.py", "def _start(): pass\n")
+        .file("shell.py", wrapper)
+        .file("client/pyproject.toml", "[project]\nname='client'\n")
+        .file("client/runner.py", wrapper)
+        .file("client/jobs.py", "def retired(): pass\n");
+    let run = || p.check(&["-n", "--select", "PM401", "--stats"]);
+    let r = run();
+    assert_eq!(stat(&r.stderr, "deadcode.library"), 1, "{}", r.stderr);
+    assert!(r.stderr.contains("public package exports in solver/__init__.py"), "{}", r.stderr);
+    assert!(r.stdout.contains("_stale") && r.stdout.contains("retired"), "{}", r.stdout);
+    assert!(!r.stdout.contains("secondary") && !r.stdout.contains("_start"), "{}", r.stdout);
+
+    for startup in [
+        "from solver.api import solve\nif __name__ == '__main__': print('unrelated')\n",
+        "from solver.api import solve\ninitial = solve\nsolve = external\nif __name__ == '__main__': solve()\n",
+        "from solver.api import solve\nif __name__ == '__main__': factory().solve()\n",
+        "from solver.api import solve\nif __name__ == '__main__': solve.__class__()\n",
+        "from solver.api import solve\ndef main(): solve()\nsolve = external\nif __name__ == '__main__': main()\n",
+        "from solver.api import solve\ndef main(): solve()\nmain = external\nif __name__ == '__main__': main()\n",
+        "from somewhere import launch\nif __name__ == '__main__': launch()\n",
+        "from solver.api import solve\ndef process(): solve()\nif __name__ == '__main__': process()\n",
+    ] {
+        p.file("shell.py", startup);
+        assert!(run().stdout.contains("secondary"), "{startup}");
+    }
+    p.file("shell.py", "import solver.commands as tool\nif __name__ == '__main__': tool._start()\n");
+    assert!(!run().stdout.contains("secondary"));
+    p.file("main.py", wrapper);
+    assert!(run().stdout.contains("secondary"));
+}
+
+#[test]
+fn a_declared_sibling_command_cannot_hide_an_unrelated_service() {
+    let p = Project::new("declared-wrapper");
+    let manifest = "[project]\nname='pkg'\n[project.scripts]\ntool='shell:main'\n";
+    p.file("pyproject.toml", manifest)
+        .file("pkg/__init__.py", "from .api import run\n__all__=['run']\n")
+        .file("pkg/api.py", "def run(): pass\n")
+        .file("shell.py", "from pkg import run\ndef main(): run()\nif __name__ == '__main__': main()\n")
+        .file("service.py", "def serve(): pass\ndef leftover(): pass\n");
+    let run = || p.check(&["-n", "--select", "PM401", "--stats"]);
+    assert_eq!(stat(&run().stderr, "deadcode.library"), 1);
+    p.file("pyproject.toml", &format!("{manifest}service='service:serve'\n"));
+    assert!(run().stdout.contains("leftover"));
+}
+
+#[test]
 fn single_scripts_and_helper_launchers_are_still_applications() {
     for name in ["project/task.py", "demo.py", "scripts/main.py", "tools/cli.py"] {
         let p = Project::new("launcher");
