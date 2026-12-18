@@ -75,6 +75,8 @@ pub struct WalkOptions {
     /// [`Walk::projects`] (project units, see [`crate::roots::ProjectUnits`]). Default `false`;
     /// on for first-party code. Ignore files and excludes apply to them as to sources.
     pub projects: bool,
+    /// Include first-party Jupyter notebooks as virtual Python sources.
+    pub notebooks: bool,
     /// File-name globs (wildmatch syntax, e.g. `*.yaml`) of non-Python config files to list in
     /// [`Walk::configs`] (config-file evidence for dead code). Empty (default): none. Ignore
     /// files and excludes apply; lockfiles ([`is_lockfile`]) are never listed.
@@ -92,6 +94,7 @@ impl Default for WalkOptions {
             exclude_base: None,
             sort: true,
             projects: false,
+            notebooks: false,
             configs: Vec::new(),
         }
     }
@@ -106,6 +109,7 @@ impl WalkOptions {
             excludes: config.all_excludes().map(str::to_owned).collect(),
             exclude_base: Some(project_root.to_path_buf()),
             projects: true,
+            notebooks: true,
             configs: if config.analysis.config_evidence { config.analysis.config_evidence_globs.clone() } else { Vec::new() },
             ..WalkOptions::default()
         }
@@ -957,7 +961,7 @@ fn run_dir<'s>(s: &rayon::Scope<'s>, sh: &'s Shared<'s>, task: DirTask) {
         let name = &w.names[start as usize..end as usize];
         match kind {
             Kind::File => {
-                if !is_python(name) {
+                if !(is_python(name) || opts.notebooks && name.ends_with(b".ipynb")) {
                     if opts.projects && matches!(name, PYPROJECT | b"setup.cfg")
                         && visit(&mut w.key, &mut w.ex_key, name, false) == Visit::Include
                     {

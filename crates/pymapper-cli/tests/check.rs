@@ -156,6 +156,29 @@ fn add_tangled(p: &Project, text: &str) {
 }
 
 #[test]
+fn notebook_evidence_uses_code_only_and_invalidates_on_edits() {
+    let p = Project::new("cells");
+    p.file("app.py", "if __name__ == '__main__': pass\n")
+        .file("chart.py", "def plot(): pass\ndef stale(): pass\n")
+        .file("report.ipynb", r#"{"cells":[
+          {"cell_type":"markdown","source":"from chart import stale; stale()"},
+          {"source":["from chart ","import plot"],"cell_type":"code"},
+          {"cell_type":"code","source":"plot()","outputs":[{"text":"stale()"}]}
+        ],"metadata":{"text":"stale()"}}"#);
+    let check = || p.check(&["--select", "PM401", "--confidence", "50", "--mode", "application"]);
+    for _ in 0..2 {
+        let r = check();
+        assert!(r.stdout.contains("stale") && !r.stdout.contains("plot"), "{}", r.stdout);
+    }
+    p.file("report.ipynb", r#"{"cells":[{"cell_type":"code","source":"%magic\nfrom chart import stale; stale()"}]}"#);
+    let r = check();
+    assert!(r.stdout.contains("plot") && !r.stdout.contains("stale"), "{}", r.stdout);
+    assert!(r.stderr.contains("NotebookMagic"), "{}", r.stderr);
+    let r = p.check(&["--select", "PM401", "--extend-exclude", "*.ipynb"]);
+    assert!(r.stdout.contains("plot") && r.stdout.contains("stale"), "{}", r.stdout);
+}
+
+#[test]
 fn clean_project_exits_zero() {
     let p = simple_project("clean");
     let r = p.check(&[]);

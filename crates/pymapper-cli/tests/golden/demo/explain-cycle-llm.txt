@@ -16,7 +16,7 @@ Eager imports can expose partially initialised modules. A cycle alone cannot pro
 Moving an import into a function can defer it while leaving this dependency cycle intact.
 
 ## Blind spots
-not scanned in this repository: 0 notebooks (.ipynb), 0 compiled extensions (.so/.pyd); callbacks passed as values, getattr/string dispatch and calls from C are not edges
+notebooks: 0 loaded, 0 found on disk. Runtime cell order, callbacks, computed attributes and native callers can escape the graph. Found 0 compiled extensions (.so/.pyd).
 
 ## Fix
 remove a dependency in the cycle or move shared code into a lower-level module

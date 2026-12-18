@@ -1,7 +1,7 @@
 # pymapper analyze path app:main services.pricing:calculate_price
 from: app:main (function, app.py:24) · to: services.pricing:calculate_price (function, services/pricing.py:6) · root: .
 Call path: 1 edge, least sure certain
-Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (52.8% of call sites).
+Static analysis can miss callbacks, dynamic dispatch, native callers and notebook execution order. Unresolved calls (52.8% of call sites).
 
 1. app:main -> services.pricing:calculate_price [certain] at app.py:31:11
 

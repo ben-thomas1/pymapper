@@ -125,7 +125,7 @@ pub struct Source {
 
 impl Source {
     pub fn read(path: &Path) -> Option<Source> {
-        std::fs::read(path).ok().map(|bytes| Source::new(&bytes))
+        pymapper_core::extract::notebook::read_source(path).ok().map(|bytes| Source::new(&bytes))
     }
 
     fn new(bytes: &[u8]) -> Source {

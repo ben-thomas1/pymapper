@@ -1,6 +1,6 @@
 # pymapper analyze path services.pricing:legacy_discount app:main
 from: services.pricing:legacy_discount (function, services/pricing.py:53) · to: app:main (function, app.py:24) · root: .
 No call path in the selected graph (exit 1)
-Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (52.8% of call sites).
+Static analysis can miss callbacks, dynamic dispatch, native callers and notebook execution order. Unresolved calls (52.8% of call sites).
 
 Next: `pymapper analyze path services.pricing:legacy_discount app:main --imports` for an import chain · `pymapper analyze callers app:main` for incoming call evidence

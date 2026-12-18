@@ -14,6 +14,7 @@ mod loads;
 pub(crate) mod lines;
 pub mod facts;
 pub mod metrics;
+pub mod notebook;
 pub mod parser;
 mod soft;
 pub(crate) mod splice;

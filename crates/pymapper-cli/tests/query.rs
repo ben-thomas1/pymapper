@@ -457,6 +457,23 @@ fn cycles_of_imports_and_calls() {
 }
 
 #[test]
+fn notebook_imports_locate_missing_children_and_mark_incomplete_input() {
+    let p = Project::new("notebook");
+    p.file("pkg/__init__.py", "").file("notes.ipynb", r#"{"cells":[
+        {"cell_type":"raw","source":"import pkg.fake"},
+        {"cell_type":"code","source":["x=1\n","import pkg.gone"]}
+    ]}"#);
+    let imports = || p.run(&["imports", "notes.ipynb", "--direction", "out", "--format", "json"]);
+    let r = imports();
+    r.expect_code(0);
+    assert!(r.stdout.contains("\"unresolved\":\"pkg.gone\"") && r.stdout.contains("\"cell\":2,\"cell_line\":2"), "{}", r.stdout);
+    assert!(r.stdout.contains("\"partial\":false") && !r.stdout.contains("fake"));
+    p.file("notes.ipynb", "{\"cells\": [");
+    let r = imports();
+    assert!(r.stdout.contains("\"partial\":true") && r.stderr.contains("InvalidNotebook"));
+}
+
+#[test]
 fn literal_loads_are_edges_without_lexical_bindings() {
     let p = Project::new("literal-loads");
     p.file("app.py", "import importlib as il\nfrom importlib import import_module as load\nil.import_module('plugin').run()\nload('plugin')\n__import__('plugin')\n")

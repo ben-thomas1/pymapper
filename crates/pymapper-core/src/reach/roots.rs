@@ -676,7 +676,7 @@ fn file_roots(
     if opts.modules {
         set.add(m, root_kind::MODULE);
     }
-    if opts.main && (ff.has(file_flags::MAIN_GUARD) || mname == b"__main__") {
+    if opts.main && (ff.has(file_flags::MAIN_GUARD) || mname == b"__main__" || crate::extract::notebook::is_notebook(ix.file_path(f))) {
         set.add(m, root_kind::MAIN);
     }
     let test_file = opts.tests && is_test_file(ix, f);

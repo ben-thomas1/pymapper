@@ -218,7 +218,7 @@ fn classify_inner<'b>(
             }
             continue;
         }
-        if batch.flags(i) & FLAG_DIR == 0 && is_python(name) {
+        if batch.flags(i) & FLAG_DIR == 0 && (is_python(name) || name.ends_with(b".ipynb")) {
             let exists = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file());
             match (known.contains(p), exists) {
                 (true, true) => out.changed.push(path),

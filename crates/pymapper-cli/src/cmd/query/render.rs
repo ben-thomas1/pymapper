@@ -33,6 +33,7 @@ pub struct Writer<'w> {
     pub llm: bool,
     out: Out<'w>,
     tmp: Vec<u8>,
+    cells: pymapper_core::extract::notebook::Locations,
 }
 
 /// Writes what is buffered; a closed pipe (`pymapper analyze callers x | head`) is not an error.
@@ -79,7 +80,7 @@ const FLAG_NAMES: [(u8, &str); 5] = [
 impl<'w> Writer<'w> {
     pub fn new(ix: &'w Index, base: &'w Path, roots: &'w Roots, mode: Mode, sink: &'w mut dyn Write) -> Writer<'w> {
         let (json, llm) = (mode == Mode::Json, mode == Mode::Llm);
-        Writer { ix, base, roots, json, llm, out: Out::new(sink), tmp: Vec::with_capacity(256) }
+        Writer { ix, base, roots, json, llm, out: Out::new(sink), tmp: Vec::with_capacity(256), cells: Default::default() }
     }
 
     #[inline]
@@ -160,15 +161,7 @@ impl<'w> Writer<'w> {
 
     /// Concise location prefix `path:line:col: ` (`col` 0: `path:line: `; `line` 0: `path: `).
     pub fn loc(&mut self, f: FileId, line: u32, col: u32) {
-        self.file(f);
-        if line > 0 {
-            self.out.buf().push(b':');
-            self.num(u64::from(line));
-            if col > 0 {
-                self.out.buf().push(b':');
-                self.num(u64::from(col));
-            }
-        }
+        self.loc_plain(f, line, col);
         self.str(": ");
     }
 
@@ -177,7 +170,14 @@ impl<'w> Writer<'w> {
         self.file(f);
         if line > 0 {
             self.str(":");
-            self.num(u64::from(line));
+            if let Some((cell, local)) = self.cells.cell(self.ix.file_path(f), line) {
+                self.str("cell ");
+                self.num(u64::from(cell));
+                self.str(":");
+                self.num(u64::from(local));
+            } else {
+                self.num(u64::from(line));
+            }
             if col > 0 {
                 self.str(":");
                 self.num(u64::from(col));
@@ -288,6 +288,10 @@ impl<'w> Writer<'w> {
         self.num_or_null(line);
         self.key("col", false);
         self.num_or_null(col);
+        if let Some((cell, local)) = self.cells.cell(self.ix.file_path(f), line) {
+            self.key_num("cell", u64::from(cell));
+            self.key_num("cell_line", u64::from(local));
+        }
         self.str("}");
     }
 

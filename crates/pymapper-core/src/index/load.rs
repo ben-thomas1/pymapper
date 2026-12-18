@@ -12,7 +12,8 @@ use super::{FileId, Index, Inputs, build};
 use crate::analysis::dupes::{DupesParams, FingerprintScratch, FingerprintVisitor, Fingerprints};
 use crate::arena::PerThread;
 use crate::cache::{Lookup, Probe, SegRemap, Stamp};
-use crate::extract::facts::{FactStore, FileFacts, TableBases, extract_with};
+use crate::extract::facts::{FactStore, FileFacts, TableBases, diag_kind_u8, extract_with};
+use crate::extract::notebook;
 use crate::extract::{MetricsScratch, MetricsTable, MetricsVisitor, Tee};
 use crate::intern::{Interner, hash_bytes};
 use crate::roots::Origin;
@@ -236,12 +237,23 @@ impl Worker {
                 continue;
             }
             buf.clear();
+            let ipynb = notebook::is_notebook(path);
             let mut mtime = 0;
+            let mut large = None;
             let res = File::open(path).and_then(|mut h| {
-                if cache.is_some() {
-                    mtime = crate::cache::mtime_ns(&h.metadata()?);
+                if cache.is_some() || ipynb {
+                    let meta = h.metadata()?;
+                    mtime = crate::cache::mtime_ns(&meta);
+                    if ipynb && meta.len() > notebook::MAX_BYTES as u64 {
+                        large = Some(meta.len());
+                        return Ok(0);
+                    }
                 }
-                h.read_to_end(&mut buf)
+                if ipynb {
+                    h.take(notebook::MAX_BYTES as u64 + 1).read_to_end(&mut buf)
+                } else {
+                    h.read_to_end(&mut buf)
+                }
             });
             let read_ok = res.is_ok();
             if let Err(e) = res {
@@ -251,7 +263,7 @@ impl Worker {
             bytes += buf.len() as u64;
             let src = &buf[..];
             if let Some(c) = cache {
-                let st = Stamp { size: src.len() as u64, mtime_ns: mtime, hash: hash_bytes(src) };
+                let st = Stamp { size: large.unwrap_or(src.len() as u64), mtime_ns: mtime, hash: hash_bytes(src) };
                 stamps.push(st);
                 if let Probe::Verify(i, old) = probe
                     && read_ok
@@ -264,6 +276,8 @@ impl Worker {
                     continue;
                 }
             }
+            let notebook = (ipynb && read_ok).then(|| notebook::decode(src, large.is_some()));
+            let src = notebook.as_ref().map_or(src, |n| n.code.as_slice());
             let m = MetricsVisitor::new(src, &mut self.scratch, &mut self.metrics);
             // Specialise once per file. The lightweight visitor skips calls and name evidence.
             match opts.dupes {
@@ -284,6 +298,10 @@ impl Worker {
                     ff.doc_lines = m.file_doc_lines();
                     files.push(ff);
                 }
+            }
+            if let Some((kind, line)) = notebook.and_then(|n| n.problem) {
+                self.store.diags.push(diag_kind_u8(kind), line, 0);
+                files.last_mut().expect("file extracted").diags.len += 1;
             }
             if let Some(c) = cache {
                 c.done(g);

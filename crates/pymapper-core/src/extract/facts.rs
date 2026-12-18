@@ -417,6 +417,10 @@ pub(crate) fn diag_kind_u8(k: DiagKind) -> u8 {
         DiagKind::UnmatchedBracket => 6,
         DiagKind::ExpectedName => 7,
         DiagKind::Python2 => 8,
+        DiagKind::InvalidNotebook => 9,
+        DiagKind::NonPythonNotebook => 10,
+        DiagKind::NotebookTooLarge => 11,
+        DiagKind::NotebookMagic => 12,
     }
 }
 
@@ -432,6 +436,10 @@ pub fn diag_kind(v: u8) -> DiagKind {
         5 => DiagKind::UnclosedBracket,
         6 => DiagKind::UnmatchedBracket,
         7 => DiagKind::ExpectedName,
+        9 => DiagKind::InvalidNotebook,
+        10 => DiagKind::NonPythonNotebook,
+        11 => DiagKind::NotebookTooLarge,
+        12 => DiagKind::NotebookMagic,
         _ => DiagKind::Python2,
     }
 }

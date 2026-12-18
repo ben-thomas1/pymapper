@@ -1,6 +1,6 @@
 # pymapper analyze imports services.pricing
 target: services.pricing (module, services/pricing.py) · root: . · 2 out (1 not loaded) · 1 in
-Not import edges: importlib.import_module / __import__ with computed names, imports in notebooks and C extensions.
+Computed import names, notebook magics and native loaders can hide import edges.
 
 ## Out: what it imports (2)
 models.order (top-level, 1 row) at services/pricing.py:3:26

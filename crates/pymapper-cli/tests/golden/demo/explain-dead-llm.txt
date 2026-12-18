@@ -21,7 +21,7 @@ no other flagged callees found
 no import statement names it
 
 ## Blind spots
-not scanned in this repository: 0 notebooks (.ipynb), 0 compiled extensions (.so/.pyd); callbacks passed as values, getattr/string dispatch and calls from C are not edges
+notebooks: 0 loaded, 0 found on disk. Runtime cell order, callbacks, computed attributes and native callers can escape the graph. Found 0 compiled extensions (.so/.pyd).
 
 ## Verify
 grep -rnw --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache -- legacy_discount .

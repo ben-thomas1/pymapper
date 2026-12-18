@@ -22,7 +22,7 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mut
         if f.loc.file != FileId::NONE {
             out.str("file=");
             escape(r.path(f), true, out);
-            if f.loc.line > 0 {
+            if f.loc.line > 0 && !r.path(f).ends_with(b".ipynb") {
                 out.str(",line=");
                 out.u32(f.loc.line);
                 if f.loc.col > 0 {
@@ -42,6 +42,13 @@ pub(super) fn write(r: &Report<'_>, opts: &Options, summary: &Summary, out: &mut
         out.byte(b' ');
         escape(def.name.as_bytes(), true, out);
         out.str("::");
+        if let Some((cell, local)) = r.cell(f) {
+            out.str("cell ");
+            out.u32(cell);
+            out.str(", line ");
+            out.u32(local);
+            out.str(" - ");
+        }
         r.message(f, &mut msg);
         escape(msg.as_bytes(), false, out);
         if f.confidence < 100 {

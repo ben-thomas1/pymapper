@@ -230,6 +230,9 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, depth: Option<u32>, 
         w.json_header("imports");
         w.key("target", false);
         w.symbol_object(target);
+        if let Some(f) = ix.file(target) && pymapper_core::extract::notebook::is_notebook(ix.file_path(f)) {
+            w.key_bool("partial", !ix.file_facts(f).diags.is_empty());
+        }
         w.key("depth", false);
         match depth {
             Some(d) => w.num(u64::from(d)),

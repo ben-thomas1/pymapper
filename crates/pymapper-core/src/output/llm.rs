@@ -8,7 +8,7 @@
 //! # pymapper check · root /abs/demo (reached as .) · paths relative to the working directory
 //! Dead-code mode: application ([project.scripts] in pyproject.toml)
 //! 26 findings in 15 files, 17 items, showing 3 · 10 below confidence 80 not shown (...) · exit 1 = findings, not an error
-//! Not analysed: notebooks, C extensions, names used only via getattr or strings. Verify dead code before deleting it.
+//! Static analysis can miss native callers, computed names and notebook execution order. Verify dead code before deleting it.
 //! Rules not run: PM501: needs `analysis.dupes = true`
 //!
 //! ## Architecture (2)
@@ -49,10 +49,9 @@ use crate::rules::{FileId, Finding};
 
 /// Blind spots of `check`, stated once in the header.
 pub const CHECK_BLIND_SPOTS: &str =
-    "Not analysed: notebooks, C extensions, names used only via getattr or strings. Verify dead code before deleting it.";
+    "Static analysis can miss native callers, computed names and notebook execution order. Verify dead code before deleting it.";
 /// Blind spots of `deps --check`.
-pub const DEPS_BLIND_SPOTS: &str = "Not analysed: imports in notebooks and imports by name (importlib, __import__, plugins, \
-entry points). Verify before removing a dependency.";
+pub const DEPS_BLIND_SPOTS: &str = "Static analysis can miss computed imports, plugins and notebook magics. Verify before removing a dependency.";
 /// The last line of a report with findings.
 pub const NEXT: &str =
     "Next: pymapper explain <id> for evidence and source · suppress with # pymapper: ignore[PMxxx] on the reported line\n";

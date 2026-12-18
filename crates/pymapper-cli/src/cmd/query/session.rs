@@ -200,6 +200,24 @@ impl Session {
             }
             warn(format_args!("no loaded Python files under {list}: every row is filtered out"));
         }
+        let ix = &project.index;
+        if !ix.facts().diags.is_empty() {
+            let mut partial = 0;
+            for f in 0..ix.file_count() {
+                let diags = ix.file_facts(f).diags;
+                if diags.is_empty() || !pymapper_core::extract::notebook::is_notebook(ix.file_path(f)) {
+                    continue;
+                }
+                partial += 1;
+                if partial <= 3 {
+                    let problem = pymapper_core::extract::facts::diag_kind(ix.facts().diags.kind[diags.start as usize]);
+                    warn(format_args!("{}: partial notebook analysis ({problem:?})", ix.file_path(f).display()));
+                }
+            }
+            if partial > 3 {
+                warn(format_args!("{} other notebooks have incomplete analysis", partial - 3));
+            }
+        }
         let nodes_in_scope = in_scope.as_deref().map_or_else(Vec::new, |s| scope_bits(&project.index, s));
         let json = mode == Mode::Json;
         Ok(Session { t0, stats, config, root, project, hints, mode, json, cwd, row_limit, in_scope, nodes_in_scope })

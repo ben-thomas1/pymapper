@@ -350,6 +350,10 @@ pub(super) fn write_report(r: &Report<'_>, opts: &Options, summary: &Summary, ou
         u32_or_null(b, f.loc.line);
         key(b, "col", false);
         u32_or_null(b, f.loc.col);
+        if let Some((cell, local)) = r.cell(f) {
+            key_u32(b, "cell", cell);
+            key_u32(b, "cell_line", local);
+        }
         key(b, "end_line", false);
         u32_or_null(b, r.end_line(f));
         key(b, "symbol", false);

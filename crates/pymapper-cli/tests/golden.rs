@@ -165,7 +165,7 @@ fn llm_header_states_mode_exit_meaning_and_blind_spots() {
     assert!(head[2].starts_with("26 findings in 15 files, "), "{out}");
     assert!(head[2].contains("10 below confidence 80 not shown"), "{out}");
     assert!(head[2].ends_with("exit 1 = findings, not an error"), "{out}");
-    assert!(head[3].starts_with("Not analysed: notebooks, C extensions, names used only via getattr"), "{out}");
+    assert!(head[3].starts_with("Static analysis can miss native callers, computed names and notebook execution order"), "{out}");
     assert!(head[4].starts_with("Rules not run: PM501: use --select duplicates"), "{out}");
     // Sections in priority order; no concise footer or footnote after the trailer.
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing:\n{out}"));

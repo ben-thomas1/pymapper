@@ -43,7 +43,7 @@ use std::fmt;
 use super::{Context, Report, lossy_tail};
 use super::buf::{Out, push_u32};
 use super::json::push_str;
-use super::jsonread::{Reader, SyntaxError};
+use crate::jsonread::{Reader, SyntaxError};
 use crate::intern::{FxHashMap, hash_bytes};
 use crate::rules::{Arg, FileId, Finding, Findings, SymbolId};
 

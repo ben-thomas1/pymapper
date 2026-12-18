@@ -560,7 +560,7 @@ fn llm_mode_groups_sites_and_ends_with_next_step() {
     let out = &r.stdout;
     assert!(out.starts_with("# pymapper check --select dependencies · root "), "{out}");
     assert!(out.contains("(reached as .)"), "{out}");
-    assert!(out.contains("Not analysed: imports in notebooks and imports by name"), "{out}");
+    assert!(out.contains("Static analysis can miss computed imports, plugins and notebook magics"), "{out}");
     assert!(out.contains("exit 1 = findings, not an error"), "{out}");
     assert!(out.contains("\n## Dependencies ("), "{out}");
     assert!(out.contains("pyproject.toml:7 dependency idle is declared but never imported"), "{out}");

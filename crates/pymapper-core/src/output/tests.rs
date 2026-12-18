@@ -8,7 +8,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use super::jsonread::Reader;
+use crate::jsonread::Reader;
 use super::*;
 use crate::rules::codes::*;
 use crate::rules::{Arg, ArgResolver, Location};

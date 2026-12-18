@@ -135,7 +135,7 @@ fn config_reference(cx: &Cx<'_>, doc: &mut Doc, owner: NodeId) {
         if !path.metadata().is_ok_and(|m| m.len() <= MAX_CONFIG_BYTES) {
             continue;
         }
-        let Ok(src) = std::fs::read(path) else { continue };
+        let Ok(src) = pymapper_core::extract::notebook::read_source(path) else { continue };
         if is_tool_output(path, &src) {
             continue;
         }
@@ -393,16 +393,16 @@ fn effect(cx: &Cx<'_>, doc: &mut Doc, v: NodeId, module: bool) {
     }
 }
 
-/// Notebooks and compiled extensions under the project root: code pymapper does not read.
+/// Distinguish loaded notebooks from extension code beyond the static graph.
 pub fn blind_spots(cx: &Cx<'_>, doc: &mut Doc) {
     let (notebooks, natives, partial) = count_unscanned(cx.root, 100_000);
+    let loaded = (0..cx.ix.file_count()).filter(|&f| pymapper_core::extract::notebook::is_notebook(cx.ix.file_path(f))).count();
     doc.section("Blind spots");
     if partial {
         doc.line("partial counts: unreadable paths or the 100,000-entry scan limit");
     }
     doc.line(&format!(
-        "not scanned in this repository: {notebooks} notebook{} (.ipynb), {natives} compiled extension{} (.so/.pyd); callbacks passed as values, getattr/string dispatch and calls from C are not edges",
-        if notebooks == 1 { "" } else { "s" },
+        "notebooks: {loaded} loaded, {notebooks} found on disk. Runtime cell order, callbacks, computed attributes and native callers can escape the graph. Found {natives} compiled extension{} (.so/.pyd).",
         if natives == 1 { "" } else { "s" }
     ));
 }

@@ -192,7 +192,14 @@ impl<'r, 'a> Writer<'r, 'a> {
         } else {
             pad(&mut self.line, cols.line - digits(f.loc.line));
             self.style.open(&mut self.line, style::DIM);
-            push_u32(&mut self.line, f.loc.line);
+            if let Some((cell, local)) = self.r.cell(f) {
+                self.line.extend_from_slice(b"cell ");
+                push_u32(&mut self.line, cell);
+                self.line.push(b':');
+                push_u32(&mut self.line, local);
+            } else {
+                push_u32(&mut self.line, f.loc.line);
+            }
             self.line.push(b':');
             let mut used = 0;
             if f.loc.col > 0 {

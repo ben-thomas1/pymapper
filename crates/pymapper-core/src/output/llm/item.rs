@@ -82,6 +82,13 @@ impl<'r, 'a> Writer<'r, 'a> {
         if f.loc.line > 0 {
             out.byte(b':');
             out.u32(f.loc.line);
+            if let Some((cell, local)) = self.r.cell(f) {
+                out.str(" (cell ");
+                out.u32(cell);
+                out.str(", line ");
+                out.u32(local);
+                out.byte(b')');
+            }
         }
     }
 

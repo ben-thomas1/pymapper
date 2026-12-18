@@ -227,7 +227,7 @@ pub(super) fn write(r: &Report<'_>, summary: &super::Summary<'_>, out: &mut Out<
             key(b, "locations", false);
             b.extend_from_slice(b"[{\"physicalLocation\":");
             artifact(b, r.path(f));
-            if f.loc.line > 0 {
+            if f.loc.line > 0 && !r.path(f).ends_with(b".ipynb") {
                 b.extend_from_slice(b",\"region\":{\"startLine\":");
                 push_u32(b, f.loc.line);
                 if let Some(column) = columns.get(r, f.loc) {
@@ -261,6 +261,10 @@ pub(super) fn write(r: &Report<'_>, summary: &super::Summary<'_>, out: &mut Out<
         key(b, "properties", false);
         b.extend_from_slice(b"{\"confidence\":");
         push_u32(b, u32::from(f.confidence));
+        if let Some((cell, local)) = r.cell(f) {
+            key_u32(b, "cell", cell);
+            key_u32(b, "cellLine", local);
+        }
         write_reasons(b, f);
         b.extend_from_slice(b"}}");
         out.maybe_flush();

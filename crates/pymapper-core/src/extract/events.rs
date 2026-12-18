@@ -336,6 +336,10 @@ pub enum DiagKind {
     ExpectedName,
     /// Python 2 syntax (`print x`, `print >>f, x`, `exec code`). Backticks are lexer errors.
     Python2,
+    InvalidNotebook,
+    NonPythonNotebook,
+    NotebookTooLarge,
+    NotebookMagic,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

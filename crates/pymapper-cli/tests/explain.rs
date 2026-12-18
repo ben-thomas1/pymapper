@@ -86,7 +86,7 @@ fn dead_code_shows_evidence_effect_and_verification() {
         "no other matching lines in the files read",
         "mode: .: application ([project.scripts] in pyproject.toml)",
         "## Effect of deleting it",
-        "## Blind spots\nnot scanned in this repository: 0 notebooks",
+        "## Blind spots\nnotebooks: 0 loaded, 0 found on disk",
         "grep -rnw --exclude-dir=.venv --exclude-dir=.git --exclude-dir=.pymapper_cache -- legacy_discount .",
         "add `# pymapper: ignore[PM401]` at the end of services/pricing.py:53",
         "\nNext: ",

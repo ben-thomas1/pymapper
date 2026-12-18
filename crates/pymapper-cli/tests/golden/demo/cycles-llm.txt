@@ -1,7 +1,7 @@
 # pymapper analyze cycles
 root: . · 1 import cycle
 Graph: first-party imports, TYPE_CHECKING imports excluded, as PM301. Lazy, local, try and conditional imports can defer or guard an edge.
-Not import edges: importlib.import_module / __import__ with computed names, imports in notebooks and C extensions.
+Computed import names, notebook magics and native loaders can hide import edges.
 
 ## Cycle 1: 2 modules, eager witness, 2/2 members in eager cycles
 repo.order_repo -> models.order -> repo.order_repo

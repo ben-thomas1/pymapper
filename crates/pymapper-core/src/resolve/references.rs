@@ -65,7 +65,7 @@ impl ResolvedCalls {
                 }
             }
             let path = ix.file_path(f);
-            let src = std::fs::read(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            let src = crate::extract::notebook::read_source(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             let reads = crate::extract::parse(&src, Reads {
                 ix, src: &src, aliases: &aliases, scopes: vec![0], defs: 1,
                 sites: Vec::new(), lambda: Vec::new(), comprehensions: Vec::new(),

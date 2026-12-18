@@ -44,7 +44,14 @@ pub(super) fn location(r: &Report<'_>, f: &Finding, out: &mut Out<'_>) {
     out.bytes(r.path(f));
     if f.loc.line > 0 {
         out.byte(b':');
-        out.u32(f.loc.line);
+        if let Some((cell, local)) = r.cell(f) {
+            out.str("cell ");
+            out.u32(cell);
+            out.byte(b':');
+            out.u32(local);
+        } else {
+            out.u32(f.loc.line);
+        }
         if f.loc.col > 0 {
             out.byte(b':');
             out.u32(f.loc.col);

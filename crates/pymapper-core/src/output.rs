@@ -69,7 +69,6 @@ mod github;
 mod human;
 pub mod ids;
 pub mod json;
-mod jsonread;
 mod llm;
 mod sarif;
 mod style;
@@ -309,6 +308,7 @@ pub struct Report<'a> {
     findings: &'a Findings,
     ctx: &'a dyn Context,
     paths: Paths,
+    cells: std::cell::RefCell<crate::extract::notebook::Locations>,
     /// Indices into `findings.as_slice()`, in output order.
     order: Vec<u32>,
     /// Original sorted indices, only when filtering. Equal keys keep their occurrence numbers.
@@ -345,7 +345,7 @@ impl<'a> Report<'a> {
             }
             i = j;
         }
-        Report { findings, ctx, paths, order, id_order: None, baselined: 0 }
+        Report { findings, ctx, paths, order, id_order: None, baselined: 0, cells: Default::default() }
     }
 
     /// Number of findings to be written.
@@ -384,6 +384,14 @@ impl<'a> Report<'a> {
             _ => FileId::NONE,
         };
         Some((unit.0, dist, (u32::from(f.rule.code()) << 8) | u32::from(f.confidence)))
+    }
+
+    /// Notebook positions refer to code, never to a line in the JSON document.
+    fn cell(&self, f: &Finding) -> Option<(u32, u32)> {
+        if !self.path(f).ends_with(b".ipynb") {
+            return None;
+        }
+        self.cells.borrow_mut().cell(self.ctx.source_path(f.loc.file)?, f.loc.line)
     }
 
     /// The display path of a finding's file, as shown in the output (empty without a file).

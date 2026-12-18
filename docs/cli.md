@@ -150,7 +150,7 @@ to `ignore`. Contract checks need `[[contracts]]` entries. Use `pymapper rule
 
 `--confidence N` sets the minimum reportable score (0–100, default 80).
 A score measures the available evidence. Even a 100 can miss a runtime
-reference through a callback, notebook, plugin or native extension.
+reference through a callback, reordered notebook cells, plugin or native extension.
 
 - `--mode library` treats public APIs as roots. `--mode application` follows
   entry points. `--mode auto` decides per project unit. Inspect its decision
@@ -162,6 +162,31 @@ reference through a callback, notebook, plugin or native extension.
   of weakly referenced code. Entries containing out-of-range executed, missing
   or excluded lines are ignored with a warning. Other entries still apply.
   `--no-coverage` ignores a configured report.
+
+### Jupyter notebooks
+
+The first-party walk includes `.ipynb` files. Python code cells share one
+namespace in document order. Markdown, raw cells, outputs and arbitrary metadata
+cannot supply references. Notebook code is never executed. Use
+`--extend-exclude '*.ipynb'` to skip notebooks.
+
+```sh
+pymapper analyze imports notes.ipynb --direction out --output-format json
+pymapper analyze callers chart:plot
+```
+
+Use the notebook file name including its extension. As for Python modules,
+replace directory separators with dots. JSON sites add one-based `cell` and
+`cell_line` alongside the combined source line. Missing children of a known
+package are unresolved imports. An unknown top-level name could also be an
+uninstalled dependency. Check the `origin` of an external import before
+assuming that a local file was deleted.
+
+The input limit is 8 MiB including outputs and 16,384 cells per notebook.
+Magic commands, invalid inputs and non-Python kernels produce partial-analysis
+warnings. A leading `%%` skips a cell. A leading `%`, `!` or `?` skips a line.
+`analyze imports` sets `partial` on a notebook target. Source positions refer
+to saved code, independent of cell execution counters.
 
 ### Choosing the mode of a workspace member
 

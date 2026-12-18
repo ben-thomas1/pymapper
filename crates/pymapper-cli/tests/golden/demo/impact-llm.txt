@@ -2,7 +2,7 @@
 target: services.pricing:calculate_price (function, services/pricing.py:6) · root: .
 Graph nodes across the project: 2 (1 symbol, 1 module level) in 1 file, 0 resolved test callers. In scope: 2 resolved, 0 possible, 0 via dispatch · importing modules: 1 (1 direct, 0 test importers)
 Tags are the least sure edge on the path back to the target.
-Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (52.8% of call sites).
+Static analysis can miss callbacks, dynamic dispatch, native callers and notebook execution order. Unresolved calls (52.8% of call sites).
 
 Graph nodes grouped by file (closest first):
 

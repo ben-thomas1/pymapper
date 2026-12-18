@@ -1,7 +1,7 @@
 # pymapper check · root <root> (reached as .) · paths relative to the working directory
 Dead-code mode: application ([project.scripts] in pyproject.toml)
 38 findings in 17 files, 27 items, all shown · exit 1 = findings, not an error
-Not analysed: notebooks, C extensions, names used only via getattr or strings. Verify dead code before deleting it.
+Static analysis can miss native callers, computed names and notebook execution order. Verify dead code before deleting it.
 
 ## Architecture (2)
 PM303-e6ff models/order.py:2 models.order imports forbidden module repo.order_repo (contract "models are independent of repo")

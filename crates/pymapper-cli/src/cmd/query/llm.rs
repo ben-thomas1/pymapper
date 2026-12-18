@@ -61,7 +61,7 @@ pub fn count(w: &mut Writer<'_>, n: u64, one: &str, many: &str) {
 /// the share of call sites left unresolved in this program.
 pub fn call_blind_spots(w: &mut Writer<'_>, q: &pymapper_core::query::Query<'_>) {
     let st = q.calls().stats();
-    w.str("Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (");
+    w.str("Static analysis can miss callbacks, dynamic dispatch, native callers and notebook execution order. Unresolved calls (");
     let tenths = (st.by_conf[3] * 1000 + st.calls / 2).checked_div(st.calls).unwrap_or(0);
     w.num(tenths / 10);
     w.str(".");
@@ -90,7 +90,7 @@ pub fn walk_args(edges: Confidence, overrides: bool, scope: Scope) -> String {
 
 /// What the import graph does not hold (imports, import paths and cycles).
 pub fn import_blind_spots(w: &mut Writer<'_>) {
-    w.str("Not import edges: importlib.import_module / __import__ with computed names, imports in notebooks and C extensions.");
+    w.str("Computed import names, notebook magics and native loaders can hide import edges.");
     w.end_line();
 }
 

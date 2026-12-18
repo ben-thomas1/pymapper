@@ -1,7 +1,7 @@
 # pymapper analyze callers models.order:Order
 target: models.order:Order (class, models/order.py:5) · root: . · 1 resolved caller, 4 possible in 3 files
 Certain and likely edges count as resolved. Possible edges are guesses. Dispatch links connect base methods to overrides.
-Static analysis can miss callbacks, dynamic dispatch, native callers and notebooks. Unresolved calls (52.8% of call sites).
+Static analysis can miss callbacks, dynamic dispatch, native callers and notebook execution order. Unresolved calls (52.8% of call sites).
 
 ## app.py (app)
 main [certain] at 29:13
