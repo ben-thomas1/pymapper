@@ -187,7 +187,9 @@ Unknown locations or symbols can be null. Additional fields depend on the rule.
 
 - Metric rules give `value` and `threshold` for the first measured limit.
 - PM301 gives `cycle.size`, all `members` of the strongly connected component
-  and a shorter `witness` loop.
+  and an example `witness` loop. Its `timing` describes that witness. Each
+  entry in `edges` has `from`, `to`, `kind` and a `site` with `path`, `line`
+  and `col`. `eager_modules` counts distinct members on any eager cycle.
 - PM401–405 can give `reasons` for the score.
 - PM501 gives the `other` copy with its path, line range and enclosing symbol.
   Each copy can have a separate finding. The human report groups pairs.
@@ -269,6 +271,22 @@ Run project queries under `pymapper analyze`. Without a subcommand it runs
 | `imports SYMBOL` | Imports in both directions. Use `--direction in` or `out`, `--runtime` to omit type-only imports, or `--depth N` to group by package. |
 | `cycles` | Import cycles, optionally through `--symbol NAME`. Add `--calls` with a symbol to inspect recursion. |
 | `deps [PATH]...` | [Dependency usage and scorecards](deps.md). `--all` includes unused distributions and `--score` adds grades. |
+
+`summary` counts each import row once. Loaded imports and known external
+modules (standard library or installed distribution) count as resolved.
+The unresolved count includes unknown external imports, dynamic targets,
+missing names, missing submodules and invalid relative imports. The displayed
+percentage uses all import rows as its denominator.
+
+`imports` reports unresolved child imports at the source location with their
+status. They create no graph edge to the nearest loaded parent package.
+
+`cycles` prefers a witness using only unguarded module-level or class-body
+imports. A `--symbol` query keeps a requested module in the witness even
+when an eager cycle exists elsewhere in the same component. Guards can run
+immediately. A function-local or explicitly lazy import still contributes a
+dependency. Only type-checking imports are omitted by default among those
+timing categories.
 
 ### Symbols
 

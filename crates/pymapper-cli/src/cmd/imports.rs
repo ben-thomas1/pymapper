@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use pymapper_core::graph::CallFilter;
 use pymapper_core::index::{Index, NodeId};
 use pymapper_core::query::{DepOptions, Deps, Direction, ExternalDep, ImportSite, Query, Scratch};
-use pymapper_core::resolve::{Confidence, ExtKind, res_flags};
+use pymapper_core::resolve::{Confidence, ExtKind, ImportStatus, res_flags};
 use pymapper_core::rollup::Level;
 use pymapper_core::timing;
 
@@ -66,6 +66,8 @@ struct Side {
     /// Import statement of each shown row of `deps.deps` / `deps.external` (parallel).
     sites: Vec<Option<ImportSite>>,
     ext_sites: Vec<Option<ImportSite>>,
+    /// Unresolved outgoing imports in source order, after resolved and external rows.
+    missing: Vec<(u32, usize)>,
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
@@ -112,6 +114,19 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             keep
         });
         counts.matched = deps.deps.len() + deps.external.len();
+        let mut missing = Vec::new();
+        if dir == Direction::Out {
+            for (file, row) in q.missing_imports(target, opts.import_exclude) {
+                if !s.file_in_scope(file) {
+                    counts.outside += 1;
+                    continue;
+                }
+                if counts.matched < limit {
+                    missing.push((file, row));
+                }
+                counts.matched += 1;
+            }
+        }
         counts.shown = counts.matched.min(limit);
         // Rows are written modules first, then imports of code that is not loaded.
         let n = deps.deps.len().min(limit);
@@ -119,7 +134,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         let (sites, ext_sites) = timing::time("output.sites", || {
             q.import_sites(target, dir, &opts, &deps.deps[..n], &deps.external[..n_ext], &mut scratch)
         });
-        Some(Side { deps, counts, sites, ext_sites })
+        Some(Side { deps, counts, sites, ext_sites, missing })
     };
     let out = side(Direction::Out);
     let inc = side(Direction::In);
@@ -160,6 +175,47 @@ fn json_site(w: &mut Writer<'_>, site: Option<ImportSite>) {
         None => {
             w.key("site", false);
             w.str("null");
+        }
+    }
+}
+
+fn missing_imports(q: &Query<'_>, w: &mut Writer<'_>, side: &Side, offset: usize) {
+    let ix = q.index();
+    let st = &ix.facts().imports;
+    let mut name = String::new();
+    for (i, &(file, row)) in side.missing.iter().enumerate() {
+        let status = q.imports().status(row);
+        let path = ix.file_view(file).import_module(row);
+        name.clear();
+        name.extend(std::iter::repeat_n('.', st.level[row] as usize));
+        for (j, &part) in path.iter().enumerate() {
+            if j > 0 {
+                name.push('.');
+            }
+            name.push_str(&String::from_utf8_lossy(ix.str(part)));
+        }
+        if (status == ImportStatus::MissingName || path.is_empty()) && let Some(part) = st.name[row] {
+            if !path.is_empty() {
+                name.push('.');
+            }
+            name.push_str(&String::from_utf8_lossy(ix.str(part)));
+        }
+        if w.json {
+            w.item(offset + i);
+            w.str("{\"direction\":\"out\"");
+            w.key_str("unresolved", &name);
+            w.key_str("status", status.as_str());
+            w.key_num("rows", 1);
+            w.key_site("site", file, st.line[row], st.col[row] + 1);
+            w.str("}");
+        } else {
+            w.loc(file, st.line[row], st.col[row] + 1);
+            w.str("unresolved import ");
+            w.str(&name);
+            w.str(" (");
+            w.str(status.as_str());
+            w.str(")");
+            w.end_line();
         }
     }
 }
@@ -258,6 +314,8 @@ fn write(q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, depth: Option<u32>, 
             }
             i += 1;
         }
+        missing_imports(q, w, side, i);
+        i += side.missing.len();
     }
     let count = |s: Option<&Side>| s.map_or(0, |s| s.counts.matched as u64);
     let merged = RowCounts {
@@ -385,6 +443,7 @@ fn write_llm(s: &Session, q: &Query<'_>, w: &mut Writer<'_>, target: NodeId, dep
             }
             w.end_line();
         }
+        missing_imports(q, w, side, 0);
         let what = if dir == "out" { "imported modules" } else { "importing modules" };
         llm::trailer(w, side.counts.matched, side.counts.shown, side.counts.outside, what);
     }

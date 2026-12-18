@@ -26,15 +26,15 @@ pub(super) const RULES: &[RuleDef] = &[
         summary: "Modules that import each other, directly or indirectly",
         message: "import cycle ({0} {1}): {2.. -> }",
         args: &[ArgKind::U32, ArgKind::Phrase(&["module", "modules"]), ArgKind::Symbol],
-        explanation: "One finding per strongly connected component of the first-party module import \
-graph, reported at an import that closes a short witness cycle. The message gives the number of \
-modules in the component and the witness, ending at the first module again; JSON output adds a \
-`cycle` object with the component's `size`, every `member` and the `witness`. Cycles make import order matter, cause `ImportError`s on partially \
-initialised modules and prevent splitting code into independent parts. Imports under \
-`if TYPE_CHECKING:` are ignored unless `analysis.type-checking-cycles` is set; function-level \
-imports count, stub files (`.pyi`) do not.\n\n\
-Fix: move the shared code into a lower-level module both can import, or invert the dependency.",
-        fix: "break one import of the cycle: import inside the function that needs it, or move the shared code into a lower-level module both can import",
+        explanation: "One finding per strongly connected component of first-party imports. The example \
+chain prefers an eager cycle when available. Eager imports can expose partially initialised \
+modules, but a cycle alone cannot prove a runtime error. Guarded, function-local and explicit \
+lazy imports still form dependencies. Type-only imports are excluded unless \
+`analysis.type-checking-cycles` is set. Stubs (`.pyi`) are excluded. JSON reports every member, \
+the number participating in eager cycles and the example chain with timing and source sites.\n\n\
+Fix: remove a dependency or move shared code into a lower-level module. \
+Moving an import into a function can defer it while leaving the dependency intact.",
+        fix: "remove a dependency in the cycle or move shared code into a lower-level module",
         severity: Severity::Warning,
         default_enabled: true,
         cost: CostClass::Graph,

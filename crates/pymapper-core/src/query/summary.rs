@@ -57,7 +57,9 @@ pub struct Summary {
     /// Indexed by [`Origin`] as `usize` (first-party, third-party, stdlib).
     pub origins: [OriginCounts; 3],
     pub import_rows: u64,
-    /// Import rows naming a missing module or name (or beyond the top-level package).
+    /// Counts indexed by [`ImportStatus`]. Every import row has one final status.
+    pub import_by_status: [u64; 10],
+    /// Unknown external, dynamic, missing and invalid relative imports.
     pub unresolved_imports: u64,
     /// Module import edges.
     pub import_edges: u64,
@@ -77,6 +79,23 @@ pub struct Summary {
     pub most_called: Vec<Ranked>,
     /// Packages and modules with the most importing modules.
     pub most_imported: Vec<Ranked>,
+}
+
+impl Summary {
+    /// Mutually exclusive counts covering all `import_rows`.
+    pub fn import_breakdown(&self) -> [(&'static str, u64); 7] {
+        use ImportStatus::*;
+        let n = |status: ImportStatus| self.import_by_status[status as usize];
+        [
+            ("loaded", n(Module) + n(Symbol) + n(Variable)),
+            ("known_external", n(Stdlib) + n(ThirdParty)),
+            ("unknown_external", n(External)),
+            ("dynamic", n(Dynamic)),
+            ("missing_name", n(MissingName)),
+            ("missing_module", n(MissingModule)),
+            ("invalid_relative", n(BeyondTop)),
+        ]
+    }
 }
 
 /// Bounded top-k by (value desc, node asc).
@@ -163,10 +182,8 @@ impl Query<'_> {
         let ist = self.imp.stats();
         s.import_rows = ist.rows;
         s.import_edges = ist.module_edges;
-        s.unresolved_imports = [ImportStatus::MissingName, ImportStatus::MissingModule, ImportStatus::BeyondTop]
-            .iter()
-            .map(|&k| ist.by_status[k as usize])
-            .sum();
+        s.import_by_status = ist.by_status;
+        s.unresolved_imports = s.import_breakdown()[2..].iter().map(|(_, n)| n).sum();
         let cst = self.calls.stats();
         s.call_sites = cst.calls;
         s.calls_by_conf = cst.by_conf;

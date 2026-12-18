@@ -59,7 +59,7 @@ fn golden(name: &str, got: &str) {
 }
 
 #[test]
-fn concise_is_unchanged_from_0_3_0() {
+fn concise_matches_the_reference() {
     let (code, out) = check(&demo(), &["--output-format", "concise"]);
     assert_eq!(code, 1);
     golden("concise.txt", &out);

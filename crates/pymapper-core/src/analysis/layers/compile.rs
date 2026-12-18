@@ -218,11 +218,9 @@ pub(super) fn compile(
                 }
             }
             for (i, m) in forbidden.iter().enumerate() {
-                if add(m, Slot { group: 0, layer: 1, member: i as u32 }, &mut dst_listed, &mut slots) {
-                    continue;
-                }
-                // Not loaded: matched against unresolved imports. A segment that was never
-                // interned appears in no import, so such a name can not match anything.
+                add(m, Slot { group: 0, layer: 1, member: i as u32 }, &mut dst_listed, &mut slots);
+                // A loaded package can still have excluded or native submodules. Retain
+                // the literal prefix for those unresolved imports too.
                 let segs: Option<Box<[Sym]>> = m.split('.').map(|s| ix.strings().get(s.as_bytes())).collect();
                 match segs {
                     Some(segs) => ext.push(ExtName { segs, member: i as u32 }),

@@ -6,7 +6,7 @@
 ::warning file=models/order.py,line=15,col=9,endLine=17,title=PM403 unused-method::method `models.order:Order.archive` is never used
 ::warning file=models/product.py,line=10,col=9,endLine=11,title=PM403 unused-method::method `models.product:Product.display_price` is never used
 ::warning file=models/user.py,line=10,col=9,endLine=11,title=PM403 unused-method::method `models.user:User.display_name` is never used
-::warning file=repo/order_repo.py,line=1,col=26,title=PM301 import-cycle::import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo
+::warning file=repo/order_repo.py,line=1,col=26,title=PM301 import-cycle::import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]
 ::warning file=repo/product_repo.py,line=1,col=1,title=PM404 unused-module::module `repo.product_repo` is never imported
 ::warning file=repo/user_repo.py,line=9,col=5,endLine=10,title=PM401 unused-function::function `repo.user_repo:delete_user` is never used
 ::warning file=services/auth.py,line=11,col=5,endLine=18,title=PM401 unused-function::function `services.auth:make_validator` is never used

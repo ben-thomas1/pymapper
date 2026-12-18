@@ -66,14 +66,13 @@ pub fn locate(q: &Query<'_>, pairs: &[Pair]) -> Vec<Sites> {
     out
 }
 
-/// The first import row (in source order) of module node `src`'s file that adds the module
+/// The preferred import row of module node `src`'s file that adds the module
 /// edge to `dst`: `(file, line, 1-based col)`. O(import rows of the file).
 pub fn import_site(q: &Query<'_>, src: NodeId, dst: NodeId) -> Option<(u32, u32, u32)> {
     let ix = q.index();
     let f = ix.file(src)?;
-    let st = &ix.facts().imports;
-    let imp = q.imports();
-    ix.file_facts(f).imports.range().find(|&row| imp.module_node(row) == dst).map(|row| (f, st.line[row], st.col[row] + 1))
+    let loc = pymapper_core::analysis::cycles::import_location(ix, q.imports(), f, dst, 0)?;
+    Some((f, loc.line, loc.col))
 }
 
 #[cfg(test)]

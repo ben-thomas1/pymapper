@@ -36,7 +36,8 @@
 //! - `value` / `threshold` (PM1xx, PM2xx): the measured value and its limit (the first pair of
 //!   the message for PM203 / PM204, which check two limits); reals have at most two decimals.
 //! - `cycle` (PM301): `size` (modules in the strongly connected component), `members` (all of
-//!   them) and `witness` (the cycle in the message, without repeating its first module).
+//!   them), `eager_modules` (members of eager cycles), `witness` (the cycle in the message,
+//!   without repeating its first module), its `timing` and ordered `edges` with import sites.
 //! - `other` (PM501): the other copy of the reported pair.
 //! - `severity` is `info`, `warning` or `error`; `confidence` is 0-100.
 //! - `reasons` (optional, dead-code rules): machine-readable reasons for the confidence, e.g.
@@ -205,6 +206,35 @@ fn write_details(r: &Report<'_>, f: &Finding, b: &mut Vec<u8>, scratch: &mut Vec
         key(b, "witness", false);
         // The message repeats the first module at the end; the witness does not.
         push_symbols(r, b, &args[2..args.len() - 1], scratch);
+        if let Arg::U32(size) = args[0]
+            && let Some(detail) = super::Details::from_extra(extra, size)
+        {
+            key(b, "timing", false);
+            push_str(b, detail.timing().as_bytes());
+            key_u32(b, "eager_modules", detail.eager_modules);
+            key(b, "edges", false);
+            b.push(b'[');
+            for (i, (site, pair)) in detail.sites().zip(args[2..].windows(2)).enumerate() {
+                let [Arg::Symbol(src), Arg::Symbol(dst)] = *pair else { continue };
+                if i > 0 {
+                    b.push(b',');
+                }
+                b.extend_from_slice(b"{\"from\":");
+                push_symbol(r, b, src, scratch);
+                key(b, "to", false);
+                push_symbol(r, b, dst, scratch);
+                key(b, "kind", false);
+                push_str(b, site.kind.as_str().as_bytes());
+                b.extend_from_slice(b",\"site\":{\"path\":");
+                scratch.clear();
+                r.ctx().write_root_path(site.loc.file, scratch);
+                push_str(b, scratch);
+                key_u32(b, "line", site.loc.line);
+                key_u32(b, "col", site.loc.col);
+                b.extend_from_slice(b"}}");
+            }
+            b.push(b']');
+        }
         b.push(b'}');
     } else if f.rule == DUPLICATE_CODE {
         let extra = r.findings().extra(f);

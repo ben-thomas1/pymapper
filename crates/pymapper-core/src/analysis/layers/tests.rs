@@ -237,6 +237,18 @@ fn unresolved_submodules_match_contracts_but_exported_symbols_do_not() {
 }
 
 #[test]
+fn missing_children_still_obey_parent_bans() {
+    let f = fx(&[
+        ("db/__init__.py", ""),
+        ("app.py", "import db.child\nimport bridge\n"),
+        ("bridge.py", "from db import _native\n"),
+    ]);
+    let mut c = forbidden("ban", &["app"], &["db"]);
+    c.transitive = true;
+    assert_eq!(check(&f, &[c]).1.len(), 2);
+}
+
+#[test]
 fn transitive_exemptions_are_edge_local() {
     let f = fx(&[
         ("app.py", "import bridge\n"),

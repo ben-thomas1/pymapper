@@ -19,7 +19,7 @@ models/user.py
     10:9   dead code      method User.display_name  never used                  [preview] PM403-0ad5
 
 repo/order_repo.py
-     1:26  architecture   import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo  [preview] PM301-e35f
+     1:26  architecture   import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]  [preview] PM301-e35f
 
 repo/product_repo.py
      1:1   dead code      module repo.product_repo  never imported              [preview] PM404-d26e

@@ -24,7 +24,7 @@ use super::{Query, Scratch};
 use crate::graph::CallFilter;
 use crate::index::{FileId, Index, NONE, NodeId};
 use crate::intern::Sym;
-use crate::resolve::{Confidence, ExtKind, ModuleEdge, Reason, res_flags};
+use crate::resolve::{Confidence, ExtKind, ImportStatus, ModuleEdge, Reason, res_flags};
 use crate::roots::DistId;
 use crate::rollup::Level;
 
@@ -73,7 +73,7 @@ pub struct Dependency {
     pub calls: u32,
     /// Import rows.
     pub imports: u32,
-    /// [`res_flags`] shared by the import rows (`EDGE_ALL` bits), plus `STAR` if any.
+    /// [`res_flags`] of the preferred site, plus `STAR` if any.
     pub import_flags: u8,
     best: u8,
     worst: u8,
@@ -113,7 +113,7 @@ impl Dependency {
         self.import_flags = if self.imports == 0 {
             flags & (res_flags::EDGE_ALL | res_flags::STAR)
         } else {
-            (self.import_flags & flags & res_flags::EDGE_ALL) | ((self.import_flags | flags) & res_flags::STAR)
+            res_flags::merge(self.import_flags, flags)
         };
         self.imports += rows;
     }
@@ -403,28 +403,24 @@ pub struct ImportSite {
     pub col: u32,
 }
 
-/// First rows of one dependency in scan order: `best` is the first whose own flags avoid
-/// `import_exclude` (a runtime import under `--runtime`), `any` the first of all.
+/// The first eligible row of the same timing as the displayed edge.
 #[derive(Clone, Copy, Default)]
 struct Pick {
-    best: Option<(FileId, usize)>,
-    any: Option<(FileId, usize)>,
+    best: Option<(u8, FileId, usize)>,
 }
 
 impl Pick {
     #[inline]
-    fn add(&mut self, f: FileId, row: usize, ok: bool) {
-        if self.any.is_none() {
-            self.any = Some((f, row));
-        }
-        if ok && self.best.is_none() {
-            self.best = Some((f, row));
+    fn add(&mut self, f: FileId, row: usize, flags: u8) {
+        let rank = res_flags::site_priority(flags);
+        if self.best.is_none_or(|(best, _, _)| rank < best) {
+            self.best = Some((rank, f, row));
         }
     }
 
     #[inline]
     fn done(&self) -> bool {
-        self.best.is_some()
+        matches!(self.best, Some((0, _, _)))
     }
 }
 
@@ -436,12 +432,25 @@ fn edge_kept(edges: &[ModuleEdge], dst: NodeId, exclude: u8) -> bool {
 }
 
 impl Query<'_> {
+    /// Outgoing imports with no graph edge and no external provider. Retain the
+    /// source rows for diagnostics without inventing an edge to a parent package.
+    pub fn missing_imports(&self, target: NodeId, exclude: u8) -> impl Iterator<Item = (FileId, usize)> + '_ {
+        let ix = self.ix;
+        let scoped = ix.kind(target).is_def();
+        self.files_of(target).into_iter().flat_map(move |f| {
+            ix.file_facts(f).imports.range().filter_map(move |row| {
+                let missing = matches!(self.imp.status(row), ImportStatus::MissingModule | ImportStatus::MissingName | ImportStatus::BeyondTop);
+                (missing && self.imp.module_node(row) == NONE && self.imp.flags(row) & exclude == 0
+                    && (!scoped || ix.is_descendant(target, ix.def_node(f, ix.facts().imports.scope[row]))))
+                    .then_some((f, row))
+            })
+        })
+    }
+
     /// The import row behind each of `deps` and `external`, which are rows (any subset) of
     /// [`Query::deps`] for the same `target`, `dir` and `opts`: parallel vectors, `None` for a
-    /// row without import rows. The row is the dependency's first in (file, source) order:
-    /// for outgoing rows in the target's files, for incoming rows in the importer's files. A
-    /// row whose own flags intersect `opts.import_exclude` (a type-only row of an edge that
-    /// `--runtime` keeps) is used only when no other row qualifies. One pass over the import
+    /// row without import rows. Prefer the same timing as the edge, then (file, source)
+    /// order. Never use an excluded row for a kept edge. One pass over the import
     /// rows of the files [`Query::deps`] scans for imports, with binary searches per row:
     /// O(R log E) for R rows and E edges of those files.
     pub fn import_sites(
@@ -482,7 +491,7 @@ impl Query<'_> {
                             continue;
                         }
                         if let Some(i) = marks.get(rep(dst)) {
-                            picks[i as usize].add(f, row, true);
+                            picks[i as usize].add(f, row, imp.flags(row));
                         }
                     }
                 }
@@ -491,7 +500,9 @@ impl Query<'_> {
                 for f in self.files_of(target) {
                     let edges = imp.module_edges(f);
                     for row in ix.file_facts(f).imports.range() {
-                        let ok = imp.flags(row) & exclude == 0;
+                        if imp.flags(row) & exclude != 0 {
+                            continue;
+                        }
                         let dst = imp.module_node(row);
                         if dst != NONE
                             && !inside(dst)
@@ -499,7 +510,7 @@ impl Query<'_> {
                             && !picks[i as usize].done()
                             && edge_kept(edges, dst, exclude)
                         {
-                            picks[i as usize].add(f, row, ok);
+                            picks[i as usize].add(f, row, imp.flags(row));
                         }
                         if ext_keys.is_empty() {
                             continue;
@@ -510,7 +521,7 @@ impl Query<'_> {
                             && !ext_picks[i as usize].done()
                             && imp.ext_edges(f).iter().any(|x| (x.kind, x.key) == key && x.flags & exclude == 0)
                         {
-                            ext_picks[i as usize].add(f, row, ok);
+                            ext_picks[i as usize].add(f, row, imp.flags(row));
                         }
                     }
                 }
@@ -529,15 +540,15 @@ impl Query<'_> {
                             break;
                         }
                         let dst = imp.module_node(row);
-                        if dst != NONE && inside(dst) && edge_kept(edges, dst, exclude) {
-                            pick.add(f, row, imp.flags(row) & exclude == 0);
+                        if dst != NONE && inside(dst) && imp.flags(row) & exclude == 0 && edge_kept(edges, dst, exclude) {
+                            pick.add(f, row, imp.flags(row));
                         }
                     }
                 }
             }
         }
         let st = &ix.facts().imports;
-        let site = |p: &Pick| p.best.or(p.any).map(|(file, row)| ImportSite { file, line: st.line[row], col: st.col[row] + 1 });
+        let site = |p: &Pick| p.best.map(|(_, file, row)| ImportSite { file, line: st.line[row], col: st.col[row] + 1 });
         (picks.iter().map(site).collect(), ext_picks.iter().map(site).collect())
     }
 }

@@ -14,8 +14,9 @@
 
 use super::walk::WalkOptions;
 use super::{Query, Scratch, follows};
-use crate::analysis::cycles::witness;
+use crate::analysis::cycles::{ImportSite, eager_components, preferred_start, witness, witness_sites};
 use crate::index::{NONE, NodeId};
+use crate::intern::FxHashSet;
 
 /// A cycle through the target.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,36 +27,55 @@ pub struct CycleHit {
     /// last one the first. Import cycles start at the module whose import closes the cycle (as
     /// PM301); call cycles start at the target.
     pub witness: Vec<NodeId>,
+    /// Import cycles only. Nodes on eager cycles, and sites of the displayed witness.
+    pub eager_modules: u32,
+    pub sites: Vec<ImportSite>,
+}
+
+impl CycleHit {
+    /// Timing of the displayed import witness, which can be a subset of the component.
+    pub fn timing(&self) -> &'static str {
+        self.sites.iter().map(|s| s.kind).max().map_or("unknown", |kind| kind.timing())
+    }
 }
 
 impl Query<'_> {
     /// Import cycles containing a module of `target` (its module for a def; every module of
     /// a package), one per cyclic component, in component order.
     pub fn import_cycles(&self, target: NodeId, scratch: &mut Scratch) -> Vec<CycleHit> {
+        self.import_cycles_in(self.module_range(target), scratch)
+    }
+
+    pub fn all_import_cycles(&self, scratch: &mut Scratch) -> Vec<CycleHit> {
+        self.import_cycles_in(0..self.ix.node_count(), scratch)
+    }
+
+    fn import_cycles_in(&self, range: std::ops::Range<NodeId>, scratch: &mut Scratch) -> Vec<CycleHit> {
         let (mg, scc) = self.cycle_graph();
         let g = mg.graph();
-        let range = self.module_range(target);
+        let eager = self.eager.get_or_init(|| eager_components(g, scc)).as_ref().unwrap_or(scc);
         let lo = mg.nodes().partition_point(|&v| v < range.start) as u32;
         let hi = mg.nodes().partition_point(|&v| v < range.end) as u32;
-        let mut seen: Vec<u32> = Vec::new();
+        let mut seen = FxHashSet::default();
         let (parent, queue, local) = (&mut scratch.parent, &mut scratch.queue, &mut scratch.buf);
         let mut out = Vec::new();
         for m in lo..hi {
             let c = scc.comp(m);
-            if seen.contains(&c) || !scc.is_cyclic(g, c) {
+            if !scc.is_cyclic(g, c) || !seen.insert(c) {
                 continue;
             }
-            seen.push(c);
             // `parent` is all `NONE` between queries (`witness` resets what it sets).
             if parent.len() < mg.len() as usize {
                 parent.resize(mg.len() as usize, NONE);
             }
             local.clear();
             // `m` is the lowest module of the target in this component.
-            witness(g, scc, c, m, parent, queue, local);
-            let mut members: Vec<NodeId> = scc.members(c).iter().map(|&l| mg.node(l)).collect();
-            members.sort_unstable();
-            out.push(CycleHit { members, witness: local.iter().map(|&l| mg.node(l)).collect() });
+            let (eager_modules, start) = preferred_start(scc.members(c), eager, |v| (lo..hi).contains(&v));
+            witness(g, scc, start.is_some(), start.unwrap_or(m), parent, queue, local);
+            let members = scc.members(c).iter().map(|&l| mg.node(l)).collect();
+            let witness: Vec<_> = local.iter().map(|&l| mg.node(l)).collect();
+            let sites = witness_sites(self.ix, self.imp, &witness, self.opts.cycles.exclude).collect();
+            out.push(CycleHit { members, witness, eager_modules, sites });
         }
         out
     }
@@ -124,6 +144,6 @@ impl Query<'_> {
         }
         let mut members = queue.clone();
         members.sort_unstable();
-        Some(CycleHit { members, witness: cycle })
+        Some(CycleHit { members, witness: cycle, ..CycleHit::default() })
     }
 }

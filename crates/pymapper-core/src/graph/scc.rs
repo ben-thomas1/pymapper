@@ -17,7 +17,14 @@ pub struct Scc {
 impl Scc {
     /// Computes the components of `g` (see [`tarjan`]).
     pub fn of(g: &Graph) -> Scc {
-        let (comp, k) = tarjan_count(g.forward());
+        let (comp, k) = tarjan_count(g.forward(), |_| true);
+        Scc::from_comp(comp, k as usize)
+    }
+
+    /// Components after removing labelled edges matching `exclude`, without a graph copy.
+    pub(crate) fn excluding(g: &Graph, exclude: u8) -> Scc {
+        let fwd = g.forward();
+        let (comp, k) = tarjan_count(fwd, |i| fwd.labels()[i] & exclude == 0);
         Scc::from_comp(comp, k as usize)
     }
 
@@ -107,11 +114,11 @@ impl Scc {
 /// completed component (0-based). Completed values are always larger than every active one, so
 /// edges into completed components never lower a node's `rindex` (no on-stack flag needed).
 pub fn tarjan(fwd: &Csr) -> Vec<u32> {
-    tarjan_count(fwd).0
+    tarjan_count(fwd, |_| true).0
 }
 
 /// [`tarjan`] plus the number of components.
-fn tarjan_count(fwd: &Csr) -> (Vec<u32>, u32) {
+fn tarjan_count(fwd: &Csr, keep: impl Fn(usize) -> bool) -> (Vec<u32>, u32) {
     let n = fwd.node_count();
     assert!(n < u32::MAX, "too many nodes");
     let adj = fwd.targets();
@@ -138,6 +145,10 @@ fn tarjan_count(fwd: &Csr) -> (Vec<u32>, u32) {
             let mut i = pos;
             let mut descended = false;
             while i < end {
+                if !keep(i as usize) {
+                    i += 1;
+                    continue;
+                }
                 let w = adj[i as usize] as usize;
                 if rindex[w] == 0 {
                     // Resume at the same edge: after `w` completes it is handled as visited.

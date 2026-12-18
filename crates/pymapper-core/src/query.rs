@@ -151,6 +151,7 @@ pub struct Query<'a> {
     names: OnceLock<NameIndex>,
     imports: OnceLock<ModuleGraph>,
     cycle: OnceLock<(ModuleGraph, Scc)>,
+    eager: OnceLock<Option<Scc>>,
 }
 
 impl<'a> Query<'a> {
@@ -164,7 +165,7 @@ impl<'a> Query<'a> {
         let graph = Graph::build_labelled_with(ix.node_count(), merge_labels, || {
             edges.iter().filter(|e| e.conf != Confidence::Unresolved).map(|e| (e.src, e.dst, label(e.conf, e.reason)))
         });
-        Query { ix, imp, calls, opts, graph, names: OnceLock::new(), imports: OnceLock::new(), cycle: OnceLock::new() }
+        Query { ix, imp, calls, opts, graph, names: OnceLock::new(), imports: OnceLock::new(), cycle: OnceLock::new(), eager: OnceLock::new() }
     }
 
     #[inline]
@@ -216,6 +217,7 @@ impl<'a> Query<'a> {
             + self.names.get().map_or(0, NameIndex::heap_bytes)
             + self.imports.get().map_or(0, ModuleGraph::heap_bytes)
             + self.cycle.get().map_or(0, |(mg, scc)| mg.heap_bytes() + scc.heap_bytes())
+            + self.eager.get().and_then(Option::as_ref).map_or(0, Scc::heap_bytes)
     }
 
     /// A view of node `v` with borrowed accessors.

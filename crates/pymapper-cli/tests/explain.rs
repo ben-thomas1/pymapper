@@ -147,8 +147,8 @@ fn cycle_lists_every_edge_with_its_kind() {
         "## Members\n2 modules: models.order, repo.order_repo",
         "models/order.py:2 models.order -> repo.order_repo (top-level): from repo.order_repo import next_order_id",
         "repo/order_repo.py:1 repo.order_repo -> models.order (top-level): from models.order import Order",
-        "a real runtime cycle",
-        "models/order.py:2: `next_order_id` is used only inside functions or classes (lines 7): move this import into them",
+        "eager witness, 2/2 members in eager cycles",
+        "remove a dependency in the cycle",
     ] {
         assert!(out.contains(want), "missing {want:?}:\n{out}");
     }

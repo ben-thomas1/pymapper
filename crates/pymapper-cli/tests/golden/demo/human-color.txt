@@ -2,7 +2,7 @@
   [1mmodels/order.py[0m
      [2m2:29[0m  imports forbidden repo.order_repo (contract: models are independent of repo)   [2mPM303-e6ff[0m
   [1mrepo/order_repo.py[0m
-     [2m1:26[0m  import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo  [2m[preview] PM301-e35f[0m
+     [2m1:26[0m  import cycle (2 modules): repo.order_repo -> models.order -> repo.order_repo [eager witness, 2/2 members in eager cycles · top-level repo/order_repo.py:1:26 · top-level models/order.py:2:29]  [2m[preview] PM301-e35f[0m
 
 [1;35mComplexity[0m  1 function
   [1mservices/pricing.py[0m

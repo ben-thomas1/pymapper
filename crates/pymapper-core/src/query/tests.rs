@@ -561,13 +561,13 @@ fn import_sites_of_deps() {
     let q = f.q();
     let mut s = Scratch::default();
     let o = DepOptions::default();
-    // Out: the first row of each dependency in the target's file, externals included.
+    // Out: first site of the preferred kind, externals included.
     let a = f.node("p.a");
     let out = q.deps(a, Direction::Out, &o, &mut s);
     assert_eq!(deps_of(&f, &out), vec![("p.b".into(), 0, 2), ("p.c".into(), 0, 1)]);
     let (sites, ext) = q.import_sites(a, Direction::Out, &o, &out.deps, &out.external, &mut s);
     let a_py = |l, c| Some(("a.py".to_owned(), l, c));
-    assert_eq!(site_strs(&f, &sites), vec![a_py(4, 12), a_py(9, 19)]);
+    assert_eq!(site_strs(&f, &sites), vec![a_py(5, 8), a_py(9, 19)]);
     assert_eq!(site_strs(&f, &ext), vec![a_py(1, 8), a_py(2, 20)]);
     // A subset (the shown rows) is located on its own.
     let (sites, ext) = q.import_sites(a, Direction::Out, &o, &out.deps[1..], &[], &mut s);
@@ -582,7 +582,7 @@ fn import_sites_of_deps() {
     let inn = q.deps(b, Direction::In, &o, &mut s);
     assert_eq!(deps_of(&f, &inn), vec![("p.a".into(), 0, 2), ("q".into(), 0, 1)]);
     let (sites, ext) = q.import_sites(b, Direction::In, &o, &inn.deps, &inn.external, &mut s);
-    assert_eq!(site_strs(&f, &sites), vec![a_py(4, 12), Some(("q.py".into(), 2, 15))]);
+    assert_eq!(site_strs(&f, &sites), vec![a_py(5, 8), Some(("q.py".into(), 2, 15))]);
     assert!(ext.is_empty());
     let p = f.node("p");
     let inn = q.deps(p, Direction::In, &o, &mut s);

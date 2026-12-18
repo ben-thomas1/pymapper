@@ -1,7 +1,7 @@
 //! Module-level import edges, aggregated per (importing module, imported module).
 
 use super::imports::{ImportStatus, ModRes, NameRes, res_flags};
-use super::modules::ModuleTable;
+use super::modules::{ModKind, ModuleTable};
 use crate::index::{FileId, Index, NONE, NodeId};
 
 /// One module-level import edge from a file's package/module node (12 bytes).
@@ -11,8 +11,8 @@ pub struct ModuleEdge {
     pub dst: NodeId,
     /// Import rows behind the edge.
     pub rows: u32,
-    /// [`res_flags`]: the [`res_flags::EDGE_ALL`] flags shared by every row (a `TYPE_ONLY`
-    /// edge exists only for type checkers), plus `STAR` if any row is a star import.
+    /// Context of the preferred site (see [`res_flags::site_priority`]), plus
+    /// `STAR` if any row is a star import.
     pub flags: u8,
 }
 
@@ -39,14 +39,16 @@ pub struct ExtEdge {
 }
 
 /// The imported module node of a row for the module graph: the target module for `Module`
-/// rows (a submodule imported by `from pkg import sub`), else the named module (or the deepest
-/// resolved prefix of a `MissingModule` row). `NONE` for unresolved rows.
+/// rows (a submodule imported by `from pkg import sub`), else the named module. A missing
+/// child (including unindexed native extensions) does not imply a parent-package edge.
 #[inline]
 pub(super) fn row_dst(mods: &ModuleTable, p: ModRes, r: NameRes) -> NodeId {
     if r.status == ImportStatus::Module as u8 && r.target != NONE {
         return r.target;
     }
-    if p.module == NONE {
+    if p.module == NONE || r.status == ImportStatus::MissingModule as u8
+        || (r.status == ImportStatus::MissingName as u8 && matches!(mods.kind(p.module), ModKind::Package | ModKind::Namespace))
+    {
         return NONE;
     }
     mods.node(p.module).unwrap_or(NONE)
@@ -62,12 +64,6 @@ pub(super) fn row_ext(p: ModRes) -> Option<(ExtKind, u32)> {
         ImportStatus::External if p.ext != NONE => Some((ExtKind::Unknown, p.ext)),
         _ => None,
     }
-}
-
-/// Flags of an edge after adding a row with flags `f`: AND of the edge-wide flags, OR of
-/// `STAR`; everything else dropped.
-fn merge_flags(acc: u8, f: u8) -> u8 {
-    (acc & f & res_flags::EDGE_ALL) | ((acc | f) & res_flags::STAR)
 }
 
 /// Appends the module edges of file `f` to `out`, sorted by destination node.
@@ -87,10 +83,10 @@ pub(super) fn file_edges(ix: &Index, mods: &ModuleTable, p1: &[ModRes], p2: &[Na
         if w > base && out[w - 1].dst == e.dst {
             let last = &mut out[w - 1];
             last.rows += 1;
-            last.flags = merge_flags(last.flags, e.flags);
+            last.flags = res_flags::merge(last.flags, e.flags);
             continue;
         }
-        out[w] = ModuleEdge { flags: merge_flags(e.flags, e.flags), ..e };
+        out[w] = ModuleEdge { flags: e.flags & (res_flags::EDGE_ALL | res_flags::STAR), ..e };
         w += 1;
     }
     out.truncate(w);
@@ -118,10 +114,10 @@ pub(super) fn file_ext_edges(ix: &Index, p1: &[ModRes], p2: &[NameRes], f: FileI
         if w > base && out[w - 1].kind == e.kind && out[w - 1].key == e.key {
             let last = &mut out[w - 1];
             last.rows += 1;
-            last.flags = merge_flags(last.flags, e.flags);
+            last.flags = res_flags::merge(last.flags, e.flags);
             continue;
         }
-        out[w] = ExtEdge { flags: merge_flags(e.flags, e.flags), ..e };
+        out[w] = ExtEdge { flags: e.flags & (res_flags::EDGE_ALL | res_flags::STAR), ..e };
         w += 1;
     }
     out.truncate(w);
