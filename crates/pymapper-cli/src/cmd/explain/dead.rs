@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use pymapper_core::analysis::deadcode::Why;
+use pymapper_core::analysis::deadcode::{Why, native};
 use pymapper_core::analysis::testfiles::is_test_file;
 use pymapper_core::extract::config::{MAX_CONFIG_BYTES, config_tokens, is_tool_output};
 use pymapper_core::extract::facts::evidence_hash;
@@ -131,8 +131,10 @@ pub(super) fn native_reference(cx: &Cx<'_>, doc: &mut Doc, v: NodeId) {
     let ix = cx.ix;
     if let Some(site) = cx.dead.and_then(|dc| dc.native_site(ix, v)) {
         match site.source {
-            None => doc.line("native callback: CPython's sqlite3.Connection.iterdump imports sqlite3.dump and calls _iterdump"),
-            Some((file, line)) => {
+            native::Source::CPython(caller) => doc.line(&format!(
+                "native callback: CPython's {caller} can call {}", ix.qid_string(site.target)
+            )),
+            native::Source::File(file, line) => {
                 let path = doc.rel(&cx.config.analysis.native_files[file]);
                 let at = if line == 0 { path } else { format!("{path}:{line}") };
                 doc.line(&format!("possible native reference to {} in {at}", ix.qid_string(site.target)));

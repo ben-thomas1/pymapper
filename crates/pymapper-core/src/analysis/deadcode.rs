@@ -836,7 +836,7 @@ pub(crate) fn run(
         (g, info)
     });
     let included = |v| ix.file(v).is_some_and(|f| info.included[f as usize]);
-    let native: Vec<_> = opts.native.iter().copied().chain(native::sqlite(ix, imp))
+    let native: Vec<_> = opts.native.iter().copied().chain(native::cpython(ix, imp))
         .filter(|s| included(s.owner) && included(s.target)).collect();
     info.referenced_imports.extend(native.iter().filter_map(|s| s.via));
     let config = opts.config.filter(|_| opts.name_fallback);

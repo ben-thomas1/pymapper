@@ -172,6 +172,27 @@ fn cpython_callback_reaches_helpers_without_exempting_a_package() {
 }
 
 #[test]
+fn native_callbacks_need_matching_modules_imports_and_signatures() {
+    let p = Project::new("native-owners");
+    let layout = "def get_layout(cls, input_fields, is_struct, base): return padding_spec()\ndef padding_spec(): pass\n";
+    p.file("ctypes/__init__.py", "")
+        .file("ctypes/_layout.py", &format!("from _ctypes import CField\n{layout}"))
+        .file("other.py", layout)
+        .file("copyreg.py", "def _reduce_ex(self, other): pass\n")
+        .file("pickle.py", "import _pickle\n");
+    let check = || p.check(&["--select", "PM401", "--mode", "application", "--confidence", "0"]).stdout;
+    let out = check();
+    assert_eq!(out.matches("native-callback").count(), 2, "{out}");
+    assert!(out.lines().filter(|l| l.contains("native-callback")).all(|l| l.contains("ctypes._layout:")));
+    for shadow in ["get_layout = None", "def get_layout(obj): pass", "from other import get_layout"] {
+        p.file("ctypes/_layout.py", &format!("import _ctypes\n{layout}{shadow}\n"));
+        assert!(!check().contains("native-callback"), "{shadow}");
+    }
+    p.file("ctypes/_layout.py", &format!("from typing import TYPE_CHECKING\nif TYPE_CHECKING: import _ctypes\n{layout}"));
+    assert!(!check().contains("native-callback"));
+}
+
+#[test]
 fn native_evidence_requires_an_owner_and_is_opt_in() {
     let p = Project::new("native-evidence");
     p.file("app.py", "if __name__=='__main__': pass\n")

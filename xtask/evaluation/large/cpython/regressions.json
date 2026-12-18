@@ -1,6 +1,9 @@
 {
   "findings": [
     {"rule":"PM401", "file":"json/encoder.py", "line":268, "symbol":"json.encoder:_make_iterencode", "expected":"clean", "why":"JSONEncoder.iterencode calls the fallback encoder factory on line 262."},
+    {"rule":"PM401", "file":"ctypes/_layout.py", "line":43, "symbol":"ctypes._layout:get_layout", "expected":"clean", "why":"Assigning a Structure's fields in CPython calls this layout routine through _ctypes."},
+    {"rule":"PM401", "file":"copyreg.py", "line":60, "symbol":"copyreg:_reduce_ex", "expected":"clean", "why":"object.__reduce_ex__ calls this hook for protocol zero."},
+    {"rule":"PM401", "file":"importlib/_bootstrap.py", "line":1378, "symbol":"importlib._bootstrap:_find_and_load_lazy_submodule", "expected":"clean", "why":"Accessing a lazily imported submodule in CPython 3.15 calls this hook."},
     {"rule":"PM401", "file":"sqlite3/dump.py", "line":22, "symbol":"sqlite3.dump:_iterdump", "expected":"clean", "why":"Connection.iterdump calls this helper from the native _sqlite3 extension."}
   ],
   "scores": [

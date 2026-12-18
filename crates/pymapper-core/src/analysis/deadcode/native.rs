@@ -17,34 +17,70 @@ pub struct Site {
     pub owner: NodeId,
     pub target: NodeId,
     pub(super) via: Option<u32>,
-    /// Index in analysis.native-files and line (0 for a binary).
-    /// None denotes a built-in CPython callback.
-    pub source: Option<(usize, u32)>,
+    pub source: Source,
 }
 
-/// sqlite3.Connection.iterdump imports sqlite3.dump and calls _iterdump
-/// from _sqlite3. Require the actual wrapper's import. Helpers receive
-/// evidence only through the ordinary call graph.
-pub(super) fn sqlite(ix: &Index, imp: &Imports) -> Option<Site> {
-    let db = ix.file(ix.find(b"sqlite3.dbapi2")?)?;
-    let view = ix.file_view(db);
-    if ix.file_origin(db) != Origin::FirstParty || !ix.file_facts(db).imports.range().any(|r| {
-        let m = imp.module_node(r);
-        ix.facts().imports.scope[r] == 0 && ix.facts().imports.level[r] == 0
-            && ix.facts().imports.flags[r] & crate::extract::facts::import_flags::TYPE_CHECKING == 0
-            && matches!(view.import_module(r), [module] if ix.str(*module) == b"_sqlite3")
-            && (m == NONE || ix.file(m).is_none_or(|f| ix.file_origin(f) != Origin::FirstParty))
-    }) {
-        return None;
-    }
-    let owner = ix.find(b"sqlite3.dump")?;
-    let target = ix.find(b"sqlite3.dump:_iterdump")?;
-    let file = ix.file(owner)?;
-    if ix.file(target) != Some(file) || ix.kind(target) != NodeKind::Function {
-        return None;
-    }
-    let first = ix.file_view(file).params(target.checked_sub(owner)?).next()?;
-    (ix.str(ix.facts().params.name[first]) == b"connection").then_some(Site { owner, target, via: None, source: None })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    CPython(&'static str),
+    /// Index in analysis.native-files and line (0 for a binary).
+    File(usize, u32),
+}
+
+/// CPython imports these hooks from native code. Match the Python wrapper,
+/// its non-local extension import and the callback signature together.
+pub(super) fn cpython(ix: &Index, imp: &Imports) -> impl Iterator<Item = Site> {
+    let callback = |wrapper: &str, ext: &str, consumer: &'static str, qid: &str, params: &[&str]| {
+        let target = ix.find(qid.as_bytes())?;
+        let file = ix.file(target)?;
+        let owner = ix.file_node(file);
+        // Import resolution prefers definitions over other bindings. A
+        // native lookup needs the attribute to identify a single function.
+        let name = ix.name_sym(target);
+        let ff = ix.file_facts(file);
+        let view = ix.file_view(file);
+        let b = &ix.facts().bindings;
+        let imports = &ix.facts().imports;
+        if ix.kind(target) != NodeKind::Function
+            || ix.children(owner).any(|v| v != target && ix.kind(v).is_def() && ix.name_sym(v) == name)
+            || ff.bindings.range().any(|i| b.scope[i] == 0 && b.target_len[i] == 1 && b.target[i] == name)
+            || ff.imports.range().any(|i| imports.scope[i] == 0 && imports.load(i).is_none()
+                && imports.alias[i].or(imports.name[i]).or_else(|| view.import_module(i).first().copied()) == Some(name))
+        {
+            return None;
+        }
+        let mut args = view.params(target - owner).map(|r| ix.str(ix.facts().params.name[r]));
+        if !params.iter().all(|p| args.next() == Some(p.as_bytes())) {
+            return None;
+        }
+        // SQLite acquired an optional keyword-only filter in Python 3.13.
+        if let Some(extra) = args.next()
+            && (ext != "_sqlite3" || extra != b"filter" || args.next().is_some())
+        {
+            return None;
+        }
+        let f = ix.file(ix.find(wrapper.as_bytes())?)?;
+        let view = ix.file_view(f);
+        if ix.file_origin(f) != Origin::FirstParty || !ix.file_facts(f).imports.range().any(|r| {
+            let m = imp.module_node(r);
+            imports.scope[r] == 0 && imports.level[r] == 0
+                && imports.flags[r] & crate::extract::facts::import_flags::TYPE_CHECKING == 0
+                && matches!(view.import_module(r), [module] if ix.str(*module) == ext.as_bytes())
+                && (m == NONE || ix.file(m).is_none_or(|f| ix.file_origin(f) != Origin::FirstParty))
+        }) {
+            return None;
+        }
+        Some(Site { owner, target, via: None, source: Source::CPython(consumer) })
+    };
+    [
+        callback("sqlite3.dbapi2", "_sqlite3", "sqlite3.Connection.iterdump", "sqlite3.dump:_iterdump", &["connection"]),
+        callback("ctypes._layout", "_ctypes", "ctypes field layout", "ctypes._layout:get_layout", &["cls", "input_fields", "is_struct", "base"]),
+        callback("pickle", "_pickle", "object.__reduce_ex__", "copyreg:_reduce_ex", &["self", "proto"]),
+        callback("importlib", "_imp", "module repr", "importlib._bootstrap:_module_repr", &["module"]),
+        callback("importlib", "_imp", "lazy import", "importlib._bootstrap:_find_and_load_lazy_submodule", &["name", "import_"]),
+        callback("importlib", "_imp", "import initialization", "importlib._bootstrap:_install_external_importers", &[]),
+        callback("_android_support", "sys", "Android startup", "_android_support:init_streams", &["android_log_write", "stdout_prio", "stderr_prio"]),
+    ].into_iter().flatten()
 }
 
 const MAX_FILE: u64 = 16 << 20;
@@ -126,7 +162,7 @@ impl Scan<'_> {
             owner
         };
         if self.seen.insert((owner, target, via)) {
-            self.sites.push(Site { owner, target, via, source: Some((self.index, line)) });
+            self.sites.push(Site { owner, target, via, source: Source::File(self.index, line) });
         }
     }
 
@@ -449,6 +485,6 @@ dispatch(void)
 "#).expect("small native fixture");
         let targets: Vec<_> = sites.iter().filter(|s| s.owner != s.target)
             .map(|s| (f.ix.qid_string(s.target), s.source)).collect();
-        assert_eq!(targets, [("right:nested".to_owned(), Some((0, 9))), ("left:run".to_owned(), Some((0, 19)))]);
+        assert_eq!(targets, [("right:nested".to_owned(), Source::File(0, 9)), ("left:run".to_owned(), Source::File(0, 19))]);
     }
 }
