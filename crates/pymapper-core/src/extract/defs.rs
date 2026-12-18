@@ -3,7 +3,7 @@
 use super::events::{Base, Decorator, Def, DefKind, DiagKind, Param, ParamKind, Visitor};
 use super::expr::{S_ASSIGN, S_CAPTURE, S_COLON, S_COMMA, S_TYPE, Shape};
 use super::parser::Parser;
-use super::typing::{Binding, reference};
+use super::typing::{Binding, reference, ungroup};
 use crate::lex::{Token, TokenKind as K};
 
 impl<V: Visitor> Parser<'_, V> {
@@ -21,6 +21,12 @@ impl<V: Visitor> Parser<'_, V> {
                     self.shape.push(t);
                     self.shape.extend(attr);
                     Shape::Name
+                } else if let [base @ .., dot, last] = ungroup(&self.tgt)
+                    && dot.kind == K::Dot && last.kind == K::Name
+                    && let Some((m, Some(sub))) = reference(base)
+                {
+                    self.shape.extend([m, sub, *last]);
+                    Shape::Name
                 } else {
                     Shape::Other
                 }
@@ -32,12 +38,7 @@ impl<V: Visitor> Parser<'_, V> {
                 Shape::Call => (&self.shape, true),
                 _ => (&[], false),
             };
-            let binding = match names {
-                [n] => self.typing.lookup(n.text(self.src)),
-                [m, n] => self.typing.dotted(m.text(self.src), n.text(self.src)),
-                _ => Binding::Other,
-            };
-            let overload = !called && binding == Binding::Overload;
+            let overload = !called && self.typing.reference(self.src, names) == Binding::Overload;
             self.v.decorator(&Decorator { at, names, called, overload });
             count += 1;
             match self.kind(0) {
@@ -196,11 +197,7 @@ impl<V: Visitor> Parser<'_, V> {
                 Shape::Subscript => (&self.shape, true),
                 _ => (&[], false),
             };
-            let protocol = match names {
-                [n] => self.typing.lookup(n.text(self.src)) == Binding::Protocol,
-                [m, n] => self.typing.dotted(m.text(self.src), n.text(self.src)) == Binding::Protocol,
-                _ => false,
-            };
+            let protocol = self.typing.reference(self.src, names) == Binding::Protocol;
             self.v.base(&Base { names, keyword, subscripted, protocol, starred });
             count += 1;
             if self.eat(K::Comma).is_none() && !self.at(K::RPar) {

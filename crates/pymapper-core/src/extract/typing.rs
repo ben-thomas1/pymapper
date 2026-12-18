@@ -6,6 +6,8 @@ use crate::lex::{Token, TokenKind as K};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Binding {
     Module,
+    Torch,
+    TorchJit,
     Flag,
     Overload,
     Print,
@@ -35,20 +37,23 @@ pub(super) fn builtin(name: &[u8]) -> Binding {
     }
 }
 
-fn member(name: &[u8]) -> Binding {
-    match name {
-        b"TYPE_CHECKING" => Binding::Flag,
-        b"overload" => Binding::Overload,
-        b"Protocol" => Binding::Protocol,
-        b"Literal" => Binding::Literal,
-        b"Annotated" => Binding::Annotated,
-        b"cast" | b"ForwardRef" => Binding::TypeArgument,
+fn member(module: Binding, name: &[u8]) -> Binding {
+    match (module, name) {
+        (Binding::Module, b"TYPE_CHECKING") => Binding::Flag,
+        (Binding::Module, b"overload") => Binding::Overload,
+        (Binding::Module, b"Protocol") => Binding::Protocol,
+        (Binding::Module, b"Literal") => Binding::Literal,
+        (Binding::Module, b"Annotated") => Binding::Annotated,
+        (Binding::Module, b"cast" | b"ForwardRef") => Binding::TypeArgument,
+        // TorchScript registers signatures before the Python implementation.
+        (Binding::Torch, b"jit" | b"_jit_internal") => Binding::TorchJit,
+        (Binding::TorchJit, b"_overload" | b"_overload_method") => Binding::Overload,
         _ => Binding::Other,
     }
 }
 
 /// Peel parentheses only for exact leaf matches (not to split expressions).
-fn ungroup(mut tokens: &[Token]) -> &[Token] {
+pub(super) fn ungroup(mut tokens: &[Token]) -> &[Token] {
     while let [open, inner @ .., close] = tokens
         && open.kind == K::LPar && close.kind == K::RPar
     {
@@ -90,19 +95,20 @@ impl<'src> Typing<'src> {
         }
         match name {
             b"typing" | b"typing_extensions" => Binding::Module,
-            b"TYPE_CHECKING" | b"overload" | b"Protocol" | b"Literal" | b"Annotated" | b"cast" | b"ForwardRef" => member(name),
+            b"TYPE_CHECKING" | b"overload" | b"Protocol" | b"Literal" | b"Annotated" | b"cast" | b"ForwardRef" => member(Binding::Module, name),
             _ => builtin(name),
         }
     }
 
     pub fn dotted(&self, module: &[u8], name: &[u8]) -> Binding {
-        if self.lookup(module) == Binding::Module { member(name) } else { Binding::Other }
+        member(self.lookup(module), name)
     }
 
     pub fn reference(&self, src: &[u8], names: &[Token]) -> Binding {
         match names {
             [n] => self.lookup(n.text(src)),
             [m, n] => self.dotted(m.text(src), n.text(src)),
+            [m, sub, n] => member(self.dotted(m.text(src), sub.text(src)), n.text(src)),
             _ => Binding::Other,
         }
     }
@@ -126,7 +132,16 @@ impl<'src> Typing<'src> {
         let bound = alias.or(name).unwrap_or_else(|| module[0]);
         let binding = match module {
             [m] if level == 0 && matches!(m.text(src), b"typing" | b"typing_extensions") => {
-                name.map_or(Binding::Module, |t| member(t.text(src)))
+                name.map_or(Binding::Module, |t| member(Binding::Module, t.text(src)))
+            }
+            [m, tail @ ..] if level == 0 && m.text(src) == b"torch" => {
+                let owner = match tail {
+                    _ if alias.is_none() && name.is_none() => Binding::Torch,
+                    [] => Binding::Torch,
+                    [sub] => member(Binding::Torch, sub.text(src)),
+                    _ => Binding::Other,
+                };
+                name.map_or(owner, |t| member(owner, t.text(src)))
             }
             [m] if level == 0 && m.text(src) == b"importlib" => match name.map(|n| n.text(src)) {
                 None => Binding::ImportLib,

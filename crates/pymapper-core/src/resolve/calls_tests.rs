@@ -120,6 +120,15 @@ fn overloaded_calls_resolve_to_implementations() {
 }
 
 #[test]
+fn jit_overload_methods_resolve_to_the_implementation() {
+    let fx = cfx(&[("app.py", "import torch\nfrom torch.jit import _overload_method as sig\n\
+        class C:\n    @sig\n    def read(self, x: int): pass\n    @torch._jit_internal._overload_method\n    def read(self, x: str): pass\n    def read(self, x): return x\n    def run(self): return self.read(1)\n")]);
+    assert_eq!(fx.out("app:C.run"), ["app:C.read certain self-method"]);
+    let v = fx.node("app:C.read");
+    assert_eq!(fx.ix.facts().defs.name_line[fx.ix.def_row(v).unwrap()], 8);
+}
+
+#[test]
 fn class_aliases_named_self_or_cls_use_their_actual_binding() {
     let fx = cfx(&[("app.py", r#"
 class A:

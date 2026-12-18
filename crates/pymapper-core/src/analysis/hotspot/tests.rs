@@ -268,6 +268,30 @@ def another(a, b, c): return b
 }
 
 #[test]
+fn jit_overloads_keep_the_implementation_id() {
+    let mut cfg = config();
+    cfg.thresholds.max_params = 2;
+    let src = "\
+from torch._jit_internal import _overload as overload
+import torch as t
+@overload
+def convert(a, b, c): pass
+@((t.jit._overload))
+def convert(a, b, c): pass
+def convert(a, b, c): return a
+from other import _overload as overload
+@overload
+def actual(a, b, c): return b
+t = other
+@t.jit._overload
+def shadow(a, b, c): return c
+";
+    let ix = fx(&[("m.py", src)]);
+    let (_, got) = run(&ix, &cfg);
+    assert_eq!(got, ["PM105 7:5 m:convert 3 2", "PM105 10:5 m:actual 3 2", "PM105 13:5 m:shadow 3 2"]);
+}
+
+#[test]
 fn rule_selection_controls_findings_not_aggregates() {
     let ix = fx(&[("m.py", BRANCHY)]);
     let mut cfg = config();
