@@ -462,6 +462,8 @@ pub mod file_flags {
     pub const ALL_PUBLIC: u8 = 1 << 5;
     /// A call exposes this module's namespace.
     pub const OPEN_NAMESPACE: u8 = 1 << 6;
+    /// A bare globals() or exec() can add bindings unknown to import resolution.
+    pub const DYNAMIC_BINDINGS: u8 = 1 << 7;
 }
 
 /// Raw value of the decl `kind` column for a `getattr` with a constant attribute-name prefix

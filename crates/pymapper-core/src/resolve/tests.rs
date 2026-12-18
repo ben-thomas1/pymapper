@@ -870,3 +870,23 @@ fn fixture_threads_with(root: &Path, threads: usize, attr: &Attribution) -> Fx {
         Fx { ix, imp }
     })
 }
+
+#[test]
+fn import_only_loads_keep_dynamic_namespaces() {
+    use crate::index::{LoadOptions, load_with};
+    let t = TempDir::new("plans");
+    t.file("app.py", "from injected import x\nfrom registry import y\nfrom plain import z\n")
+        .file("injected.py", "exec(source)\n")
+        .file("registry.py", "globals().update(names)\n")
+        .file("plain.py", "obj.exec(source)\n");
+    let w = walk(&[t.path()], &WalkOptions::everything());
+    let statuses = |imports_only| {
+        let inputs = Inputs::from_root_dir(t.path(), &w.files, Origin::FirstParty, b"project");
+        let (ix, _) = load_with(inputs, &LoadOptions { dupes: None, imports_only });
+        let imp = resolve_imports(&ix, &Attribution::new());
+        (0..3).map(|row| imp.status(row)).collect::<Vec<_>>()
+    };
+    let expected = [ImportStatus::Dynamic, ImportStatus::Dynamic, ImportStatus::MissingName];
+    assert_eq!(statuses(false), expected);
+    assert_eq!(statuses(true), expected);
+}

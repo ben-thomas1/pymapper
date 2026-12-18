@@ -906,6 +906,9 @@ impl<S: StrSink, const FULL: bool> Visitor for Builder<'_, S, FULL> {
     }
 
     fn call(&mut self, c: &Call<'_>) {
+        if c.receiver == Receiver::None && let [name] = c.names && matches!(self.text(*name), b"globals" | b"exec") {
+            self.file_flags |= file_flags::DYNAMIC_BINDINGS;
+        }
         if self.scope() == 0 && c.names.len() == 2 && self.text(c.names[0]) == b"__all__" {
             self.file_flags |= file_flags::ALL_DYNAMIC;
         }

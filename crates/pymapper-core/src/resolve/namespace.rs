@@ -2,7 +2,6 @@
 
 use rayon::prelude::*;
 
-use crate::extract::events::Receiver;
 use crate::extract::facts::{file_flags, import_flags};
 use crate::index::{FileId, Index};
 use crate::intern::Sym;
@@ -111,8 +110,7 @@ pub(super) struct Namespaces {
 
 impl Namespaces {
     pub fn build(ix: &Index) -> Namespaces {
-        let dynamic = super::builtins::texts::DYNAMIC.map(|s| ix.strings().get(s));
-        let (entries, start) = par_concat(ix.file_count() as usize, |f, out| file_entries(ix, f, dynamic, out));
+        let (entries, start) = par_concat(ix.file_count() as usize, |f, out| file_entries(ix, f, out));
         Namespaces { entries, start }
     }
 
@@ -133,12 +131,11 @@ impl Namespaces {
                 }
             }
         });
-        let dynamic = super::builtins::texts::DYNAMIC.map(|s| ix.strings().get(s));
         let mut rows = Vec::new();
         let mut lens = Vec::with_capacity(fresh.len());
         for &f in fresh {
             let before = rows.len();
-            file_entries(ix, f, dynamic, &mut rows);
+            file_entries(ix, f, &mut rows);
             lens.push((rows.len() - before) as u32);
         }
         super::incr::splice_files(&mut self.entries, &self.start, fresh, &rows, &lens);
@@ -186,16 +183,12 @@ impl Namespaces {
 }
 
 /// Appends the namespace run of file `f` to `out`.
-fn file_entries(ix: &Index, f: FileId, dynamic: [Option<Sym>; 2], out: &mut Vec<Entry>) {
+fn file_entries(ix: &Index, f: FileId, out: &mut Vec<Entry>) {
     let base = out.len();
     let ff = ix.file_facts(f);
     let fv = ix.file_view(f);
     let st = ix.facts();
-    let calls = &st.calls;
-    let is_dynamic = ff.calls.range().any(|row| {
-        calls.chain_len[row] == 1 && calls.receiver(row) == Receiver::None && dynamic.contains(&Some(calls.chain[row]))
-    });
-    if is_dynamic {
+    if ff.has(file_flags::DYNAMIC_BINDINGS) {
         out.push(Entry { name: STAR_NAME, r: u32::MAX, kind: kind::DYNAMIC });
     }
     let d0 = ff.defs.start as usize;
