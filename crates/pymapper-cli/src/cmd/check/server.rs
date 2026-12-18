@@ -38,7 +38,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn check(&mut self, files: &mut [PathBuf]) -> anyhow::Result<Option<(Diagnostics, Incomplete)>> {
+    fn check(&mut self, files: &mut [PathBuf], deleted: bool) -> anyhow::Result<Option<(Diagnostics, Incomplete)>> {
         let mut reload = files.is_empty() || self.active.is_none();
         if !reload && let Some((setup, session, paths)) = &mut self.active {
             for file in files.iter_mut() {
@@ -49,7 +49,7 @@ impl Workspace {
             let changes = session.classify(paths, &batch, None);
             // A stale baseline would hide fresh diagnostics. Validate it with
             // the rest of the settings and surface errors to the editor.
-            reload = changes.reload || changes.baseline;
+            reload = deleted || changes.reload || changes.baseline;
             if !reload && session.update(setup, &changes, None).is_none() {
                 return Ok(None);
             }
@@ -168,7 +168,11 @@ fn publish(output: &mut impl Write, file: &Path, issues: &[Issue]) -> io::Result
             let prefix = if line == 0 { prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix) } else { prefix };
             let col = String::from_utf8_lossy(prefix).encode_utf16().count();
             let suffix = String::from_utf8_lossy(&text[byte..]);
-            let mut width: usize = suffix.chars().take_while(|c| *c == '_' || c.is_alphanumeric()).map(char::len_utf16).sum();
+            // Match the lexer on non-ASCII identifier bytes, including
+            // combining marks in the original spelling.
+            let mut width: usize = suffix.chars()
+                .take_while(|c| !c.is_ascii() || *c == '_' || c.is_ascii_alphanumeric())
+                .map(char::len_utf16).sum();
             if width == 0 {
                 width = suffix.chars().next().filter(|c| !matches!(c, '\r' | '\n')).map_or(0, char::len_utf16);
             }
@@ -203,6 +207,7 @@ pub fn run(args: AnalysisArgs) -> anyhow::Result<ExitCode> {
         let method = msg["method"].as_str().unwrap_or_default();
         let params = &msg["params"];
         let mut files = Vec::new();
+        let mut deleted = false;
         let error = |code: i32, message: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}});
         let request = msg.get("id").is_some();
         if msg["jsonrpc"] != "2.0" || method.is_empty() || (request && !id.is_string() && !id.is_i64()) {
@@ -275,13 +280,13 @@ pub fn run(args: AnalysisArgs) -> anyhow::Result<ExitCode> {
                 if files.is_empty() { continue; }
                 // LSP does not identify deleted directories. A deletion may
                 // remove several sources and project manifests at once.
-                if changes.iter().any(|c| c["type"] == 3) {
-                    files.clear();
-                }
+                // Keep the edited paths so we resend their ranges even
+                // when the line, byte column and message stayed identical.
+                deleted = changes.iter().any(|c| c["type"] == 3);
             }
             _ => continue,
         }
-        let (current, status) = match workspace.check(&mut files) {
+        let (current, status) = match workspace.check(&mut files, deleted) {
             Ok(Some(rows)) => rows,
             Ok(None) => continue,
             Err(e) => {
