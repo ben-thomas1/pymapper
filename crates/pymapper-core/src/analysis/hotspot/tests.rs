@@ -135,6 +135,24 @@ fn function_thresholds_report_strictly_above() {
 }
 
 #[test]
+fn marimo_cell_wrappers_leave_ordinary_functions_measurable() {
+    let ix = fx(&[
+        ("m.py", "from marimo import App as Notebook\napp = Notebook()\n@app.cell\ndef _(a, b):\n    if a and b: pass\n    def nested(x, y): pass\n@other.cell\ndef _(a, b):\n    if a and b: pass\n"),
+        ("other.py", "from typing import TYPE_CHECKING\nfrom unrelated import App\nif TYPE_CHECKING:\n    from marimo import App\napp = App()\n@app.cell\ndef _(x, y): pass\n"),
+    ]);
+    let mut cfg = config();
+    cfg.thresholds.max_params = 1;
+    cfg.thresholds.max_cognitive = 1;
+    let (_, got) = run(&ix, &cfg);
+    assert_eq!(got, [
+        "PM105 6:9 m:_.nested 2 1",
+        "PM102 8:5 m:_#2 2 1",
+        "PM105 8:5 m:_#2 2 1",
+        "PM105 7:5 other:_ 2 1",
+    ]);
+}
+
+#[test]
 fn defaults_report_nothing_on_simple_code() {
     let ix = fx(&[("m.py", BRANCHY)]);
     let (report, got) = run(&ix, &config());

@@ -551,6 +551,54 @@ fn overrides_of_external_methods_are_framework_hooks() {
 }
 
 #[test]
+fn migration_layouts_only_register_revision_hooks() {
+    let dir = temp_dir("alembic");
+    write_files(&dir, &[
+        ("db/env.py", ""),
+        ("db/versions/__init__.py", "def upgrade(): pass\n"),
+        ("db/versions/add.py", "def upgrade(): apply_change()\ndef downgrade(): pass\ndef apply_change(): pass\ndef stale(): pass\n"),
+        ("db/other.py", "def upgrade(): pass\n"),
+        ("archive/versions/old.py", "def downgrade(): pass\n"),
+        ("alembic.ini", "[alembic]\nscript_location = %(here)s/custom\n"),
+        ("custom/versions/initial.py", "def upgrade(): pass\n"),
+    ]);
+    let mut projects = crate::walk::PathList::default();
+    projects.push(dir.join("alembic.ini").as_os_str().as_bytes()).unwrap();
+    let (units, diagnostics) = ProjectUnits::discover(&dir, None, &projects);
+    assert!(diagnostics.is_empty());
+    let f = load_dir(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    let (dc, rows) = collect(&f, &DeadCodeOptions { units: Some(&units), ..app_opts() });
+    for q in ["db.versions.add:upgrade", "db.versions.add:downgrade", "db.versions.add:apply_change", "custom.versions.initial:upgrade"] {
+        assert_eq!(dc.level(f.node(q)), level::LIVE, "{q}");
+    }
+    for q in ["db.versions.add:stale", "db.versions:upgrade", "db.other:upgrade", "archive.versions.old:downgrade"] {
+        assert_eq!(find(&rows, q).map(|r| r.conf), Some(100), "{q}: {rows:?}");
+    }
+}
+
+#[test]
+fn notebook_roots_require_registered_cells_or_executed_cell_scripts() {
+    let f = fx(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/work.py", "# %%\ndef run(): pass\n# %%\nrun()\ndef stale(): pass\n"),
+        ("pkg/text.py", "s = '''\n# %%\n# %%\n'''\nprint(s)\n"),
+        ("pkg/notes.py", "# %%\n# %%\ndef helper(): print('later')\n"),
+        ("notebook.py", "import marimo as mo\nNotebook = mo.App\napp = Notebook()\n@app.cell\ndef _(): draw()\n@app.cell()\ndef _(): pass\ndef draw(): pass\napp = Other()\n@app.cell\ndef _(): pass\n"),
+    ]);
+    let (dc, rows) = collect(&f, &app_opts());
+    assert_ne!(dc.roots().kind(f.node("pkg.work")) & root_kind::MAIN, 0);
+    assert_eq!(find(&rows, "pkg.work:stale").map(|r| r.conf), Some(100));
+    for q in ["pkg.text", "pkg.notes"] {
+        assert_eq!(dc.roots().kind(f.node(q)) & root_kind::MAIN, 0, "{q}");
+    }
+    for q in ["notebook:_", "notebook:_#2", "notebook:draw"] {
+        assert_eq!(dc.level(f.node(q)), level::LIVE, "{q}");
+    }
+    assert_eq!(dc.why(f.node("notebook:_#3")), Why::Decorated);
+}
+
+#[test]
 fn framework_members_follow_their_class_with_or_without_loaded_bases() {
     let first = &[("adapter.py", "from http.server import BaseHTTPRequestHandler as HTTP\n"), ("app.py", r#"
 from adapter import HTTP

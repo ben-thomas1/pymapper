@@ -7,7 +7,7 @@ use crate::extract::facts::{DECL_GETATTR_PREFIX, DefKind, FileView, def_flags, f
 use crate::intern::{FxHashMap, FxHashSet};
 use crate::roots::Origin;
 use crate::index::{FileId, Index, NONE, NodeId};
-use crate::reach::FileModes;
+use crate::reach::{BitSet, FileModes};
 use crate::intern::Sym;
 use crate::resolve::{Imports, class_flags, res_flags};
 
@@ -45,6 +45,7 @@ pub(super) struct FileInfo {
 
 /// Interned names the seed pass compares against.
 struct Names<'a> {
+    cells: &'a BitSet,
     /// Member rules ([`EntrypointMatcher::member`]), when any.
     members: Option<&'a EntrypointMatcher>,
     protocol: Option<Sym>,
@@ -53,11 +54,12 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    fn new(ix: &Index, members: Option<&'a EntrypointMatcher>) -> Names<'a> {
+    fn new(ix: &Index, members: Option<&'a EntrypointMatcher>, cells: &'a BitSet) -> Names<'a> {
         let g = |s: &[u8]| ix.strings().get(s);
         let mut wrappers: Vec<Sym> = WRAPPERS.iter().filter_map(|w| g(w)).collect();
         wrappers.sort_unstable();
         Names {
+            cells,
             members: members.filter(|m| m.has_members()),
             protocol: g(b"Protocol"),
             override_: g(b"override"),
@@ -241,9 +243,10 @@ pub(super) fn fill(
     g: &mut DefGraph<'_>,
     modes: &FileModes,
     members: Option<&EntrypointMatcher>,
+    cells: &BitSet,
     include: impl Fn(FileId) -> bool,
 ) -> FileInfo {
-    let names = Names::new(ix, members);
+    let names = Names::new(ix, members, cells);
     let files = ix.file_count();
     let mut info = FileInfo { included: Vec::with_capacity(files as usize), dynamic: Vec::with_capacity(files as usize), referenced_imports: Vec::new() };
     let mut sc = Scratch::default();
@@ -496,7 +499,7 @@ fn file_seeds(
         }
     }
     if has_dups {
-        siblings(ix, g, f, sc);
+        siblings(ix, g, f, sc, names.cells);
     }
 }
 
@@ -524,14 +527,14 @@ fn is_member(ix: &Index, view: &FileView<'_>, mt: &EntrypointMatcher, d: u32, na
 }
 
 /// Links same-name siblings of file `f` into rings.
-fn siblings(ix: &Index, g: &mut DefGraph<'_>, f: FileId, sc: &mut Scratch) {
+fn siblings(ix: &Index, g: &mut DefGraph<'_>, f: FileId, sc: &mut Scratch, cells: &BitSet) {
     let ff = ix.file_facts(f);
     let defs = &ix.facts().defs;
     let m = ix.file_node(f);
     sc.named.clear();
     for d in 1..ff.defs.len as usize {
         let row = ff.defs.start as usize + d;
-        if let Some(s) = defs.name[row] {
+        if let Some(s) = defs.name[row] && (cells.is_empty() || !cells.contains(m + d as u32)) {
             sc.named.push((defs.parent[row], s, m + d as u32));
         }
     }

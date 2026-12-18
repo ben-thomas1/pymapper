@@ -36,6 +36,8 @@ pub struct ProjectUnits {
     app_scripts: Vec<u32>,
     /// Dependency-based presets stay local to their declaring unit.
     presets: Vec<Vec<Preset>>,
+    /// Absolute Alembic directories and whether the declaring file is test configuration.
+    pub(crate) alembic: Vec<(PathBuf, bool)>,
     /// Make, Docker and Compose commands by owning unit. These do not
     /// determine whether a unit should be treated as an application.
     /// Keep test commands separate for production-only review.
@@ -48,7 +50,7 @@ impl ProjectUnits {
         let scripts = pyproject.map(|p| p.scripts.clone()).unwrap_or_default();
         let starts = vec![0, scripts.len() as u32];
         let app_scripts = vec![pyproject.map_or(0, |p| p.app_scripts)];
-        ProjectUnits {
+        let mut units = ProjectUnits {
             dirs: vec![normalize(root)],
             by_dir: FxHashMap::default(),
             scripts,
@@ -57,8 +59,27 @@ impl ProjectUnits {
             import_unit: Vec::new(),
             app_scripts,
             presets: vec![pyproject.map(|p| p.presets.clone()).unwrap_or_default()],
+            alembic: Vec::new(),
             commands: FxHashMap::default(),
+        };
+        if let Some(location) = pyproject.and_then(|p| p.alembic.as_deref()) {
+            units.add_alembic(root, location);
         }
+        units
+    }
+
+    /// Resolve only static filesystem paths. This does not add a scan root.
+    pub(super) fn add_alembic(&mut self, dir: &Path, location: &str) {
+        let raw = location.trim();
+        let path = match raw {
+            "%(here)s" | "%(here)s/" => ".",
+            _ => raw.strip_prefix("%(here)s/").unwrap_or(raw),
+        };
+        if path.is_empty() || path.contains(['%', '$', ':', '~', '\n']) {
+            return;
+        }
+        let test = dir.strip_prefix(self.dir(0)).is_ok_and(|rel| crate::analysis::testfiles::in_test_directory(rel.as_os_str().as_bytes()));
+        self.alembic.push((normalize(&dir.join(path)), test));
     }
 
     /// The units of the project at `root`: the root, with its already parsed `pyproject`
@@ -121,6 +142,9 @@ impl ProjectUnits {
                 Ok(info) => {
                     unit_import_dirs(&dir, info.as_ref(), &mut units.import_dirs);
                     if let Some(info) = info {
+                        if let Some(location) = &info.alembic {
+                            units.add_alembic(&dir, location);
+                        }
                         app = info.app_scripts;
                         presets = info.presets;
                         units.scripts.extend(info.scripts);

@@ -189,6 +189,13 @@ with their class. Pydantic models likewise retain known overrides such as
 local re-exports, with or without dependency source. Ordinary helpers remain
 eligible for findings. An additional unknown base can still lower their score.
 
+Alembic revisions under `versions/` register their module-level `upgrade`
+and `downgrade` hooks when the parent directory contains `env.py` or matches
+a literal `script_location`. Pymapper reads that setting from `[alembic]`
+in `alembic.ini` or `[tool.alembic]` in `pyproject.toml`. Relative paths and
+`%(here)s/` use the configuration file's directory. Detection only applies
+to files already included in the project.
+
 ### Native callers
 
 Native extensions can call into Python without a Python call site. PM4
@@ -242,6 +249,19 @@ it calls the values or tests for subclasses of a loaded base. For decorators
 that inspect the caller's locals by function name, the imported binding must
 match the decorated name in the same scope. These checks rely on the scanned
 Python sources and do not execute decorators or callbacks.
+
+### Python cell scripts
+
+For marimo, dead-code checks recognise `@app.cell` and `@app.cell(...)` on
+instances of the imported `marimo.App`. Each cell is independent, even when
+several use the name `_`. Function metrics skip those anonymous cell
+wrappers. Named functions and helpers inside the cells retain their checks.
+
+In a `.py` file, two or more standalone `# %%` or `#%%` separators and a
+module-level call after the second separator identify an interactive script.
+The module counts as an entry point. Its unused functions can still receive
+PM401 in application mode. These conventions leave automatic mode selection
+unchanged.
 
 ### Jupyter notebooks
 
@@ -450,7 +470,7 @@ project configuration, including a custom `--config FILE`, cause a reload.
 After a failed reload, correct the file to retry. Stop with Ctrl-C.
 
 With dead-code checks or PM602 enabled, edits to runtime command files
-also trigger a reload.
+or `alembic.ini` also trigger a reload.
 
 With dead-code checks enabled, adding, replacing or deleting a file matching
 `analysis.config-evidence-globs` refreshes the evidence. The same ignore and

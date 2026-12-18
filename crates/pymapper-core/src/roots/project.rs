@@ -77,6 +77,8 @@ pub struct PyprojectInfo {
     pub app_scripts: u32,
     /// Frameworks named in the unit's dependency declarations.
     pub presets: Vec<Preset>,
+    /// Literal migration script directory from `[tool.alembic]`, if configured.
+    pub alembic: Option<String>,
 }
 
 type Table<'i> = DeTable<'i>;
@@ -115,6 +117,9 @@ pub fn parse_pyproject(text: &str) -> Option<PyprojectInfo> {
     let doc = DeTable::parse(text).ok()?;
     let doc = doc.get_ref();
     let mut info = PyprojectInfo { presets: crate::deps::framework_presets(doc), ..PyprojectInfo::default() };
+    if let Some(alembic) = table(doc, &["tool", "alembic"]) {
+        info.alembic = string(get(alembic, "script_location")).map(str::to_owned);
+    }
     if let Some(project) = table(doc, &["project"]) {
         info.name = string(get(project, "name")).map(str::to_owned);
         info.requires_python = string(get(project, "requires-python")).and_then(requires_python_floor);

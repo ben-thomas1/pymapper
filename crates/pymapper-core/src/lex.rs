@@ -126,6 +126,9 @@ struct State {
     blank: bool,
     /// EndOfFile has been yielded through the `Iterator` impl.
     finished: bool,
+    /// Offsets of the first two top-level percent cell markers. Keeping
+    /// them here makes speculative lookahead and rewind transparent.
+    cells: [u32; 2],
     modes: [Frame; MAX_MODES],
 }
 
@@ -168,6 +171,7 @@ impl<'src> Lexer<'src> {
                 at_bol: true,
                 blank: false,
                 finished: false,
+                cells: [u32::MAX; 2],
                 modes: [Frame::default(); MAX_MODES],
             },
             indent_gen: 0,
@@ -213,6 +217,10 @@ impl<'src> Lexer<'src> {
     #[inline]
     pub fn suppressions(&self) -> &[Suppression] {
         &self.suppressions
+    }
+
+    pub(crate) fn second_cell(&self) -> Option<u32> {
+        (self.st.cells[1] != u32::MAX).then_some(self.st.cells[1])
     }
 
     /// Moves out the recorded suppressions.
@@ -434,6 +442,17 @@ impl<'src> Lexer<'src> {
     fn comment(&mut self, p: usize) -> Option<Token> {
         let src = self.src;
         let end = find2(src, p + 1, b'\n', b'\r').unwrap_or(src.len());
+        if src.get(p + 2) == Some(&b'%') && self.st.cells[1] == u32::MAX && self.st.depth == 0
+            && (p == 0 || matches!(src[p - 1], b'\n' | b'\r') || (p == 3 && src.starts_with(b"\xef\xbb\xbf")))
+        {
+            let text = &src[p..end];
+            if let Some(rest) = text.strip_prefix(b"# %%").or_else(|| text.strip_prefix(b"#%%"))
+                && rest.first().is_none_or(u8::is_ascii_whitespace)
+            {
+                let slot = usize::from(self.st.cells[0] != u32::MAX);
+                self.st.cells[slot] = p as u32;
+            }
+        }
         suppress::scan(src, p, end, &mut self.suppressions);
         self.st.pos = end as u32;
         if !self.trivia {

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use crate::analysis::deadcode::{DeadCodeOptions, Why};
 use crate::config::{GlobSet, Preset};
-use crate::extract::facts::{ValueKind, binding_flags, def_flags, import_flags};
+use crate::extract::facts::{NameBinding, RuntimeBindings, ValueKind, def_flags};
 use crate::index::{FileId, Index, NodeKind};
 use crate::intern::{FxHashMap, Sym};
 use crate::reach::{FileModes, RootSet, root_kind};
@@ -53,8 +53,6 @@ impl Source<'_> {
     }
 }
 
-type Rows = std::iter::Peekable<std::ops::Range<usize>>;
-
 #[derive(Default)]
 struct Scope {
     names: FxHashMap<(u32, Sym), Binding>,
@@ -75,45 +73,25 @@ impl Scope {
         }
     }
 
-    /// Merge the two source-ordered streams only up to the next declaration.
-    fn advance(&mut self, src: Source<'_>, imports: &mut Rows, bindings: &mut Rows, start: u32) {
+    fn advance(&mut self, src: Source<'_>, bindings: &mut RuntimeBindings<'_>, start: u32) {
         let st = src.ix.facts();
         let view = src.ix.file_view(src.f);
         let parent = &st.defs.parent[src.ix.file_facts(src.f).defs.range()];
-        loop {
-            let il = imports.peek().map_or(u32::MAX, |&i| st.imports.line[i]);
-            let bl = bindings.peek().map_or(u32::MAX, |&i| st.bindings.line[i]);
-            if il.min(bl) >= start {
-                break;
-            }
-            if il <= bl {
-                let i = imports.next().expect("preceding import");
-                if st.imports.flags[i] & (import_flags::STAR | import_flags::TYPE_CHECKING) != 0 || st.imports.load(i).is_some() {
-                    continue;
-                }
-                let name = st.imports.alias[i].or(st.imports.name[i]).or_else(|| view.import_module(i).first().copied());
-                if let Some(name) = name {
-                    self.names.insert((st.imports.scope[i], name), Binding::Import(i));
-                }
-            } else {
-                let i = bindings.next().expect("preceding assignment");
-                let b = &st.bindings;
-                if b.target_len[i] != 1 || b.flags[i] & binding_flags::TYPE_CHECKING != 0 {
-                    continue;
-                }
-                let mut value = Binding::Other;
-                if !b.retains_prior(i) && let Some((&head, tail)) = view.binding_value(i).split_first() {
-                    let source = self.lookup(b.scope[i], head, parent);
-                    match (b.value_kind(i), source) {
-                        (ValueKind::Call, Binding::Import(r)) if src.path(r, tail, &mut self.buf) => {
-                            value = constructor(&self.buf);
-                        }
-                        (ValueKind::Name, _) if tail.is_empty() => value = source,
-                        _ => {}
+        while let Some((scope, name, binding)) = bindings.before(start) {
+            let value = match binding {
+                NameBinding::Import(i) => Binding::Import(i),
+                NameBinding::Assignment(i) if !st.bindings.retains_prior(i)
+                    && let Some((&head, tail)) = view.binding_value(i).split_first() => {
+                    let source = self.lookup(scope, head, parent);
+                    match (st.bindings.value_kind(i), source) {
+                        (ValueKind::Call, Binding::Import(r)) if src.path(r, tail, &mut self.buf) => constructor(&self.buf),
+                        (ValueKind::Name, _) if tail.is_empty() => source,
+                        _ => Binding::Other,
                     }
                 }
-                self.names.insert((b.scope[i], b.target[i]), value);
-            }
+                _ => Binding::Other,
+            };
+            self.names.insert((scope, name), value);
         }
     }
 
@@ -131,9 +109,9 @@ impl Scope {
             return None;
         }
         let objects = self.imported.entry(owner).or_insert_with(|| {
-            let ff = ix.file_facts(owner);
+            let mut bindings = ix.file_view(owner).runtime_bindings();
             let mut other = Scope::default();
-            other.advance(Source { f: owner, ..src }, &mut ff.imports.range().peekable(), &mut ff.bindings.range().peekable(), u32::MAX);
+            other.advance(Source { f: owner, ..src }, &mut bindings, u32::MAX);
             other.names.into_iter().filter_map(|(key, value)| match (key, value) {
                 ((0, name), Binding::Instance(p)) => Some((name, p)),
                 _ => None,
@@ -239,14 +217,13 @@ pub(in crate::analysis::deadcode) fn infer(
         sc.names.clear();
         let view = ix.file_view(f);
         let parent = &st.defs.parent[ff.defs.range()];
-        let mut imports = ff.imports.range().peekable();
-        let mut bindings = ff.bindings.range().peekable();
+        let mut bindings = view.runtime_bindings();
         for d in 1..ff.defs.len {
             let v = ix.def_node(f, d);
             let row = ff.defs.start as usize + d as usize;
             let scope = parent[d as usize];
             let start = st.defs.start_line[row];
-            sc.advance(src, &mut imports, &mut bindings, start);
+            sc.advance(src, &mut bindings, start);
             let mut binding = Binding::Other;
             for i in view.decorators(d) {
                 let Some((&head, tail)) = view.decorator_chain(i).split_first() else { continue };

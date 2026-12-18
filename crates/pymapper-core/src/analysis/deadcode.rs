@@ -811,9 +811,16 @@ pub(crate) fn run(
     let dynamic = opts.units.map(|u| roots.commands(ix, imp, &modes, u, &excluded)).unwrap_or_default();
     let (g, mut info) = timing::time("deadcode.graph", || {
         let mut g = DefGraph::new(ix, calls, imp, opts.name_fallback, &excluded);
-        let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, |f| {
+        let cells = super::cells::marimo(ix);
+        for v in cells.ones() {
+            if !g.excluded(v) {
+                roots.add(v, root_kind::DECORATOR);
+            }
+        }
+        let info = seeds::fill(ix, imp, &mut g, &modes, opts.entrypoints, &cells, |f| {
             analysed_file(ix, f) && !super::testfiles::is_excluded(&excluded, f)
         });
+        frameworks::migrations(ix, opts, &info.included, &mut roots);
         if opts.auto_presets {
             frameworks::infer(ix, imp, opts, &modes, &info.included, &mut roots, &mut g.seed);
         }

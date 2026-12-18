@@ -328,6 +328,16 @@ pub(super) fn extract<S: StrSink, V: Visitor, const FULL: bool>(src: &[u8], st: 
     // The parser's line cursor sits near the end already: this is cheap.
     let end = p.pos(len32(src.len()));
     let lines = if end.col == 0 { end.line - 1 } else { end.line };
+    if FULL && let Some(off) = p.lx.second_cell() {
+        let second = p.pos(off).line;
+        let b = &mut p.v.0;
+        let calls = &b.st.calls;
+        if (b.base.calls as usize..calls.len() as usize).any(|i| calls.scope[i] == 0 && calls.line[i] > second
+            && calls.flags[i] & (call_flags::TYPE_CHECKING | call_flags::LAMBDA) == 0)
+        {
+            b.st.defs.flags[b.base.defs as usize] |= def_flags::INTERACTIVE;
+        }
+    }
     // Lines of the suppression comments, from the parser's line index.
     let mut sup_lines = std::mem::take(&mut p.v.0.sc.sup_lines);
     sup_lines.clear();
