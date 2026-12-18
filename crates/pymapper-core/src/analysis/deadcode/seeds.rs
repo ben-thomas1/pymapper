@@ -77,7 +77,7 @@ fn put(seed: &mut u8, why: Why) {
 /// Reused per-file buffers.
 #[derive(Default)]
 struct Scratch {
-    /// Per def row of the file: bit 0 Protocol class, bit 1 incomplete class, bit 2 public.
+    /// Per def row of the file: Protocol class, public.
     marks: Vec<u8>,
     /// `(parent row, name, node)` of the file's defs, for sibling rings.
     named: Vec<(u32, Sym, NodeId)>,
@@ -86,8 +86,7 @@ struct Scratch {
 }
 
 const PROTOCOL: u8 = 1;
-const INCOMPLETE: u8 = 2;
-const PUBLIC: u8 = 4;
+const PUBLIC: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Lookup<'a> {
@@ -259,7 +258,7 @@ pub(super) fn fill(
             file_seeds(ix, imp, g, f, modes.library(f), info.dynamic[f as usize], &names, &mut sc);
         }
     }
-    external_overrides(ix, g, &info.included);
+    external_overrides(ix, imp, g, &info.included);
     if modes.library_units() > 0 {
         star_exports(ix, imp, g, &info.included, modes);
     }
@@ -335,31 +334,42 @@ fn star_exports(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[boo
 /// Methods of first-party classes that override a method of a third-party or stdlib class
 /// later in the MRO of some first-party class (directly, through a subclass, or as a mixin
 /// before the external base: `class C(Mixin, ExtBase)`): the framework calls them, so they
-/// are live with their class ([`Why::ExternalOverride`]). When the base is not loaded, the
-/// methods of base-less first-party mixins of the class get [`Why::ExternalBase`]. O(classes with an external ancestor
+/// are live with their class ([`Why::ExternalOverride`]). When a base is unknown, methods
+/// of the class and base-less first-party mixins get [`Why::ExternalBase`]. O(classes with an external ancestor
 /// x (MRO + methods of the classes in it) x log).
-fn external_overrides(ix: &Index, g: &mut DefGraph<'_>, included: &[bool]) {
+fn external_overrides(ix: &Index, imp: &Imports, g: &mut DefGraph<'_>, included: &[bool]) {
     let cl = g.resolved.classes();
+    let contracts = super::frameworks::contracts(ix, imp, cl);
     let external = |k: u32| ix.file(cl.node(k)).is_some_and(|f| ix.file_origin(f) != Origin::FirstParty);
     let mut names: Vec<Sym> = Vec::new();
     for c in 0..cl.len() {
-        // Base not loaded: a mixin (a first-party class without bases of its own) among the
-        // class's direct bases may override the unknown base's methods, like the class itself
-        // ([`Why::ExternalBase`]).
-        if cl.flags(c) & class_flags::INCOMPLETE != 0 && ix.file(cl.node(c)).is_some_and(|f| included[f as usize]) {
-            for &k in cl.bases(c) {
+        if !ix.file(cl.node(c)).is_some_and(|f| included[f as usize]) {
+            continue;
+        }
+        let contract = contracts[c as usize];
+        let unknown = contract.unknown() && cl.flags(c) & class_flags::INCOMPLETE != 0;
+        if contract.known() || unknown {
+            for &k in std::iter::once(&c).chain(cl.bases(c)) {
                 let kv = cl.node(k);
-                if cl.bases(k).is_empty() && cl.flags(k) & class_flags::INCOMPLETE == 0 && ix.file(kv).is_some_and(|f| included[f as usize]) {
-                    for m in ix.children(kv) {
-                        if ix.kind(m) == crate::index::NodeKind::Function {
-                            put(&mut g.seed[m as usize], Why::ExternalBase);
-                        }
+                if k != c && (!cl.bases(k).is_empty() || cl.flags(k) & class_flags::INCOMPLETE != 0
+                    || !ix.file(kv).is_some_and(|f| included[f as usize]))
+                {
+                    continue;
+                }
+                for m in ix.children(kv) {
+                    if ix.kind(m) != crate::index::NodeKind::Function {
+                        continue;
+                    }
+                    if contract.hook(ix.name(m)) {
+                        put(&mut g.seed[m as usize], Why::Member);
+                    } else if unknown {
+                        put(&mut g.seed[m as usize], Why::ExternalBase);
                     }
                 }
             }
         }
         let mro = cl.mro(c);
-        if !ix.file(cl.node(c)).is_some_and(|f| included[f as usize]) || !mro.iter().skip(1).any(|&k| external(k)) {
+        if !mro.iter().skip(1).any(|&k| external(k)) {
             continue;
         }
         names.clear();
@@ -430,12 +440,6 @@ fn file_seeds(
                     mark |= PROTOCOL;
                 }
             }
-            if let Some(c) = g.resolved.classes().id(ix, v) {
-                let cl = g.resolved.classes();
-                if cl.flags(c) & class_flags::INCOMPLETE != 0 {
-                    mark |= INCOMPLETE;
-                }
-            }
         }
         if flags & def_flags::PRIVATE == 0 && (parent == 0 || (in_class && pmark & PUBLIC != 0)) {
             mark |= PUBLIC;
@@ -451,8 +455,6 @@ fn file_seeds(
                 || pmark & PROTOCOL != 0
             {
                 put(seed, Why::Member);
-            } else if pmark & INCOMPLETE != 0 {
-                put(seed, Why::ExternalBase);
             }
             if let Some(mt) = names.members
                 && kind == DefKind::Function

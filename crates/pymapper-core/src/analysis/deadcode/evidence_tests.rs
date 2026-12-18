@@ -551,6 +551,63 @@ fn overrides_of_external_methods_are_framework_hooks() {
 }
 
 #[test]
+fn framework_members_follow_their_class_with_or_without_loaded_bases() {
+    let first = &[("adapter.py", "from http.server import BaseHTTPRequestHandler as HTTP\n"), ("app.py", r#"
+from adapter import HTTP
+from http.server import HTTPServer
+import pydantic as pd
+from extension import Plugin, registry
+
+class Handler(HTTP):
+    def do_GET(self): serve()
+    def log_message(self, *args): pass
+    def do_cleanup(self): pass
+class Local(Handler):
+    def do_POST(self): serve()
+class Other:
+    def do_GET(self): pass
+    def model_post_init(self, ctx): pass
+def serve(): pass
+
+class User(pd.BaseModel):
+    def model_post_init(self, ctx): pass
+    def unused(self): pass
+    @registry.register
+    def component(self): pass
+class Admin(User):
+    def stale(self): pass
+class Extended(pd.BaseModel, Plugin):
+    def plugin_hook(self): pass
+@registry.register_component
+class Job(pd.BaseModel):
+    def obsolete(self): pass
+
+if __name__ == '__main__':
+    HTTPServer(('', 8000), Local)
+    Other()
+    Admin()
+    Extended()
+"#)];
+    let third = &[
+        ("http/__init__.py", ""),
+        ("http/server.py", "class BaseHTTPRequestHandler: pass\nclass HTTPServer: pass\n"),
+        ("pydantic/__init__.py", "class BaseModel: pass\n"),
+    ];
+    for f in [fx(first), fx_mixed(first, third)] {
+        let (dc, rows) = collect(&f, &app_opts());
+        for name in ["Handler.do_GET", "Handler.log_message", "Local.do_POST", "serve", "User.model_post_init"] {
+            assert!(dc.level(f.node(&format!("app:{name}"))) >= level::LINKED, "{name}: {rows:?}");
+        }
+        for name in ["Handler.do_cleanup", "Other.do_GET", "Other.model_post_init", "User.unused", "Admin.stale", "Job.obsolete"] {
+            assert_eq!(find(&rows, &format!("app:{name}")).map(|r| r.conf), Some(100), "{name}: {rows:?}");
+        }
+        assert_eq!(dc.why(f.node("app:User.component")), Why::Decorated);
+        assert_eq!(dc.why(f.node("app:Job")), Why::Decorated);
+        assert_eq!(dc.why(f.node("app:Extended.plugin_hook")), Why::ExternalBase);
+    }
+}
+
+#[test]
 fn pydantic_preset_keeps_validators_of_used_models_only() {
     let f = fx(&[(
         "models.py",

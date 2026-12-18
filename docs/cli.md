@@ -168,6 +168,12 @@ function imported or re-exported by `pkg/__init__.py`. Pymapper follows the
 module-level binding to its implementation. With PM4 enabled, `explain`
 can show the configuration file and line even if no finding remains.
 
+HTTP handler subclasses keep uppercase verb methods such as `do_GET` live
+with their class. Pydantic models likewise retain known overrides such as
+`model_post_init`. Both checks use the imported base, including aliases and
+local re-exports, with or without dependency source. Ordinary helpers remain
+eligible for findings. An additional unknown base can still lower their score.
+
 ### Dictionary lookups and registration
 
 Literal dictionary keys supply evidence for their own namespace. For
